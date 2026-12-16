@@ -1,0 +1,1907 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Posta · Windows 邮件客户端设计稿</title>
+<style>
+* { box-sizing:border-box }
+:root {
+  font:14px/1.55 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  --round:8px;
+  --ease:.14s ease;
+  --select-arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23636369' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  color:var(--ink);
+  background:var(--page);
+  -webkit-font-smoothing:antialiased;
+}
+:root,.scheme-light {
+  color-scheme:light;
+  --page:#f1f2f5; --surface:#ffffff; --side:#f7f7f9; --field:#f3f4f6;
+  --ink:#1c1d20; --muted:#63656c; --line:#e9eaee; --hairline:#eff0f3;
+  --accent:#005fc5; --button:#0068d6; --tint:#edf5ff; --hover:#f3f4f7;
+  --nav-selection:#e7e8ec; --control:#ffffff; --track:#eceef2; --indicator:#0a7cff;
+  --green:#197141; --orange:#9b5000; --red:#b32a2a; --star:#c97700;
+  --mark-bg:#fff1a6; --mark-ink:#513a0d; --match:#ffc65c;
+  --life:#16834f; --work:#246bce; --digest:#b65d0b;
+  --veil:#14161a3d; --shadow:0 14px 40px #00000014,0 2px 8px #0000000a;
+}
+:root.dark,.scheme-dark {
+  color-scheme:dark;
+  --select-arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a6a8b0' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --page:#121315; --surface:#1f2023; --side:#18191b; --field:#28292d;
+  --ink:#f2f3f5; --muted:#a6a8b0; --line:#313338; --hairline:#292b30;
+  --accent:#73b6ff; --button:#0c73db; --tint:#1d334c; --hover:#2b2d31;
+  --nav-selection:#2e3035; --control:#36383e; --track:#27292e; --indicator:#58adff;
+  --green:#65da8c; --orange:#ffbd68; --red:#ff9390; --star:#ffb340;
+  --mark-bg:#5b4b26; --mark-ink:#fff3c5; --match:#874615;
+  --life:#58cf87; --work:#7db8ff; --digest:#ffb15f;
+  --veil:#00000080; --shadow:0 16px 48px #00000052,0 3px 10px #0000002e;
+}
+::selection { background:var(--accent); color:var(--surface) }
+::placeholder { color:var(--muted); opacity:.86 }
+body,h1,h2,h3,h4,p { margin:0 }
+button,input,textarea,select { font:inherit; color:inherit; min-width:0; accent-color:var(--button) }
+button { background:none; border:0; cursor:pointer; padding:0; border-radius:var(--round); display:inline-flex; align-items:center; justify-content:center; gap:7px; white-space:nowrap; transition:background-color var(--ease),color var(--ease),border-color var(--ease),opacity var(--ease) }
+button:disabled { opacity:.44; cursor:default }
+button:not(:disabled):hover { background:var(--hover); color:var(--ink) }
+button:active { transform:translateY(.5px) }
+button:focus-visible,[tabindex]:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+.switching *,.switching *::before,.switching *::after { transition:none!important }
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after { transition:none!important; animation:none!important }
+}
+svg { flex:none; vertical-align:middle }
+h1,h2,h3,h4,strong,b { font-weight:600 }
+h1 { font-size:22px; line-height:1.38 }
+h2 { font-size:17px; line-height:1.38 }
+h3 { font-size:15px }
+small,.sub { display:block; color:var(--muted); font-size:12px; font-weight:400; line-height:1.6 }
+.muted { color:var(--muted) }
+.good { color:var(--green) }
+.warn { color:var(--orange) }
+.danger { color:var(--red) }
+.flex,.bar,.between,.btns,.formline,.tabs { display:flex; align-items:center; gap:9px; min-width:0 }
+.between { justify-content:space-between }
+.btns,.tabs { gap:5px; flex-wrap:wrap }
+.grow { flex:1; min-width:0 }
+.stack { display:flex; flex-direction:column; min-height:0; min-width:0 }
+.scroll { overflow:auto; scrollbar-width:thin; scrollbar-color:transparent transparent; overscroll-behavior:contain }
+.scroll:hover,.scroll:focus-within { scrollbar-color:color-mix(in srgb,var(--muted) 24%,transparent) transparent }
+.cut { text-overflow:ellipsis; white-space:nowrap; overflow:hidden; min-width:0 }
+hr { border:0; border-top:1px solid var(--hairline); margin:12px 0 }
+.sep { height:16px; width:1px; background:var(--line); margin:0 4px; flex:none }
+.ic,.btn,.link,.primary,.outline,.red,.tab { padding:6px 11px; font-size:13px; min-height:32px }
+.ic { width:30px; height:30px; padding:0; flex:none; color:var(--muted) }
+.link { padding-inline:6px; color:var(--accent); font-weight:500 }
+.outline { border:1px solid var(--line); background:var(--surface) }
+.outline:not(:disabled):hover { border-color:color-mix(in srgb,var(--muted) 34%,var(--line)) }
+.primary,.red { background:var(--button); color:white; padding-inline:16px; font-weight:600 }
+.red { background:#c03944 }
+button.primary:not(:disabled):hover,button.red:not(:disabled):hover { background:color-mix(in srgb,var(--button) 88%,black); color:white }
+button.red:not(:disabled):hover { background:#a62f3a }
+.active,.tab.active,.ic.active { color:var(--accent); background:var(--tint); font-weight:600 }
+kbd { font:11.5px 'Segoe UI',sans-serif; padding:1px 5px; color:var(--muted); border:1px solid var(--line); background:var(--surface); border-radius:5px; white-space:nowrap }
+#studio { background:color-mix(in srgb,var(--surface) 88%,transparent); backdrop-filter:blur(20px); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20 }
+#studio>div { max-width:1670px; height:52px; margin:auto; padding:0 2.3vw; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px }
+#studio .picker { font-weight:600; overflow:hidden; font-size:13.5px; justify-content:start; padding:6px 8px; max-width:310px }
+#studio .picker>svg:first-child { color:var(--accent) }
+#studio .picker .catalogLabel { font-size:12.5px; font-weight:400; color:var(--muted); padding-right:10px; border-right:1px solid var(--line) }
+@media(max-width:1150px) { #studio .catalogLabel { display:none } }
+#app .panel.detached { inset:5% auto auto 50%; transform:translateX(-50%); width:min(850px,94%); height:90%; max-height:90% }
+#appearance,.filterGroup { display:flex; padding:2px; gap:2px; background:var(--track); border-radius:9px }
+#appearance button { min-height:28px; padding:4px 15px; font-size:12.5px; color:var(--muted); border-radius:7px }
+#appearance button[aria-pressed=true],.filterGroup .tab.active {
+  background:var(--control); color:var(--ink); font-weight:600;
+  box-shadow:0 1px 2px #00000014,0 0 0 .5px #00000008
+}
+#appearance svg { width:15px; height:15px }
+#specLink { font-size:13px; color:var(--muted); padding:6px 10px }
+#specLink:hover { color:var(--accent) }
+#studio .right { position:relative }
+.right { justify-content:flex-end }
+#widths { position:absolute; top:40px; right:24px; padding:6px; background:var(--surface); box-shadow:var(--shadow); width:206px; border-radius:11px; border:1px solid var(--line) }
+#widths button { width:100%; justify-content:start }
+[hidden] { display:none!important }
+#frame { container:window / inline-size; position:relative; width:calc(100% - 4.6vw); max-width:1590px; height:clamp(680px, calc(100dvh - 96px),990px); margin:18px auto 0; box-shadow:0 12px 36px #0000000e,0 1px 4px #00000008; border-radius:14px; border:1px solid color-mix(in srgb,var(--muted) 12%,var(--line)); overflow:hidden; background:var(--surface) }
+body.focus #frame { width:100%; height:100dvh; max-width:none; margin:0; border:0; border-radius:0 }
+body.focus #studio,body.focus #notes { display:none }
+#leave { display:none; position:fixed; bottom:12px; right:12px; z-index:80; background:var(--surface); box-shadow:var(--shadow); border:1px solid var(--line) }
+.focus #leave { display:flex }
+#notes { max-width:1590px; width:95.4%; margin:34px auto 48px; scroll-margin-top:90px }
+#notes h2 { font-size:24px; letter-spacing:.4px }
+#notes h3 { font-size:17px; margin-bottom:14px }
+#notes p { font-size:14px; line-height:1.8; color:var(--muted) }
+#notes small { font-size:13px }
+#notes code { font:13px/1.6 Consolas,monospace }
+.guide { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin:18px 0 }
+.guide section { padding:24px; min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:14px }
+.guide .overview { display:grid; grid-template-columns:1fr 1fr; gap:34px }
+.overview h3 { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px!important }
+#viewRef { color:var(--muted); font-weight:400 }
+.guide .structure { display:grid; gap:32px; grid-template-columns:minmax(0,1.25fr) minmax(320px,1fr) }
+.columnsDemo { display:grid; grid-template-columns:216fr 358fr 706fr; border:1px solid var(--line); border-radius:10px; overflow:hidden; margin-bottom:10px; min-height:118px }
+.columnsDemo>div { display:grid; place-content:center; gap:5px; text-align:center; font-size:13px; padding:6px }
+.columnsDemo>div:first-child { background:var(--side) }
+.columnsDemo>div:nth-child(2) { border-inline:1px solid var(--line); background:var(--tint); color:var(--accent) }
+.columnsDemo strong { font-size:16px; font-variant-numeric:tabular-nums }
+.guide dl:where(:not(.headerFields)) { margin:0; display:grid; grid-template-columns:auto 1fr; gap:10px 18px; font-size:13px; line-height:1.75 }
+.guide dl:where(:not(.headerFields)) dt { font-weight:600 }
+.guide dl:where(:not(.headerFields)) dd { color:var(--muted); margin:0 }
+.headerExamples { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; margin:18px 0 22px }
+.headerExamples figure { margin:0; min-width:0; container:window / inline-size }
+.headerExamples figcaption { color:var(--accent); font-size:13px; font-weight:600; padding:6px 10px; background:var(--field); border-radius:6px }
+.headerExamples .from .sub { overflow-wrap:anywhere }
+.headerExampleBody { font-size:16px; line-height:1.85 }
+.headerExamples .recipientSummary { display:inline-flex; align-items:center; gap:7px }
+.headerExamples .expanded .recipientSummary { color:var(--accent) }
+.headerExamples .expanded .recipientSummary svg { transform:rotate(180deg) }
+.headerGuide .rules { border-top:1px solid var(--line); padding-top:18px }
+.guide .measure { margin:16px 0 0; display:flex; flex-wrap:wrap; gap:14px 26px }
+.measure span { font:13px/1.6 Consolas,monospace; color:var(--muted) }
+.measure i { display:inline-block; border-radius:2px; margin-right:7px; vertical-align:middle; background:var(--accent); height:8px }
+.guide .palette { padding:0; overflow:hidden }
+.palette>h3 { margin:21px 24px 0 }
+.palette>p { padding:0 24px 18px }
+.palettePair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.scheme { color:var(--ink); background:var(--surface); padding:22px 24px; border-top:1px solid var(--line) }
+.scheme h4 { display:flex; align-items:center; gap:8px; font-size:15px }
+.scheme h4 small { margin-left:auto }
+.swatches { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:15px; margin-top:18px }
+.swatch { display:flex; align-items:center; gap:9px; min-width:0 }
+.swatch i { width:36px; height:36px; border-radius:9px; border:1px solid color-mix(in srgb,var(--ink) 12%,transparent); flex:none }
+.swatch code { display:block; color:var(--muted); user-select:all }
+.swatch span { font-size:13px }
+.specLine { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:6px 16px; padding:11px 0; border-bottom:1px solid var(--line) }
+.specLine code { color:var(--muted) }
+.specLine+p,.guide p+p { margin-top:14px }
+.sampleRow { display:flex; flex-wrap:wrap; align-items:center; gap:8px 15px; margin:12px 0 }
+.sampleRow>span { display:inline-flex; align-items:center; gap:6px; font-size:13px }
+.sampleRow :is(.primary,.outline,.red) { border-radius:var(--round) }
+.sampleRow .composeBtn { margin:0; font-size:14px; display:inline-flex; align-items:center; gap:7px; padding:6px 14px }
+.sampleRow .account { font-size:13px }
+.sampleFocus { box-shadow:inset 0 0 0 2px var(--accent); padding:6px 12px; border-radius:9px }
+.guide .subhead { margin-top:22px; padding-top:18px; border-top:1px solid var(--line) }
+.guide .keyList { display:flex; flex-wrap:wrap; gap:10px 18px; margin-top:18px; font-size:13px }
+.keyList span { display:inline-flex; gap:7px; align-items:center }
+.guide .banner { margin:12px 0 }
+@media(max-width:1150px) {
+  .swatches { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:850px) {
+  #notes { scroll-margin-top:75px }
+  .guide,.guide .structure,.guide .overview,.headerExamples { grid-template-columns:minmax(0,1fr); gap:14px }
+  .guide section,.scheme { padding:18px }
+  .swatches { gap:12px 8px }
+  .swatch i { width:24px; height:32px }
+}
+@media(max-width:650px) {
+  #notes { scroll-margin-top:110px }
+  #notes h2 { font-size:19px }
+  .palettePair { grid-template-columns:minmax(0,1fr) }
+  .columnsDemo strong { font-size:13px }
+  .columnsDemo>div { font-size:12px; padding-inline:3px }
+  .columnsDemo { grid-template-columns:1fr 1.4fr 2fr }
+  .guide dl:where(:not(.headerFields)) { gap:8px 12px }
+}
+@media(forced-colors:active) {
+  #appearance [aria-pressed=true],.mail.chosen,.active,.sampleFocus { outline:2px solid Highlight; outline-offset:-2px }
+  .unreadMark,.dot { background:CanvasText }
+}
+#directory { width:min(980px,96vw); color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:17px; padding:0; box-shadow:var(--shadow); max-height:88vh }
+#directory::backdrop,.shade { background:var(--veil) }
+#directory header { padding:18px 22px; border-bottom:1px solid var(--line); flex-wrap:wrap }
+#directory input { max-width:250px }
+#catalog { padding:8px 24px 26px; max-height:67vh }
+#catalog section { margin-top:16px; break-inside:avoid }
+#catalog h4 { color:var(--muted); font-size:12px; margin:0 0 5px 10px }
+#catalog section div { display:grid; grid-template-columns:repeat(auto-fill,minmax(165px,1fr)); gap:3px }
+#catalog button { display:block; padding:8px 10px; text-align:left; font-size:13px; white-space:normal }
+#app { position:absolute; inset:0; display:grid; grid-template-columns:var(--nav,216px) 1fr; grid-template-rows:52px minmax(0,1fr); --list:clamp(336px,28cqw,410px); --pad:clamp(24px,2.8cqw,48px); --row:32px; --measure:620px }
+.logo { display:flex; align-items:center; gap:9px; font:650 19px/1.1 "Segoe UI",sans-serif; letter-spacing:-.5px }
+.logo svg { width:26px; height:26px; border-radius:7px; background:linear-gradient(#42a5ff,#0075f2 56%,#055ed0); box-shadow:inset 0 1px 1px #ffffff42,0 1px 2px #00000012 }
+.sidebar { grid-row:1 / -1; background:var(--side); border-right:1px solid var(--line); overflow:hidden }
+.brand { height:52px; flex:none; padding:0 12px 0 18px }
+.composeBtn { min-height:38px; margin:6px 14px 12px; font-size:14px; flex:none; gap:8px; border-radius:9px }
+.primary.composeBtn { background:var(--control); color:var(--accent); border:1px solid color-mix(in srgb,var(--accent) 18%,var(--line)); box-shadow:0 1px 2px #0000000a }
+button.primary.composeBtn:not(:disabled):hover { background:var(--tint); color:var(--accent); border-color:color-mix(in srgb,var(--accent) 30%,var(--line)) }
+.dark .primary.composeBtn { background:color-mix(in srgb,var(--accent) 13%,var(--side)); border-color:color-mix(in srgb,var(--accent) 26%,transparent); box-shadow:none }
+.dark button.primary.composeBtn:not(:disabled):hover { background:color-mix(in srgb,var(--accent) 21%,var(--side)); border-color:color-mix(in srgb,var(--accent) 38%,transparent) }
+button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-offset:1px }
+.navBody { padding:0 10px 10px }
+.navitem { width:100%; justify-content:flex-start; padding:0 10px; gap:10px; min-height:var(--row); margin:1px 0; font-size:13.5px; border-radius:8px; color:color-mix(in srgb,var(--ink) 88%,var(--muted)) }
+.navitem svg { width:16px; height:16px; color:var(--muted) }
+.navitem.active svg { color:var(--accent) }
+.navitem.active { background:var(--nav-selection); color:var(--ink); font-weight:600 }
+.navitem span { text-align:left }
+.count { font:500 11.5px/18px "Segoe UI",sans-serif; padding:0 5px; border-radius:6px; color:var(--muted); font-variant-numeric:tabular-nums }
+.active .count { color:var(--ink); text-align:center; font-weight:600 }
+.navGroup { font-weight:600; margin-top:14px; color:color-mix(in srgb,var(--muted) 88%,transparent); padding-left:6px; font-size:11.5px; letter-spacing:.02em; gap:0 }
+.navGroup>button:first-child { justify-content:start; gap:5px; height:26px }
+.navGroup .ic { min-height:24px; width:24px; height:24px; opacity:.34 }
+.navGroup:hover .ic,.navGroup:focus-within .ic { opacity:1 }
+.navGroup+.navitem,.navBody .minor { font-size:13px; min-height:28px }
+.navFoot { padding:6px 10px; border-top:1px solid var(--hairline) }
+.navFoot .btn { min-height:30px; padding:4px 10px; color:var(--muted) }
+.dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--color,var(--accent)); flex:none }
+.navitem .dot { width:8px; height:8px; margin:0 4px }
+.navitem .addrIcon { display:inline-grid; place-items:center; height:18px; width:18px; color:var(--color) }
+.addrIcon svg { color:inherit }
+.top { padding:0 10px 0 18px; border-bottom:1px solid var(--hairline); gap:10px; min-width:0 }
+.search { background:var(--field); padding:0 6px 0 12px; border-radius:10px; gap:8px; color:var(--muted); height:34px; flex:1; max-width:clamp(360px,38cqw,620px); border:1px solid transparent; transition:background-color var(--ease),border-color var(--ease),box-shadow var(--ease) }
+.search:hover { background:color-mix(in srgb,var(--field) 72%,var(--hover)) }
+.search kbd { border:none; background:transparent; padding:0 2px; opacity:.75 }
+.search .sep { background:color-mix(in srgb,var(--muted) 18%,transparent); margin:0 2px; height:14px }
+.search input,.address input,.findbar input { background:none; border:0; padding:0; flex:1; width:0; color:var(--ink); outline:0 }
+.search:focus-within { background:var(--surface); border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 14%,transparent) }
+.address:focus-within { border-bottom-color:var(--accent) }
+.search .ic { min-height:26px; width:26px; height:26px }
+.search .pill { max-width:115px }
+.win { gap:1px }
+.win .ic { width:34px; color:var(--muted) }
+.win .ic:hover { color:var(--ink) }
+.hamburger,.back { display:none }
+.sync { margin-left:auto; gap:3px; color:var(--muted) }
+.sync .btn { padding-inline:7px; gap:6px; font-size:12.5px; color:var(--muted) }
+.work { display:grid; grid-template-columns:var(--list) minmax(0,1fr); overflow:hidden; position:relative; min-height:0 }
+.work.single { display:block }
+.single>.stack { height:100% }
+.list,.reader { background:var(--surface); position:relative; overflow:hidden }
+.list { border-right:1px solid var(--line) }
+.listHead { padding:13px 14px 8px 18px; gap:4px }
+.listHead .ic { color:var(--muted); width:28px; height:28px }
+.filters { padding:0 14px 9px 16px; gap:8px }
+.filterGroup { flex:1; padding:2px; border-radius:8px }
+.filterGroup .tab { flex:1; min-height:25px; padding:2px 6px; font-size:12.5px; color:var(--muted); border-radius:6px }
+.rows { padding:0 8px 14px }
+.mail { position:relative; padding:11px 12px 11px 18px; gap:10px; align-items:flex-start; border-radius:9px; cursor:pointer; margin:1px 0; outline-offset:-2px; transition:background-color var(--ease) }
+.mail:not(.chosen):hover { background:var(--hover) }
+.mail:not(.chosen)+.mail:not(.chosen):before { content:""; position:absolute; top:-1px; height:1px; background:var(--hairline); left:60px; right:12px }
+.mail:hover+.mail:before,.mail.chosen+.mail:before { opacity:0 }
+.mail.chosen { background:var(--tint) }
+.mail .unreadMark { position:absolute; left:6px; top:25px }
+.compact .mail .unreadMark { top:22px }
+.mail:focus-visible { outline:2px solid var(--accent) }
+.avatar { flex:none; height:32px; width:32px; border-radius:50%; overflow:hidden; display:inline-grid; place-items:center; font-size:13.5px; background:var(--avatar,#ededf0); color:var(--tone,#444447); font-weight:600 }
+.avatar svg { width:100%; height:100% }
+.mail>.avatar { margin-top:2px }
+.line1,.line2,.line3 { display:flex; align-items:center; gap:6px; min-width:0 }
+.line1 { min-height:20px }
+.line1 time { color:var(--muted); font-size:11.5px; font-variant-numeric:tabular-nums; margin-left:auto }
+.sender { font-size:14px; font-weight:600; letter-spacing:-.1px }
+.account { font-size:11px; display:inline-flex; gap:4px; align-items:center; white-space:nowrap; color:var(--muted) }
+.account .dot { width:5.5px; height:5.5px }
+.line2 { margin-top:2px; font-size:13.5px; line-height:20px; color:color-mix(in srgb,var(--ink) 92%,var(--muted)) }
+.line2 .ic,.line1 .ic { width:18px; height:18px; min-height:0 }
+.mail .line2 .ic:not(.starred) { opacity:0 }
+.mail.chosen .line2 .ic:not(.starred) { opacity:.42 }
+.mail:hover .line2 .ic:not(.starred),.mail:focus-within .line2 .ic:not(.starred),.mail .line2 .ic:not(.starred):hover { opacity:1 }
+.line3 { font-size:12.5px; margin-top:3px; color:color-mix(in srgb,var(--muted) 90%,transparent); line-height:18px }
+.unread .sender,.unread .subject { font-weight:700; color:var(--ink) }
+.unreadMark { background:var(--indicator); width:7px; height:7px; border-radius:50%; flex:none }
+.starred svg { color:var(--star); fill:currentColor }
+.tag { font-size:11px; line-height:17px; padding:0 5px; background:color-mix(in srgb,var(--color) 11%,var(--surface)); color:color-mix(in srgb,var(--color) 52%,var(--ink)); border-radius:4px; white-space:nowrap }
+.toolbar { padding:0 16px; flex:none; min-height:46px; border-bottom:1px solid var(--hairline); gap:3px }
+.toolbar .btn { padding-inline:8px; gap:6px; color:color-mix(in srgb,var(--ink) 80%,var(--muted)); font-weight:500 }
+.toolbar button svg { color:var(--muted) }
+.toolbar button:not(:disabled):hover { color:var(--ink) }
+.toolbar button:not(:disabled):hover svg { color:var(--accent) }
+.readScroll { flex:1; min-height:0; padding:0 var(--pad) 28px; overflow-wrap:anywhere }
+.headline { padding-top:22px; gap:4px }
+.headline h1,.listHead h2 { letter-spacing:-.35px }
+.readScroll>:is(.headline,.from,.headerFields,.findbar,.banner,.attach,details) { max-width:var(--measure); margin-inline:auto }
+.headline .ic { width:30px }
+.from { align-items:flex-start; padding:14px 0 13px; gap:11px; border-bottom:1px solid var(--hairline); margin-bottom:18px }
+.from .avatar { width:38px; height:38px; font-size:15px; margin-top:2px }
+.from .flex { flex-wrap:wrap; gap:4px 8px }
+.from .btn { padding:0; font-size:14.5px; font-weight:600; min-height:21px }
+.from .account { font-size:12px }
+.recipientSummary { color:var(--muted); font-size:12px; padding:2px 5px; margin:2px 0 0 -5px; min-height:23px; border-radius:5px; flex-wrap:wrap; justify-content:flex-start }
+.recipientSummary[aria-expanded=true] { color:var(--accent) }
+.recipientSummary[aria-expanded=true] svg { transform:rotate(180deg) }
+.headerFields { display:grid; grid-template-columns:auto minmax(0,1fr); gap:2px 12px; margin:6px 0 0; font-size:12.5px; line-height:20px; user-select:text }
+.headerFields dt { color:var(--muted) }
+.headerFields dd { margin:0; overflow-wrap:anywhere }
+.from time { align-self:flex-start; font-size:12px; margin-top:3px; color:var(--muted); font-variant-numeric:tabular-nums }
+.letter { max-width:var(--measure); font-size:var(--bodySize,16px); line-height:1.82; margin:0 auto; user-select:text }
+.letter p { margin-bottom:.82em }
+.letter p:last-child { margin-bottom:0 }
+.scene { display:block; width:100%; border-radius:10px; aspect-ratio:3.85; object-fit:cover; margin:16px 0 18px }
+.attach { margin-top:22px; padding-top:14px; border-top:1px solid var(--hairline) }
+.file { gap:11px; background:color-mix(in srgb,var(--field) 58%,var(--surface)); padding:9px 12px; border:1px solid var(--hairline); border-radius:9px; margin:6px 0; font-size:13px; transition:border-color var(--ease),background-color var(--ease) }
+.file:hover { border-color:var(--line); background:var(--field) }
+.fileIcon { width:28px; height:34px; border-radius:5px; display:grid; place-items:end center; padding-bottom:4px; color:white; background:#c6453e; font:700 10px 'Segoe UI'; clip-path:polygon(0 0,68% 0,100% 26%,100% 100%,0 100%); position:relative; flex:none }
+.fileIcon:after { content:""; position:absolute; right:0; top:0; width:9px; height:9px; background:#ffffff66; border-bottom-left-radius:3px }
+details { font-size:13px; margin:14px 0; color:var(--muted) }
+summary { cursor:pointer; color:var(--accent) }
+blockquote { margin:10px 0 10px 4px; padding-left:14px; border-left:2px solid var(--line); color:var(--muted) }
+.pill { display:inline-flex; align-items:center; font-size:12px; padding:2px 8px; border-radius:6px; gap:5px; background:var(--tint); color:var(--accent) }
+.empty { display:grid; place-items:center; text-align:center; align-content:center; gap:10px; padding:24px 14px; flex:1; min-height:200px }
+.empty>svg { color:var(--accent); background:var(--tint); padding:16px; border-radius:20px }
+.shade { position:absolute; inset:0; z-index:6; display:grid; place-items:center; padding:18px; overflow:auto }
+.sheet,.panel,.menu,.wizard { background:var(--surface); border-radius:13px; box-shadow:var(--shadow); border:1px solid var(--line) }
+.sheet { width:min(100%,var(--size,480px)); max-height:100%; position:relative; overflow:hidden }
+.sheet>header,.panel>header { padding:16px 20px 12px; gap:10px }
+.sheet>header>svg,.panel>header>svg { color:var(--accent) }
+.sheet h2,.panel h2 { font-size:16.5px }
+.sheet .content,.panel .content { padding:4px 20px 18px; line-height:1.72; overflow-wrap:anywhere }
+.sheet footer,.panel footer,.wizard footer { background:color-mix(in srgb,var(--field) 55%,var(--surface)); padding:11px 18px; border-top:1px solid var(--hairline); justify-content:end; gap:8px; flex-wrap:wrap }
+.menu { position:absolute; min-width:206px; padding:5px; z-index:8; max-height:85%; overflow:auto }
+.menu>button { width:100%; justify-content:start; gap:9px; padding:6px 10px; font-size:13px; min-height:30px }
+.line3>span[tabindex] { flex:none; white-space:nowrap }
+.navitem[data-act="outbox"] .count { color:var(--accent); font-weight:600 }
+.menu { max-width:calc(100% - 32px) }
+#app .sidebar { min-height:0 }
+#app .drawer .sidebar { width:min(250px,100%) }
+#app .stack .content { overflow-wrap:anywhere }
+#app .address>.pill { max-width:100%; white-space:normal; overflow-wrap:anywhere }
+#app .work.single { overflow:auto }
+#app .findbar { margin-top:9px }
+#app .from .sub,.line2 { overflow-wrap:anywhere }
+@container window (max-width:759.98px) {
+  #app .menu:not([style*="bottom"]) { left:50%!important; right:auto!important; transform:translateX(-50%); max-height:62% }
+  #app .toolbar { order:0 }
+}
+.menu hr { margin:5px }
+.menu small { padding:6px 10px }
+.menu kbd { margin-left:auto }
+.banner { display:flex; align-items:center; gap:10px; padding:11px 13px; font-size:13px; line-height:1.6; margin:8px 0; background:var(--tint); border-radius:var(--round); color:var(--accent); overflow-wrap:anywhere }
+.banner.warn,.banner.danger,.banner.good { color:var(--orange); background:color-mix(in srgb,#f5a943 13%,var(--surface)) }
+.banner.danger { color:var(--red); background:color-mix(in srgb,#df5059 10%,var(--surface)) }
+.banner.good { color:var(--green); background:color-mix(in srgb,#38ba97 12%,var(--surface)) }
+.banner button { padding:3px; min-height:25px; color:inherit; font-weight:600 }
+.toast { position:absolute; bottom:26px; left:50%; transform:translateX(-50%); z-index:11; padding:10px 15px; border-radius:10px; background:#303032; color:white; box-shadow:var(--shadow); max-width:95%; width:max-content }
+.toast .link { color:#9acbff; padding:3px 6px; min-height:24px }
+.toast .ic { color:#f5f5f7 }
+.pill.danger { color:var(--red); background:color-mix(in srgb,var(--red) 10%,var(--surface)) }
+.dark .toast { background:#38383a; border:1px solid #525255 }
+.dark .avatar { filter:brightness(.89) }
+.dark .providers b { color:var(--accent)!important }
+.dark #frame { box-shadow:var(--shadow) }
+.primary:focus-visible,.red:focus-visible { outline-color:white; outline-offset:-4px }
+.form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:13px 0 }
+.form>*,.field { min-width:0 }
+.wide { grid-column:1/-1 }
+.field { display:flex; flex-direction:column; gap:5px; font-size:13px; font-weight:500 }
+input:not([type=checkbox],[type=radio]),select,textarea { display:block; border:1px solid var(--line); border-radius:7px; padding:7px 10px; font-size:13.5px; width:100%; font-weight:400; background:var(--surface); line-height:1.45; transition:border-color var(--ease),box-shadow var(--ease) }
+input:not([type=checkbox],[type=radio]):hover,select:hover,textarea:hover { border-color:color-mix(in srgb,var(--muted) 32%,var(--line)) }
+.search input[type=search],.address input[type=text],.findbar input[type=search] { border:0; padding:0; background:transparent; width:0; outline:0; box-shadow:none }
+select { appearance:none; -webkit-appearance:none; display:inline-block; width:auto; max-width:100%; min-height:32px; padding:5px 28px 5px 10px; font-size:13px; white-space:nowrap; text-overflow:ellipsis; cursor:pointer; background:var(--surface) var(--select-arrow) no-repeat right 9px center / 12px 12px }
+select::picker-icon { display:none }
+.field>select { display:block; width:100% }
+.check { display:flex; gap:8px; align-items:center; font-size:13px; padding:4px 0 }
+input[type=checkbox],input[type=radio] { margin:0; width:15px; height:15px; flex:none }
+input[type=checkbox].switch { appearance:none; width:36px; height:20px; background:color-mix(in srgb,var(--muted) 40%,var(--line)); border-radius:14px; padding:2.5px; cursor:pointer; transition:background-color var(--ease) }
+.switch:before { content:""; display:block; height:15px; width:15px; border-radius:50%; background:white; box-shadow:0 1px 2px #00000024; transition:transform var(--ease) }
+input.switch:checked { background:var(--button) }
+.switch:checked:before { transform:translateX(16px) }
+.setting { display:flex; gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid var(--hairline); flex-wrap:wrap }
+.setting>.grow { min-width:min(145px,100%) }
+.setting:last-child { border:0 }
+.setting small { margin-top:2px }
+.setting>.ic+.ic { margin-left:-6px }
+.setting select { max-width:100% }
+.setting>.avatar { height:32px; width:32px }
+.sectionTitle { margin:20px 0 8px; font-size:13px; font-weight:600; color:var(--muted) }
+.progress { height:5px; border-radius:8px; background:var(--line); display:flex; overflow:hidden; margin:8px 0 }
+.progress i { background:var(--button); border-radius:8px }
+.mono,pre { font:12.5px/1.75 Consolas,monospace; overflow-wrap:anywhere; white-space:pre-wrap; background:var(--field); padding:12px; border-radius:var(--round) }
+table { border-collapse:collapse; font-size:13px; width:100%; text-align:left; font-variant-numeric:tabular-nums }
+td,th { border-bottom:1px solid var(--hairline); white-space:nowrap; padding:9px 10px }
+th { background:color-mix(in srgb,var(--field) 65%,var(--surface)); font-weight:500; color:var(--muted); font-size:12px }
+mark { background:var(--mark-bg); color:var(--mark-ink); border-radius:2px }
+mark.current { background:var(--match); outline:1px solid var(--orange) }
+.panel { position:absolute; overflow:hidden; z-index:5; right:18px; bottom:16px; width:min(620px,calc(100% - 36px)); max-height:calc(100% - 40px); height:580px; border:1px solid color-mix(in srgb,var(--muted) 16%,var(--line)) }
+.panel>header { background:var(--surface); border-bottom:1px solid var(--hairline); padding:10px 14px 10px 16px; gap:6px }
+.panel .content { padding:2px 18px 14px }
+.address { display:flex; align-items:center; gap:8px; min-height:38px; border-bottom:1px solid var(--hairline); flex-wrap:wrap; padding-block:3px }
+.address>span:first-child { color:var(--muted); font-size:12.5px; width:44px }
+.address select { border:0; background-color:transparent; padding:4px 24px 4px 2px; min-height:28px; font-size:13.5px }
+.address input[type=text] { min-width:40px; font-size:13.5px }
+.panel textarea { min-height:152px; flex:1; resize:none; border:none; padding:14px 0 6px; font-size:14.5px; line-height:1.78 }
+.panel footer { justify-content:start; background:var(--surface) }
+.minDraft { bottom:0; height:auto; max-width:348px; border-radius:10px 10px 0 0 }
+.settings { grid-row:1/-1; grid-column:1/-1; display:grid; grid-template-columns:216px minmax(0,1fr); height:100%; background:var(--page) }
+.settings aside { padding:16px 12px; border-right:1px solid var(--line); background:var(--side) }
+.settings aside h2 { margin:14px 10px 12px; font-size:18px }
+.settings .navitem { margin:2px 0; min-height:34px }
+.settings article,.page { padding:26px clamp(20px,4.5cqw,64px); width:100%; max-width:920px; margin-inline:auto }
+.box { padding:4px 18px; margin-top:10px; background:var(--surface); border:1px solid var(--line); border-radius:11px }
+.page { padding:24px 3.2cqw 40px; max-width:1040px; height:100%; overflow:auto }
+.page .tabs,.settings .tabs { margin:14px 0 10px }
+.gateway { grid-column:1/-1; grid-row:1/-1; display:grid; place-items:center; overflow:auto; background:var(--page); padding:20px }
+.wizard { width:min(100%,600px); margin:auto; overflow:hidden }
+.wizard>header { padding:18px 26px 0 }
+.wizard>section { padding:16px 26px 22px }
+.wizard h1 { margin-bottom:8px }
+.providers { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:18px }
+.providers button { min-height:62px; font-size:13.5px; white-space:normal }
+.providers b { font-size:17px; font-family:"Segoe UI",sans-serif; font-weight:700 }
+.drawer { place-items:start; padding:0 }
+.drawer .sidebar { height:100%; width:232px; box-shadow:var(--shadow) }
+.findbar { padding:5px 8px; background:var(--field); border:1px solid var(--line); border-radius:8px; margin-bottom:12px }
+.compact .line3 { display:none }
+.compact .mail { padding-block:8px }
+@container window (max-width:1220px) {
+  .toolbar .btn { padding-inline:5px }
+  .toolbar { padding-inline:10px; gap:2px }
+  .toolbar .optional { display:none }
+  .win .ic { width:33px }
+  .from time { max-width:92px; text-align:right }
+}
+@container window (max-width:1079.98px) {
+  #frame #app { grid-template-columns:minmax(0,1fr); --list:clamp(300px,37cqw,350px); --pad:20px }
+  #app>.sidebar { display:none }
+  .hamburger { display:flex }
+  .top { padding-left:10px }
+  .toolbar .btn span { display:none }
+  .toolbar .btn { width:32px }
+  .search kbd { display:none }
+  .settings { grid-template-columns:192px minmax(0,1fr) }
+}
+@container window (max-width:759.98px) {
+  #frame #app { --pad:18px; grid-template-rows:52px minmax(0,1fr) }
+  #app .work { grid-template-columns:minmax(0,1fr) }
+  .work:not(.open)>.reader,.work.open>.list { display:none }
+  .back { display:flex }
+  .win,.top .sep,.sync .btn span,.search .extra,.sync>.ic,.accountInfo { display:none!important }
+  #app .toolbar { position:static; flex-direction:row; width:100%; padding:0 8px; border-radius:0; min-height:45px }
+  #app .toolbar .grow { display:flex }
+  #app .headline { padding-top:15px }
+  #app .headline h1 { font-size:20px }
+  #app .readScroll { padding-inline:var(--pad) }
+  .settings { display:flex; flex-direction:column }
+  #app .settings aside { display:flex; padding:6px; flex:none; white-space:nowrap; overflow:auto }
+  .settings aside :is(h2,.navitem svg) { display:none }
+  #app .settings aside .navitem { flex:none; width:auto; min-height:33px }
+  .settings article,.page { padding:18px 14px }
+  #app .panel:not(.minDraft) { inset:0; height:100%; width:100%; max-height:100%; border:0; border-radius:0 }
+  .form { gap:10px }
+  .providers { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .gateway { padding:12px; display:flex; align-items:flex-start }
+  #app .wizard>section { padding:16px }
+  .sheet .content,.panel .content { padding-inline:16px }
+  .sheet footer,.panel footer,.wizard footer { padding:10px; gap:5px }
+  .from { flex-wrap:wrap; gap:8px }
+  .from time { font-size:11px }
+  .toolbar .btn { width:29px }
+  .shade { padding:10px }
+  .shade.drawer { padding:0 }
+  .bar { flex-wrap:wrap }
+  .mail .line1 { flex-wrap:wrap }
+  .top { gap:3px; padding-right:5px }
+  .panel .account { display:none }
+  .toast { font-size:12px; padding:8px }
+}
+@container window (max-width:450px) {
+  .form { grid-template-columns:1fr }
+  .toolbar .sep { display:none }
+  .from .avatar { display:none }
+  .file { gap:6px }
+  .file .ic { width:27px }
+  .line1 time { font-size:11px }
+  .btns { flex-wrap:wrap }
+  .top .search .pill { display:none }
+  .address select { max-width:78% }
+}
+@media(max-width:1120px) {
+  #studio .picker { max-width:156px }
+  #studio .prev,#studio .next,#widthBtn span { display:none }
+}
+@media(max-width:850px) {
+  #studio>div { display:flex; height:auto; min-height:58px; padding-block:7px; gap:5px; flex-wrap:wrap; justify-content:space-between }
+  #appearance button { padding:5px 11px }
+  #studio .picker { max-width:45vw }
+  #studio .right { gap:3px }
+  #specLink span { display:none }
+  #frame { margin-top:10px; height:max(600px,calc(100dvh - 92px)) }
+}
+@media(max-width:550px) {
+  #appearance { order:3; width:100% }
+  #appearance button { flex:1; min-height:29px }
+  #studio .picker { max-width:54vw }
+  #studio .right .sep { display:none }
+  #studio .right>button { padding:0 5px }
+  #frame { width:98%; height:max(600px,calc(100dvh - 120px)) }
+  #widths { right:4px }
+  #directory input { max-width:none; order:3 }
+}
+@container window (min-width:1080px) {
+  #frame #app.collapsed { grid-template-columns:minmax(0,1fr) }
+  #app.collapsed>.sidebar { display:none }
+  .collapsed .hamburger { display:flex }
+}
+#app .shade { grid-template-rows:minmax(0,1fr); grid-template-columns:minmax(0,1fr) }
+#app .sheet .content { min-height:0 }
+#app .sheet>header,#app .sheet>footer,#app .panel>footer { flex:none }
+#app .drawer { justify-items:start }
+#app .minDraft { height:auto; min-height:0; top:auto; bottom:0 }
+#app .sync .btn:not(.warn) svg { color:var(--muted) }
+#app .sync .warn { color:var(--orange) }
+</style>
+</head>
+<body>
+<header id="studio"></header>
+<main id="frame" aria-label="Posta 客户端预览"><div id="app"></div></main>
+<button id="leave" class="btn" data-act="!focus">退出预览 · Esc</button>
+<footer id="notes" aria-labelledby="guideTitle">
+  <div class="between bar">
+    <h2 id="guideTitle">设计说明与视觉规范</h2>
+    <button class="link" data-act="!preview">返回设计稿 ↑</button>
+  </div>
+  <div class="guide">
+    <section class="wide overview">
+      <div>
+        <h3>Posta · 轻盈三栏</h3>
+        <p>左侧选邮箱，中间扫读主题，右侧核对身份并回复。切换邮件时，导航、列表和阅读工具栏各自留在原位。写信面板可收起，方便回看原信。</p>
+      </div>
+      <div>
+        <h3><span id="viewName"></span><small id="viewRef"></small></h3>
+        <p id="viewNote"></p>
+      </div>
+    </section>
+    <section class="wide structure">
+      <div>
+        <h3>窗口布局 · 1280 × 800</h3>
+        <div class="columnsDemo">
+          <div>导航<strong>216 px</strong></div>
+          <div>邮件列表<strong>约 358 px</strong></div>
+          <div>阅读区<strong>约 706 px</strong></div>
+        </div>
+        <small>尺寸为逻辑像素。顶部搜索与同步栏高 52 px，阅读工具栏高 46 px，正文、信头与附件统一居中对齐于 620 px 视觉轴线。</small>
+      </div>
+      <div>
+        <h3>窗口变窄时</h3>
+        <dl>
+          <dt>≥ 1080 px</dt><dd>三栏并排。列表占窗口宽度的 28%，在 336–410 px 之间调整，余宽留给正文。</dd>
+          <dt>760–1079 px</dt><dd>导航收进抽屉，列表和正文并排。左上角保留导航和写信入口。</dd>
+          <dt>＜ 760 px</dt><dd>列表、正文逐级切换，写信占满窗口。返回时保留筛选、选中行与滚动位置。</dd>
+        </dl>
+      </div>
+    </section>
+    <section class="wide headerGuide" aria-labelledby="headerGuideTitle">
+      <h3 id="headerGuideTitle">阅读区信头 · 原地展开</h3>
+      <p>默认显示发件人姓名、完整地址、收件账户、收件人摘要和发送时间。点击“发给我”一行，详情在摘要下方展开，分隔线与正文一起下移。点击正文保持展开，再点摘要或按 <kbd>Esc</kbd> 收起。</p>
+      <div class="headerExamples">
+        <figure>
+          <figcaption>收起 · 核对发件人和收件账户</figcaption>
+          <div></div>
+        </figure>
+        <figure class="expanded">
+          <figcaption>展开 · 核对收件人、抄送和完整时间</figcaption>
+          <div></div>
+        </figure>
+      </div>
+      <dl class="rules">
+        <dt>显示规则</dt><dd>保留首行发件人信息。详情依次显示收件人、抄送、回复至和带时区的发送时间。没有抄送时省略该行，回复地址与发件地址相同时省略“回复至”。</dd>
+        <dt>回复提醒</dt><dd>回复地址不同，用警告色标出实际地址。回复域名与发件域名不一致时，即使信头收起，也在邮件顶部显示目标地址和“查看信头”入口。</dd>
+        <dt>排版</dt><dd>头像 38 px，发件人 14.5 px 半粗体，地址和摘要 12 px。详情与摘要间隔 6 px，详情字号 12.5 px、行高 20 px，标签与内容间距 12 px，行距 2 px。</dd>
+        <dt>高度</dt><dd>示例中的三个字段各占一行，展开后增加 70 px。长地址在内容列内换行，信头随内容增高，正文始终从分隔线下方 18 px 开始。</dd>
+      </dl>
+    </section>
+    <section class="wide palette">
+      <h3>明亮与黑暗配色</h3>
+      <p>大面积使用中性灰和纯白，正文以明暗对比区分层级。侧栏用灰底标出当前文件夹，邮件列表用浅蓝或深蓝底标出选中行。蓝点表示未读，橙色星标用于跟进。</p>
+      <div class="palettePair">
+        <div class="scheme scheme-light"><h4>明亮<small>纯白与银灰</small></h4><div class="swatches"></div></div>
+        <div class="scheme scheme-dark"><h4>黑暗<small>炭黑与深灰</small></h4><div class="swatches"></div></div>
+      </div>
+    </section>
+    <section>
+      <h3>字体与阅读密度</h3>
+      <div class="specLine"><strong style="font-size:22px">周六的骑行路线</strong><code>邮件标题 · 22 px / 600</code></div>
+      <div class="specLine"><strong style="font-size:17px">全部收件箱</strong><code>列表标题 · 17 px / 600</code></div>
+      <div class="specLine"><span style="font-size:16px">早上 8:30 在东门集合。</span><code>正文 · 16 px / 400</code></div>
+      <div class="specLine"><strong>本周项目进展与下周计划</strong><code>列表 · 14 px / 未读加粗</code></div>
+      <div class="specLine"><span class="sub">12月16日 10:42</span><code>时间 · 12 px / 400</code></div>
+      <p>中文使用 Microsoft YaHei UI，西文和数字使用 Segoe UI，邮件源码使用 Consolas。正文行高 1.82 倍，行宽约 36–38 个汉字，与信头、附件共享 620 px 居中轴线，支持 80%–160% 缩放。</p>
+      <p>舒适密度显示发件人、主题与摘要。紧凑密度隐藏摘要，保留账户、附件和处理状态。</p>
+    </section>
+    <section>
+      <h3>间距、圆角与层次</h3>
+      <dl>
+        <dt>间距</dt><dd>以 8 px 为基准。4 px 连接同一行内的标识，16 px 区分内容组，24 px 留给弹窗内边距。</dd>
+        <dt>圆角</dt><dd>标签 4 px，筛选项 6 px，常规按钮 8 px，选中邮件 9 px，对话框 13 px。</dd>
+        <dt>分隔</dt><dd>栏间用 1 px 轻线，内容内用更淡的发丝线；未加星图标与分组管理入口常态收敛，悬停或聚焦时显现。菜单和编辑器用轻阴影标出浮层。</dd>
+      </dl>
+      <div class="measure" id="spacingScale"></div>
+      <h3 class="subhead">操作与键盘焦点</h3>
+      <div class="sampleRow" aria-label="按钮样式示例">
+        <span class="primary composeBtn" id="composeSample"></span><span class="outline">取消</span>
+        <span class="sampleFocus">键盘焦点</span><span class="red">永久删除</span>
+      </div>
+      <p>“写邮件”使用蓝色图标和文字，按钮高 38 px。常规按钮最小高度 32 px。工具栏采用次级文字与发丝底线，悬停高亮主色。分段按钮用明暗变化标明当前筛选，键盘焦点用 2 px 描边。</p>
+    </section>
+    <section>
+      <h3>账户身份与邮件状态</h3>
+      <div class="sampleRow" id="accountSamples"></div>
+      <p>同一账户在导航、列表、阅读区和发件人选择器中沿用同一种识别色。色点与账户短名一起显示，回复时可核对完整发件地址。</p>
+      <div class="sampleRow" id="mailSamples"></div>
+      <p>未读邮件在头像左侧显示 7 px 蓝点，发件人和主题加粗。发件人用 14 px，主题用 13.5 px，摘要用 12.5 px。星标、优先级和提醒分别用星形、箭头和铃铛表示；未加星项在悬停、选中或聚焦时显现。</p>
+      <h3 class="subhead">键盘操作</h3>
+      <div class="keyList">
+        <span><kbd>Ctrl K</kbd>搜索邮件</span><span><kbd>Ctrl F</kbd>正文查找</span>
+        <span><kbd>Ctrl N</kbd>写邮件</span><span><kbd>Ctrl R</kbd>回复</span>
+        <span><kbd>F8</kbd>下一封未读</span><span><kbd>Esc</kbd>返回或收起</span>
+      </div>
+    </section>
+    <section>
+      <h3>状态反馈与可访问性</h3>
+      <div id="feedbackSamples"></div>
+      <p>提示同时给出图标、原因和下一步操作。普通文字的对比度目标为 4.5∶1，大号文字和关键图标为 3∶1。高对比度模式下，选中项增加系统色描边。</p>
+      <p>主题切换保留当前窗体、草稿和阅读位置。在“设置 → 常规与外观”中选择“跟随系统”，即可随 Windows 外观切换。</p>
+    </section>
+  </div>
+  <div class="between bar"><small>Posta · Windows v1.0　／　需求基线 2026-12-16　／　交互设计稿，数据与系统操作均为模拟</small>
+    <div class="btns"><button class="link" data-act="!directory">界面目录</button><button class="link" data-act="!preview">回到顶部 ↑</button></div>
+  </div>
+</footer>
+<dialog id="directory" aria-label="界面目录"></dialog>
+<script>
+'use strict';
+
+const paths = {
+  grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  left:'M15 6l-6 6 6 6',right:'M9 6l6 6-6 6',down:'M6 9l6 6 6-6',up:'M6 15l6-6 6 6',
+  back:'M20 12H4m7-7-7 7 7 7',next:'M4 12h16m-7-7 7 7-7 7',
+  screen:'M2 4h20v13H2z M12 17v4m-4 0h8',phone:'M6 2h12v20H6z M11 19h2',
+  sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+  moon:'M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z',expand:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+  pane:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M9 4v16',menu:'M3 6h18M3 12h18M3 18h18',
+  inbox:'M2 13l4-9h12l4 9v6q0 1-1 1H3q-1 0-1-1zM2 13h6l2 3h4l2-3h6',
+  star:'M12 2l3.1 6.4 7.1 1-5.1 5 1.2 7L12 18 5.7 21.4l1.2-7-5.1-5 7.1-1z',
+  bell:'M18 9a6 6 0 0 0-12 0c0 5-2 6-3 8h18c-1-2-3-3-3-8M10 20a2.4 2.4 0 0 0 4 0',
+  file:'M5 2h10l5 5v15H5z M14 2v6h6M9 12h7m-7 4h5',
+  outbox:'M2 14h5l2 3h6l2-3h5v7H2zM12 13V2m-4 4 4-4 4 4',
+  mail:'M4 4.5h16q2 0 2 2v11q0 2-2 2H4q-2 0-2-2v-11q0-2 2-2z M3 6l9 7 9-7',
+  folder:'M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z',
+  smart:'M20 12v7H3V5h6l3 3h2m4-6v7m-3.5-3.5h7M7 14h6',
+  send:'M22 2L2 10l8 4 4 8zM10 14 22 2',
+  gear:'M10 2h4l.6 2.7 2.1 1.2 2.6-.8 2 3.5-2 1.9v3l2 1.9-2 3.5-2.6-.8-2.1 1.2L14 22h-4l-.6-2.7-2.1-1.2-2.6.8-2-3.5 2-1.9v-3l-2-1.9 2-3.5 2.6.8 2.1-1.2z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+  plus:'M4 12h16M12 4v16',minus:'M4 12h16',x:'M5 5l14 14M19 5 5 19',max:'M5 5h14v14H5z',
+  edit:'M12 5H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-7 M10 15l1-4 9-9 3 3-9 9z',
+  search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
+  filter:'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  funnel:'M3 4h18l-7 9v6l-4 2v-8z',sort:'M4 5h10M4 10h7M4 15h4M17 5v15m-4-4 4 4 4-4',
+  refresh:'M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6m-5 5a8 8 0 0 0 14 4l3-3m0 6v-6h-6',
+  cloud:'M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13.5 1A4.5 4.5 0 0 1 18 19M9 14l2 2 4-4',
+  more:'M5 12h.1m6.9 0h.1m6.9 0h.1',clip:'M20 12l-8.3 8.3a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.6 5.6l-9 9a2 2 0 0 1-2.8-2.8l8-8',
+  reply:'M10 5 2 12l8 7v-4.6q8-1.4 12 5.6Q22 8 10 9.4z',
+  all:'M7 5l-6 7 6 7M14 5l-6 7 6 7v-5q5 0 8 5 0-9-8-10z',
+  forward:'M14 5l8 7-8 7v-4.6Q6 13 2 20 2 8 14 9.4z',
+  archive:'M2 4h20v5H2z M4 9v11h16V9M10 13h4',
+  trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+  tag:'M3 3h9l10 10-9 9L3 12zM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+  download:'M3 16v5h18v-5M12 3v13m-5-5 5 5 5-5',
+  check:'M4 12l5 5L20 6',box:'M4 4h16v16H4zM8 11l3 3 5-5',
+  info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7v.5',
+  alert:'M12 2 1 21h22zM12 9v5m0 3v.2',
+  clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
+  user:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
+  shield:'M12 2 3 6v5q1 7 9 11 8-4 9-11V6zM8 12l3 3 5-6',
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  database:'M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0M3 6v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0',
+  pause:'M8 4v16m8-16v16',copy:'M8 8h13v13H8z M16 5V3H3v13h2',pin:'M8 3h8l-1 8 4 4H5l4-4zM12 15v7'
+};
+function icon(name,size=18) {
+  if (!name) return '';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name==='more'?3.6:1.7}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+}
+const logo = `<div class="logo"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><path fill="white" d="M5 9.5 14.6 17a2.3 2.3 0 0 0 2.8 0L27 9.5Q26.4 8 24.5 8h-17Q5.6 8 5 9.5ZM4.5 11v10l6.6-5Zm23 0-6.6 5 6.6 5ZM5 22.4Q5.6 24 7.5 24h17q1.9 0 2.5-1.6l-7.3-5.5-1.5 1.2a3.6 3.6 0 0 1-4.4 0l-1.5-1.2Z"/></svg>Posta</div>`;
+const portraits = [
+  '<rect width="48" height="48" fill="#ffe2c7"/><path fill="#412e34" d="M7 39C5 33 10 28 10 19 9 1 36-2 38 18 39 28 45 33 41 41Z"/><path fill="#e37a49" d="M5 48Q9 35 24 35T44 48"/>',
+  '<rect width="48" height="48" fill="#cce9f4"/><path fill="#397ea5" d="M4 48Q7 35 24 35T44 48"/>'
+].map((base,i)=>`<svg viewBox="0 0 48 48">${base}<path fill="#f4b993" d="M20 29h8v8q-3 5-8 0z"/><ellipse cx="24" cy="22" rx="11.6" ry="13" fill="#ffd1a9"/><path fill="${i?'#233741':'#412e34'}" d="${i?'M12 24Q4 3 23 6q15-2 13 16l-5-8q-13 6-18 4z':'M10 25Q6 6 23 5t15 21Q27 15 26 12 20 20 10 21Z'}"/><g fill="#49333d"><ellipse cx="19" cy="23" rx="1.1" ry="1.5"/><ellipse cx="29" cy="23" rx="1.1" ry="1.5"/></g><path d="M21.5 28q2.5 2.8 5 0" fill="none" stroke="#a94d46" stroke-linecap="round"/>${i?'<g stroke="#263d49" fill="none"><circle cx="19" cy="23" r="4"/><circle cx="29" cy="23" r="4"/><path d="M23 23h2"/></g>':'<path d="M15 26h4m10 0h4" stroke="#f4a592" stroke-width="2"/>'}</svg>`);
+
+// 邮件内嵌插画以固定种子绘制，离线预览时各方案共用一张图。
+function lakeRide() {
+  const canvas=document.createElement('canvas');
+  canvas.width=1600;
+  canvas.height=420;
+  const ctx=canvas.getContext('2d');
+  ctx.scale(2,2);
+  let seed=412;
+  function random() {
+    seed=seed*16807%2147483647;
+    return seed/2147483647;
+  }
+  function fill(color,path) {
+    ctx.fillStyle=color;
+    ctx.fill(new Path2D(path));
+  }
+  function stroke(color,width,path) {
+    ctx.strokeStyle=color;
+    ctx.lineWidth=width;
+    ctx.stroke(new Path2D(path));
+  }
+  function oval(color,x,y,w,h) {
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    ctx.ellipse(x,y,w,h,0,0,2*Math.PI);
+    ctx.fill();
+  }
+  function band(y,h,from,to) {
+    const grad=ctx.createLinearGradient(0,y,0,y+h);
+    grad.addColorStop(0,from);
+    grad.addColorStop(1,to);
+    ctx.fillStyle=grad;
+    ctx.fillRect(0,y,800,h);
+  }
+  band(0,128,'#82c7e6','#ffefd4');
+  oval('#ffefb9',522,62,33,33);
+  for (const [x,y] of [[90,31],[192,50],[629,36],[320,18],[397,77]]) {
+    for (let j=0;j<13;j++) oval('#fffbe7ab',x+random()*76,y+random()*6,11+random()*26,1+random()*4);
+  }
+  fill('#91bdd1','M0 102L95 61 149 78 212 44 255 61 292 40 367 81 380 78 419 91 462 69 513 96 640 46 730 80 800 51V131H0Z');
+  fill('#fffae2','M181 61L212 44 255 61 217 53 223 60 209 54 199 59 202 54ZM262 57L292 40 337 64 297 51 307 60 287 50Z');
+  fill('#6396ae','M0 120L95 73 153 91 210 65 270 95 312 79 393 104 421 101 459 107 518 91 547 101 652 67 729 82 800 77V128H0Z');
+  fill('#356d83','M0 44Q90 54 143 98L201 92 259 112 320 107 390 122H0ZM800 37Q740 49 662 85L598 91 530 116 465 120H800Z');
+  band(117,75,'#94dbdd','#3e99ae');
+  for (let j=0;j<215;j++) {
+    const x=random()*800;
+    ctx.fillStyle=Math.abs(x-516)<random()*58?'#ffefbde0':'#e2ffff6e';
+    ctx.fillRect(x,119+random()*61,random()*25,random()*1.6);
+  }
+  function pine(x,y,h,c) {
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.scale(h/100,h/100);
+    fill(c,'M-1 0V-14L-23-10-14-23-20-21-8-38-17-33-7-51-13-47-4-69-8-63 0-100 9-61 5-66 15-44 9-47 19-30 11-33 23-14 3-16 2 0Z');
+    ctx.restore();
+  }
+  for (let j=0;j<92;j++) {
+    const x=random()*290;
+    pine(x,124,10+random()*(70-x*.2),'#245966');
+    pine(800-x*.65,125,13+random()*40,'#2e666a');
+  }
+  fill('#367672','M0 96L124 116 311 123 260 129 0 139ZM800 104L577 123 644 130 800 129Z');
+  fill('#99b855','M0 103Q124 132 263 137Q545 177 800 114V210H0Z');
+  fill('#ecce79','M0 154Q123 126 260 149Q502 185 800 131V210H0Z');
+  fill('#ffebbc','M0 129Q211 135 313 157Q530 196 800 133V171Q516 236 300 173Q181 141 0 131Z');
+  fill('#56935b','M0 122Q80 139 198 164T635 211L800 171V210H0Z');
+  for (let j=0;j<110;j++) {
+    const x=random()*300;
+    oval(['#356e52','#4e874d','#a2b640','#e5b643'][j%4],x,139+x*.25+random()*30,random()*34,random()*17);
+  }
+  for (const [x,h] of [[141,95],[116,124],[50,164],[82,120],[18,203],[706,89],[748,156],[783,193],[805,218]]) pine(x,x<400?151:149,h,'#194f4d');
+  for (const [x,h] of [[40,190],[87,120],[155,70],[772,176],[738,110]]) pine(x,172,h,'#103f43');
+  for (let j=0;j<60;j++) {
+    const x=random()*800;
+    oval('#225946',x,217-Math.pow((x-435)/95,2),random()*31,random()*12);
+  }
+  for (let j=0;j<215;j++) {
+    const x=random()*800;
+    const y=211-Math.pow((x-440)/67,2)+random()*38;
+    oval(j%3?'#f9cd56':'#fff3d1',x,y,random()*3,random()*3);
+  }
+  stroke('#2a5564',1.7,'M390 40q7-1 10 5 3-6 11-7M420 32q4 0 6 3 2-4 8-5M416 51q4 0 6 3 2-4 8-5');
+  fill('#fffce4','M355 133l13-20v20ZM371 132v-15l8 15Z');
+  fill('#3c6571','M353 134h29l-4 4h-20Z');
+  ctx.translate(489,172);
+  oval('#ad905c77',0,12,55,3);
+  ctx.lineJoin='round';
+  ctx.lineCap='round';
+  const navy='#162f46';
+  stroke(navy,3,'M-10-3a15 15 0 1 1-30 0 15 15 0 1 1 30 0M39-3a15 15 0 1 1-30 0 15 15 0 1 1 30 0');
+  stroke('#db522f',3,'M-25-3L-11-24 16-24 0-3H-25M-13-30 0-3M24-3 14-30');
+  stroke(navy,3,'M10-30h11q4 1 1 5M-19-30h10');
+  stroke('#a35438',5,'M-12-34L-11-17-6-8');
+  stroke('#e49c64',6,'M-7-31 5-22 1 2');
+  stroke(navy,9,'M-10-36-14-30-1-26');
+  stroke(navy,4,'M0 3h7M-9-8h5');
+  fill('#fb762f','M-17-38Q-8-54 4-56L13-47 2-38-5-31Z');
+  stroke('#ffc63a',6,'M-12-40-2-36');
+  stroke('#a85939',4,'M8-47 10-36 21-30');
+  stroke('#ffb366',4,'M4-46 6-35 16-31');
+  stroke('#f88332',7,'M4-51 7-45');
+  oval('#db8554',10,-57,6,7);
+  fill(navy,'M2-58q0-12 15-6l3 7-12-2-2 5Z');
+  stroke(navy,1.8,'M12-57l5 1');
+  return canvas.toDataURL();
+}
+const landscape=lakeRide();
+
+
+const $=selector=>document.querySelector(selector);
+const app=$('#app');
+const frame=$('#frame');
+const directory=$('#directory');
+const groups=[
+  ['邮箱与阅读','§2 · §4.2–4.4','账户色点与短名同时出现。未读另用粗体和圆点，星标、提醒和优先级各自独立。列表按收取时间倒序，阅读区可以单独滚动。',{
+    inbox:'全部收件箱',read:'阅读邮件',details:'完整信头',contact:'联系人菜单',more:'阅读更多菜单',source:'邮件源码',plain:'纯文本查看',find:'正文内查找',quote:'多层引用',invoice:'电子发票与宽表格',remote:'远程图片拦截',loaded:'本次加载图片',unsafe:'地址与链接警告',link:'核对跳转地址',eml:'本地 EML 只读',chooseFile:'打开本地邮件',saveMail:'另存原始 EML',large:'大邮件加载',broken:'排版异常',download:'附件下载管理',risk:'高风险附件',saveFile:'附件另存与重名',starred:'星标',unread:'未读筛选',attached:'有附件筛选',sort:'列表排序',filter:'快速筛选',nextUnread:'下一封未读',newMail:'有新邮件',empty:'空收件箱',drawer:'导航抽屉'
+  }],
+  ['首次使用与账户接入','§3 · AC-01 / 04 / 11–13','常用邮箱从预设开始。收信和发信分别测试，单端失败时保留表单。界面使用虚构地址和掩码，连接结果为预设样例。',{
+    welcome:'添加邮箱',preset:'邮箱与授权码',manual:'手动配置',test:'正在测试连接',success:'收发测试通过',partial:'发信待配置',testError:'连接失败',tls:'证书错误',oauthOnly:'仅支持 OAuth 的提示',pop:'POP3 首次收取',uidl:'缺少 UIDL',vault:'凭据库不可用',firstSync:'首次同步'
+  }],
+  ['文件夹与批量整理','§3.3 · §4.2 · AC-19 / 20 / 27','跨账户操作分别汇总结果。移动限定同一账户，永久删除前列出确认范围。POP3 文件夹的操作只影响本机副本。',{
+    account:'账户文件夹树',sent:'已发送',archive:'归档',spam:'垃圾邮件',trash:'回收站',serverDraft:'服务器草稿只读',custom:'自定义文件夹',create:'新建菜单',folderMenu:'文件夹菜单',newFolder:'新建文件夹',renameFolder:'重命名文件夹',deleteFolder:'删除非空文件夹',pinned:'常用文件夹管理',context:'邮件右键菜单',organize:'整理与优先级',move:'移动邮件',copyOnly:'仅能复制',batch:'跨账户多选',report:'批量操作结果',undoDelete:'移入回收站撤销',delete:'永久删除',clear:'清空文件夹',noDelete:'无法精确清除',noMapping:'缺少文件夹映射'
+  }],
+  ['标签与提醒','§4.2.1 · §4.5 · AC-21–26','标签和提醒绑定到当前账户中的这份邮件。归档后仍能找到它，移入垃圾邮件或回收站时暂停提醒。打开原信后仍需主动完成。',{
+    tagged:'标签邮件',grouped:'分组邮件',tags:'标签与分组',newTag:'新建标签',editTag:'标签改名与移组',group:'编辑分组',duplicate:'标签重名',batchTags:'批量添加或移除',dropTag:'删除标签',dropGroup:'删除分组',reminders:'提醒中心',remind:'稍后提醒',later:'延期与编辑提醒',due:'到期原信',completed:'已完成提醒',locate:'原邮件待定位',paused:'提醒已暂停'
+  }],
+  ['搜索与往来记录','§4.3 · §4.6 · AC-08 / 24 / 28','搜索限定本机索引范围，显示收取日期、附件与标签交集。往来记录按完整地址区分联系人，同一人可以从邮件切换到附件。',{
+    advanced:'高级搜索',results:'搜索结果',noResults:'搜索无匹配',incomplete:'索引覆盖不全',saveSearch:'保存搜索',smart:'智能文件夹',editSearch:'编辑智能文件夹',invalid:'搜索条件失效',removeSearch:'删除智能文件夹',history:'往来邮件',files:'往来附件',bulkSave:'离线批量另存'
+  }],
+  ['写信与本机草稿','§3.2 · §5.1–5.2 · AC-02 / 05 / 18','编辑区常驻完整发件地址。回复继承原信身份，换账户时核对签名。正文使用纯文本，停顿 2 秒保存到本机。',{
+    compose:'写邮件',chooseSender:'选择发件账户',reply:'回复',replyAll:'全部回复',forward:'转发',mailto:'mailto 唤起',addresses:'近期联系人与补全',invalidAddress:'地址格式错误',attach:'添加附件',oversize:'附件大小超限',signature:'切换签名确认',cross:'跨账户发送确认',unavailable:'发件账户不可用',noSubject:'空主题确认',minimized:'收起编辑器',drafts:'本机草稿',draft:'继续编辑',saveError:'草稿保存失败',discard:'放弃草稿'
+  }],
+  ['发件箱与恢复','§5.3 · AC-06 / 17 / 18','发件箱以任务计数，展开后按地址显示提交结果。普通重试只处理明确的临时失败。最终响应丢失时单独核对，补存副本独立进行。',{
+    outbox:'发件箱',buffer:'发送前撤销',queued:'离线排队',sending:'正在提交',delivery:'逐地址混合结果',unknown:'发送结果待确认',resend:'重复投递风险',fixAddress:'修正失败地址',copyError:'已发送副本补存',cancelTask:'取消未提交任务',recovered:'重启恢复队列'
+  }],
+  ['同步与离线','§4.1 · AC-01 / 03 / 05 / 20','先展示已下载内容，再补齐同步。账户各自显示上次成功时间和恢复入口。无法确认原件时保留本机记录，等待用户核对。',{
+    sync:'同步状态',offline:'离线阅读',missing:'正文未下载',retry:'网络重试',auth:'认证失效',password:'更新授权码',conflicts:'同步冲突',reconcile:'原件核对',rebuild:'文件夹标识变化',disk:'磁盘空间不足'
+  }],
+  ['设置与本地数据','§6.2–6.3 · §7 · AC-09','按操作目的组织设置。账户身份、服务器和文件夹映射分开编辑。可重建缓存与本机独有数据分列，移除前先处理待发任务。',{
+    general:'常规与外观',accounts:'账户管理',identity:'账户身份与签名',servers:'收发服务器',mapping:'特殊文件夹映射',pause:'暂停账户',pausedAccount:'已暂停账户',privacy:'阅读与隐私',sorting:'整理与检索',alarm:'邮件提醒设置',writing:'写信与发送',seconds:'自定义撤销秒数',notifications:'系统通知',network:'网络与数据',proxy:'手动代理',storage:'存储明细',clean:'清理缓存',index:'重建索引',diagnostic:'导出诊断包',remove:'移除前检查',exportData:'导出本地邮件',confirmRemove:'确认移除账户'
+  }],
+  ['Windows 系统入口','§6.1 · AC-16 / 18','系统入口复用当前主窗口。通知默认隐藏发件人和主题。退出时先处理缓冲中的邮件，安装与卸载围绕当前 Windows 用户。',{
+    install:'安装 Posta',installed:'安装完成',associations:'默认应用关联',tray:'系统托盘菜单',notify:'新邮件通知',notice:'到期提醒通知',exit:'退出与待发任务',exitBuffer:'缓冲期间退出',uninstall:'卸载与保留数据'
+  }],
+  ['P1 后续预览','§1.3 · §4.7','这些窗体用于讨论后续版本的方向。首版接入以密码或应用专用密码为准，写信使用内嵌纯文本编辑器。',{
+    oauth:'浏览器授权',thread:'账户内会话',serverSearch:'服务器历史搜索',standalone:'独立写信窗口',shortcuts:'自定义快捷键',rules:'自动分拣规则',rule:'编辑分拣规则',previewRule:'历史命中预览',note:'私人备注',templates:'纯文本模板',template:'编辑与插入模板',print:'打印预览',update:'应用内更新'
+  }]
+];
+const screens=Object.assign({},...groups.map(group=>group[3]));
+const ids=Object.keys(screens);
+const accounts=['生活','工作','订阅'];
+const colors=['var(--life)','var(--work)','var(--digest)'];
+const emails=['muyan@home.example','mu.yan@studio.example','mu@digest.example'];
+const tagColors=['#d46d21','#25915c','#3574c6','#cb5454'];
+const tags=['发票','待报销','项目','旅行'];
+const messages=[
+  ['林夏',0,'10:42','周六的骑行路线','从东门出发，沿河骑到湖边公园。路线见附件。','linxia@ride.example','环湖骑行路线.pdf'],
+  ['陈晨',1,'09:18','本周项目进展与下周计划','沐言，设计组这周完成了新版原型，想跟你确认一下评审安排。','chen@studio.example','项目周报.pdf',2],
+  ['云行出行',0,'08:56','电子发票已开具','您申请的 12 月行程电子发票已开具，请查收附件。','bill@trip.example','行程电子发票.pdf',0],
+  ['Design Weekly',2,'08:30','用好留白，设计更清晰的界面','本期精选 6 个提升阅读体验的排版细节。','editor@weekly.example'],
+  ['周予安',1,'昨天','关于品牌手册的几点反馈','新版配色很好看，我把几处细节调整写在批注里了。','an@studio.example','品牌手册.pdf'],
+  ['山野俱乐部',0,'昨天','冬日徒步活动报名成功','路线与集合地点已确认，记得准备好防风外套。','club@hike.example',null,3],
+  ['何嘉宁',1,'昨天','下周三的产品评审会','会议室已预订，下午两点在三楼星河会议室见。','he@studio.example'],
+  ['像素周刊',2,'12-14','设计中的秩序与节奏','本周的阅读清单已送达。','news@pixel.example'],
+  ['财务中心',1,'12-13','差旅报销与发票提交说明','本月报销将在 18 日截止，请提前提交电子发票。','finance@studio.example','差旅报销.pdf',0],
+  ['林夏',0,'12-11','湖边公园的秋天','上次骑车时拍的几张照片，一起分享给你。','linxia@ride.example','湖边公园.jpg'],
+  ['宋澈',1,'12-10','展板尺寸确认','请按附件中的规格导出最终文件。','che@studio.example','展板规格.pdf',2],
+  ['城市书店',0,'12-08','预约的书已到店','凭本邮件中的取书码到服务台领取，取书码 785024。','info@books.example'],
+  ['活动中心',2,'12-06','领取本周福利','请在活动结束前核对信息。','service@promo.example','活动说明.exe'],
+  ['我',1,'12-05','确认下周会议时间','周三下午两点可以，我会带上新的设计稿。','mu.yan@studio.example'],
+  ['林夏',0,'12-02','湖畔日落','周末的日落很好看，照片一起发你。','linxia@ride.example','落日.jpg'],
+  ['邮件投递系统',1,'12-01','退信通知 · 地址不存在','邮件未能投递至 yao@studio.example，请核对地址后重新发送。','postmaster@studio.example']
+];
+let current='inbox', selected=0, width=0, query='', mode='auto', isReading=false;
+let order='time', accountIndex=0, selectedRows=[], savedDraft=null, composeMode='compose', contactIndex=0;
+let navHidden=false, compact=false, zoom=100, undoSeconds=0, lastListTop=0, lastView='inbox';
+const expanded=new Set(['常用文件夹','标签','账户']);
+const stars=new Set([1,4,8]);
+const unread=new Set([1,2,3,5,6,7,8,9,10,11,14,15]);
+const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+function button(label,action,graphic='',kind='btn',extra='') {
+  return `<button type="button" class="${kind}" data-act="${escape(action)}" title="${escape(label)}" ${extra}>${icon(graphic,17)}<span class="cut">${escape(label)}</span></button>`;
+}
+const primary=(label,action,graphic)=>button(label,action,graphic,'primary');
+const link=(label,action,graphic)=>button(label,action,graphic,'link');
+const outline=(label,action,graphic)=>button(label,action,graphic,'outline');
+const danger=(label,action)=>button(label,action,'','red');
+const ic=(name,action,label,kind='',size=18)=>`<button class="ic ${kind}" title="${escape(label)}" aria-label="${escape(label)}" data-act="${escape(action)}">${icon(name,size)}</button>`;
+const cancel=(action='!back',label='取消')=>outline(label,action);
+const dot=color=>`<i class="dot" style="--color:${color}"></i>`;
+const account=i=>`<span class="account">${dot(colors[i])}${accounts[i]}</span>`;
+const tag=i=>`<span class="tag" style="--color:${tagColors[i]}">${tags[i]}</span>`;
+const avatar=(i=0)=>{
+  const palette=[['云','#e7f1ff','#105da9'],['D','#333336','#fff'],['周','#ffede6','#9c422e'],['山','#e1f3e7','#23633e'],['何','#ededf0','#525258'],['像','#fff0d9','#885015']];
+  if(i<2) return `<span class="avatar">${portraits[i]}</span>`;
+  const [letter,bg,tone]=palette[i-2]||[messages[i][0][0],'#ececef','#48484d'];
+  return `<span class="avatar" style="--avatar:${bg};--tone:${tone}">${letter}</span>`;
+};
+const hint=text=>`<small>${text}</small>`;
+const banner=(text,kind='',action='')=>`<div class="banner ${kind}">${icon(kind==='good'?'check':kind?'alert':'info',17)}<span class="grow">${text}</span>${action}</div>`;
+const progress=pct=>`<div class="progress" role="progressbar" aria-label="完成进度" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>`;
+const field=(label,value='',type='text',extra='')=>`<label class="field">${label}<input type="${type}" value="${escape(value)}" autocomplete="off" ${extra}></label>`;
+const options=(items,active=0,extra='')=>`<select ${extra}>${items.split('|').map((item,i)=>`<option ${i===active?'selected':''}>${item}</option>`).join('')}</select>`;
+const choice=(name,items,active=0,extra='')=>`<label class="field">${name}${options(items,active,extra)}</label>`;
+const check=(label,checked=false,extra='')=>`<label class="check"><input type="checkbox" ${checked?'checked':''} ${extra}>${label}</label>`;
+const toggle=(label,checked=true,extra='')=>`<input aria-label="${label}" type="checkbox" class="switch" ${checked?'checked':''} ${extra}>`;
+const group=content=>`<div class="form">${content}</div>`;
+const box=content=>`<div class="box">${content}</div>`;
+const section=title=>`<h3 class="sectionTitle">${title}</h3>`;
+const row=(title,description='',control='',prefix='')=>`<div class="setting">${prefix}<div class="grow">${title}${description?hint(description):''}</div>${control}</div>`;
+const tabs=items=>`<div class="tabs">${items.map(([title,id])=>button(title,id,'','tab '+(id===current?'active':''))).join('')}</div>`;
+const listTable=(heads,rows)=>`<div class="scroll"><table><thead><tr>${heads.map(head=>`<th>${head}</th>`).join('')}</tr></thead><tbody>${rows.map(record=>`<tr>${record.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const empty=(title,desc,buttons='',graphic='inbox')=>`<div class="empty">${icon(graphic,77)}<h3>${title}</h3>${hint(desc)}<div class="btns">${buttons}</div></div>`;
+const toast=(text,action='')=>`<div class="toast flex" role="status">${icon('check',17)}<span>${text}</span>${action}${ic('x','!dismiss','关闭提示')}</div>`;
+function dialog(title,content,actions='',graphic='info',size=485,close='!back') {
+  return `<div class="shade"><section class="sheet stack" role="dialog" aria-label="${title}" style="--size:${size}px">
+    <header class="flex">${icon(graphic,21)}<h2 class="grow">${title}</h2>${ic('x',close,'关闭')}</header>
+    <div class="content scroll">${content}</div>${actions?`<footer class="flex">${actions}</footer>`:''}</section></div>`;
+}
+function menu(items,position='top:106px;right:20px') {
+  return `<div class="menu" style="${position}">${items.map(item=>{
+    if(typeof item==='string') return item?hint(item):'<hr>';
+    const [label,id,graphic,key]=item;
+    return `<button data-act="${id}" ${id?'':'disabled'}>${icon(graphic,16)}${label}${key?`<kbd>${key}</kbd>`:''}</button>`;
+  }).join('')}</div>`;
+}
+function fileCard(name='环湖骑行路线.pdf',state='1.2 MB',dest='download') {
+  const ext=name.split('.').pop().toUpperCase();
+  return `<div class="file flex"><span class="fileIcon" style="background:${ext==='JPG'?'#107359':'#c6453e'}">${escape(ext)}</span><div class="grow"><b>${escape(name)}</b>${hint(state)}</div>${ic('download',dest,'下载附件') + ic('more',dest,'附件选项')}</div>`;
+}
+function page(title,contents,actions='') {
+  return `<section class="page scroll"><div class="between bar"><h1>${title}</h1><div class="btns">${actions}</div></div>${contents}</section>`;
+}
+
+
+const folderViews={account:'收件箱',sent:'已发送',archive:'归档',spam:'垃圾邮件',trash:'回收站',serverDraft:'Drafts · 只读',custom:'项目资料'};
+const listViews=['inbox','unread','attached','starred','results','noResults','incomplete','smart','tagged','grouped','history','reminders','batch','empty',...Object.keys(folderViews)];
+const specialMail={invoice:2,unsafe:12,link:12,risk:12,due:2,remote:3,loaded:3,remind:0,later:2,paused:5,missing:4,contact:0,large:4};
+const readerViews=['read','details','plain','eml','quote','invoice','find','unsafe','remote','loaded','missing','broken','large','due','paused','thread'];
+function navItem(title,id,graphic,count='',extra='') {
+  const active=current===id||id==='inbox'&&['read','unread','attached','more','details','drawer'].includes(current);
+  return `<button class="navitem ${active?'active':''} ${extra}" data-act="${id}">${graphic.startsWith('<')?graphic:icon(graphic,18)}<span class="grow cut">${title}</span>${count!==''?`<b class="count">${count}</b>`:''}</button>`;
+}
+function navGroup(name,contents,action) {
+  const show=expanded.has(name);
+  return `<div class="navGroup flex"><button class="grow" data-act="!fold:${name}">${icon(show?'down':'right',13)}${name}</button>${ic(action==='create'||action==='welcome'?'plus':'more',action,'管理'+name,'',16)}</div>${show?contents:''}`;
+}
+function sidebar(drawer=false) {
+  const folderOpen=Object.hasOwn(folderViews,current)||['folderMenu','newFolder','renameFolder','deleteFolder','clear'].includes(current);
+  const list=accounts.map((name,i)=>{
+    const opened=folderOpen&&i===accountIndex;
+    const symbol=`<i class="addrIcon" style="--color:${colors[i]}">${icon('mail',15)}</i>`;
+    const num=messages.filter((m,j)=>m[1]===i&&unread.has(j)).length;
+    const folders=Object.entries(folderViews).map(([id,title],j)=>navItem(title,id,['inbox','send','archive','alert','trash','file','folder'][j],'','minor')).join('');
+    return navItem(name,opened?'inbox':'!account:'+i,symbol,num||'','minor')+(opened?`<div style="margin-left:15px">${folders}${link('管理文件夹','folderMenu','more')}</div>`:'');
+  }).join('');
+  return `<aside class="sidebar stack">
+    <div class="brand between">${logo}${ic(drawer?'x':'pane',drawer?'!back':'!nav',drawer?'关闭导航':'折叠导航')}</div>
+    ${button('写邮件','compose','edit','primary composeBtn')}
+    <div class="navBody grow scroll">
+      ${navItem('全部收件箱','inbox','inbox',unread.size)}
+      ${navItem('星标','starred','star')}
+      ${navItem('提醒','reminders','bell',1)}
+      ${navItem('草稿','drafts','file',2)}
+      ${navItem('发件箱','outbox','outbox',3)}
+      ${navGroup('常用文件夹',navItem('项目资料','custom','folder','','minor')+navItem('归档','archive','archive','','minor'),'pinned')}
+      ${navGroup('标签',tags.slice(0,3).map((t,i)=>navItem(t,'!tag:'+i,dot(tagColors[i]),'','minor')).join(''),'tags')}
+      ${navGroup('智能文件夹',navItem('本月待报销','smart','smart','','minor'),'create')}
+      ${navGroup('账户',list,'welcome')}
+    </div>
+    <div class="navFoot between">${button('设置','general','gear')+ic('plus','create','新建文件夹、标签或智能文件夹')}</div>
+  </aside>`;
+}
+function topBar() {
+  const offline=['offline','missing','queued'].includes(current);
+  const syncState=offline?'离线':current==='auth'?'认证失效':current==='firstSync'?'同步中 42%':'已同步';
+  const searching=['results','noResults','smart','incomplete','saveSearch'].includes(current);
+  return `<header class="top flex">
+    ${ic('menu',navHidden&&frame.clientWidth>=1080?'!nav':'drawer','展开导航','hamburger')+ic('edit','compose','写邮件','hamburger')}
+    <div class="search flex">${icon('search')}<input type="search" id="query" aria-label="搜索邮件" placeholder="搜索邮件" value="${searching?escape(query):''}">
+    ${searching?ic('x','inbox','清空搜索'):'<kbd>Ctrl K</kbd>'}<i class="sep"></i>${ic('filter','advanced','高级搜索')}</div>
+    <div class="sync flex">${button(syncState,'sync',offline?'alert':'cloud','btn '+(offline?'warn':''))+ic('refresh','firstSync','立即同步 · F5')}</div>
+    <i class="sep"></i><div class="win flex">${ic('minus','tray','最小化到托盘','',16)+ic('max','!focus','最大化','',16)+ic('x',current==='buffer'?'exitBuffer':'exit','关闭 Posta','',17)}</div>
+  </header>`;
+}
+let tagIndex=0, dateFilter=false, attachmentFilter=false;
+function viewRows(view) {
+  const fixed={sent:[13],archive:[9,8],spam:[12],trash:[5],serverDraft:[13],custom:[1,4,6],smart:[2,8],grouped:[2,8],empty:[],noResults:[],reminders:[2,1,0,6],paused:[5]};
+  if(fixed[view]) return fixed[view];
+  const result=messages.map((m,i)=>i).filter(i=>{
+    const msg=messages[i];
+    if(i===12||i===13) return false;
+    switch(view) {
+      case 'account': return msg[1]===accountIndex;
+      case 'starred': return stars.has(i);
+      case 'attached': return !!msg[6];
+      case 'unread': return unread.has(i);
+      case 'tagged': return msg[7]===tagIndex||tagIndex===1&&msg[7]===0;
+      case 'history': return msg[5]===messages[contactIndex][5];
+      case 'results':case 'incomplete':
+        return (!attachmentFilter||!!msg[6])&&msg.join(' ').toLowerCase().includes(query.toLowerCase());
+      default: return true;
+    }
+  });
+  if(order==='star') result.sort((a,b)=>stars.has(b)-stars.has(a));
+  if(order==='priority') result.sort((a,b)=>priority(a)-priority(b));
+  return result;
+}
+const priorities={2:0,7:2,8:0};
+const priority=i=>priorities[i]??1;
+function starButton(i,size=16) {
+  return ic('star','!star:'+i,stars.has(i)?'取消星标':'加星',stars.has(i)?'starred':'',size);
+}
+function renderMail(i,view) {
+  const [name,acct,time,subject,summary,,file,label]=messages[i];
+  const chosen=view==='batch'?selectedRows.includes(i):selected===i;
+  const hasTags=label!==undefined;
+  const highlight=text=>view==='results'&&query?escape(text).replaceAll(escape(query),m=>'<mark>'+m+'</mark>'):text;
+  const flag=priority(i)===1?'':`<span class="${priority(i)===0?'danger':'muted'}" title="${priority(i)===0?'高':'低'}优先级">${icon(priority(i)===0?'up':'down',16)}</span>`;
+  const stamp=view==='reminders'?`<div class="sectionTitle" style="padding-left:12px">${({2:'已到期 · 09:00',1:'今日稍后 · 15:00',0:'以后 · 周五 18:30',6:'已完成 · 昨天'})[i]}</div>`:'';
+  return stamp+`<div class="mail flex ${chosen?'chosen':''} ${unread.has(i)?'unread':''}" role="listitem" tabindex="0" data-mail="${i}">
+    ${view==='batch'?check('',chosen,'aria-label="选择邮件"'):avatar(i)}
+    <div class="grow">
+      <div class="line1">${unread.has(i)?'<i class="unreadMark" title="未读"></i>':''}<span class="cut sender">${name}</span>${account(acct)}<time>${time}</time></div>
+      <div class="line2"><div class="grow cut subject">${highlight(subject)}</div>${flag}${i===2?'<span class="warn" title="提醒已到期">'+icon('bell',14)+'</span>':''}${file?'<span class="muted">'+icon('clip',15)+'</span>':''}${view==='serverDraft'?'':starButton(i)}</div>
+      <div class="line3">${hasTags?`<span tabindex="0" title="${label===0?'发票、待报销':tags[label]}">${tag(label)}${label===0?' +1':''}</span>`:''}<span class="cut">${highlight(summary)}</span>${view==='offline'?icon('clock',14):''}</div>
+    </div></div>`;
+}
+function mailList(view,items) {
+  const search=['results','noResults','incomplete','smart'].includes(view);
+  const normal=['inbox','attached','unread','read'].includes(view);
+  let title=folderViews[view]||({tagged:tags[tagIndex],grouped:'财务',reminders:'提醒',history:'往来邮件',smart:'本月待报销',starred:'星标',batch:'已选 '+selectedRows.length+' 封'})[view]||'全部收件箱';
+  if(search&&view!=='smart') title='搜索结果 · '+items.length;
+  let controls=normal?`<div class="filters flex"><div class="filterGroup" role="group" aria-label="筛选邮件">${[['全部','inbox'],['未读','unread'],['有附件','attached']].map(([text,id])=>button(text,id,'','tab '+(view===id||view==='read'&&id==='inbox'?'active':''))).join('')}</div>${ic('box','batch','选择多封邮件','',16)}</div>`:'';
+  if(search) controls=`<div style="padding:0 16px 10px"><div class="btns">${dateFilter?button('本月 ×','!date','','pill'):''}${attachmentFilter?button('有附件 ×','!attachFilter','','pill'):''}${link(view==='smart'?'编辑条件':'保存搜索',view==='smart'?'editSearch':'saveSearch')}</div>${hint('全部账户 · 本机索引近 90 天 · '+(view==='incomplete'?'63%':'100%'))}</div>`;
+  if(view==='reminders'||view==='tagged'||view==='grouped') controls='<div style="padding-left:18px">'+options('全部账户|生活|工作|订阅')+'</div>';
+  if(view==='history') controls=`<div style="padding:0 18px 10px">${hint(messages[contactIndex][5]+' · 近 90 天')+options('当前账户|全部账户')+link('往来附件','files')}</div>`;
+  if(['spam','trash'].includes(view)) controls=`<div style="padding-inline:15px">${link('清空'+title,'clear','trash')}</div>`;
+  if(view==='account') controls=`<div class="between" style="padding-inline:20px">${account(accountIndex)+link('文件夹操作','folderMenu')}</div>`;
+  if(view==='batch') controls=`<div class="between" style="padding-inline:16px">${link('全选','!all')+link('取消多选','inbox')}</div>`;
+  return `<div class="list stack ${compact?'compact':''}">
+    <div class="listHead flex"><h2 class="grow cut">${title}</h2>${ic('funnel','filter','筛选', '',17)+ic('sort','sort','排序方式')}</div>${controls}
+    <div class="rows scroll grow" role="list">
+      ${current==='newMail'?button('有 3 封新邮件','inbox','up','navitem active'):''}
+      ${current==='firstSync'?banner('近 90 天 · 已同步 42%','',''+link('详情','sync'))+progress(42):''}
+      ${view==='incomplete'?banner('还有 38 封正文未下载','warn',link('补同步','firstSync')):''}
+      ${items.map(i=>renderMail(i,view)).join('')}
+      ${items.length?`<div style="text-align:center;margin-top:10px">${link('加载更早邮件','firstSync','down')}</div>`:empty(search?'已搜索内容无匹配':'暂无邮件',search?'试试减少筛选条件':'最新邮件会显示在这里',link(search?'清空筛选':'立即同步',search?'inbox':'firstSync'))}
+    </div></div>`;
+}
+function toolbar(view) {
+  const readonly=['eml','serverDraft'].includes(view);
+  let actions=button('回复','reply','reply')+button('全部回复','replyAll','all','btn optional')+button('转发','forward','forward');
+  if(!readonly) actions+='<i class="sep"></i>'+(view==='spam'?ic('inbox','!restore','非垃圾邮件'):view==='trash'?ic('inbox','!restore','恢复'):ic('archive','!archive','归档'))+ic('trash',view==='trash'?'delete':'undoDelete','删除');
+  return `<div class="toolbar flex">${ic('back','!list','返回列表','back')}${actions}<span class="grow"></span>${readonly?ic('download','saveMail','另存为 EML'):ic('tag','organize','整理')}${ic('more','more','更多操作','',21)}</div>`;
+}
+function letterBody(i,view) {
+  const m=messages[i];
+  const photo=`<img class="scene" alt="湖边骑行插图，远处有雪山、松林和帆船" src="${landscape}">`;
+  if(view==='large') return section('正在打开大型邮件 · 26.8 MB')+progress(42)+cancel('inbox','取消加载');
+  if(view==='broken') return banner('邮件排版解析失败，可查看纯文本或保留原始文件。','warn')+outline('查看纯文本','plain')+link('另存为 EML','saveMail');
+  if(view==='missing') return empty('正文尚未下载','网络已断开。仍可处理提醒、星标和标签。',primary('联网后下载','retry'),'cloud');
+  if(view==='plain') return `<div style="white-space:pre-wrap">沐言，你好！\n\n${m[4]}\n\n周六早上 8:30 见。\n\n${m[0]}</div>`;
+  if(i===2||i===8) return `<p>沐言，你好。</p><p>${m[4]}</p><h3>电子发票（普通发票）</h3>
+    ${listTable(['开票日期','项目名称','订单编号','数量','含税金额','发票号码'],[['2026-12-15','交通运输服务','CX202612150009',1,'¥ 138.60','26003115012477']])}
+    <p style="margin-top:19px">合计金额　<strong>¥ 138.60</strong></p>${hint('请在本月 18 日前完成报销。')}`;
+  if(view==='unsafe'||view==='spam'||i===12) return `<p>本周活动将于今晚截止，点击下方链接查看详情。</p>${button('https://club.example/offer','link','','link','title="https://promo.example/offer"')}`;
+  if(i===3) return `<h3>Design Weekly · 第 126 期</h3><p>${m[4]}</p>${view==='loaded'?photo:empty('远程图片已拦截','本次允许后，仅对这封邮件生效。',link('本次加载','loaded'),'shield')}<p>留白决定眼睛在哪里停顿。先让标题和段落形成节奏，再用一张合适的图片串联上下文。</p>`;
+  if(i!==0) return `<p>你好，沐言。</p><p>${m[4]}</p><p>${m[0]}</p>`;
+  return `<p>沐言，早上好！</p><p>这周六天气不错，一起去骑车吧！我整理了一条环湖路线，全程大约 28 公里，沿途都是平路，风景也很好。</p>
+    ${photo}<p>我们早上 <strong>8:30</strong> 在东门集合，沿河骑到湖边公园。详细路线放在附件里了，看看时间合适吗？</p><p>林夏</p>`;
+}
+const sentTimes={4:'17:36',5:'16:20',6:'14:00',7:'09:30',8:'11:42',9:'18:20',10:'15:38',11:'10:10',12:'16:16',13:'09:16',14:'17:03',15:'14:51'};
+
+function mailHeader(i) {
+  const [name,acct,time,,,address]=messages[i];
+  const to=i===13?messages[1][5]:emails[acct];
+  const cc=i===0?'hao@ride.example':i===5?'team@hike.example':'';
+  const replyTo=i===12?'reply@other.example':address;
+  const day=time.includes(':')?'12-16':time==='昨天'?'12-15':time;
+  const sentAt=`2026-${day} ${sentTimes[i]||time} +08:00`;
+  const summaryTime=time.includes(':')?'12月16日 '+time:time;
+  return `<div class="from flex">
+    ${avatar(i)}
+    <div class="grow">
+      <div class="flex">${button(name,'contact')}<span class="sub">${address}</span></div>
+      <button class="recipientSummary" data-act="!headers" aria-expanded="false" aria-controls="mailHeaders" title="完整信头">
+        ${i===13?'发给陈晨':'发给我'} ${account(acct)}${cc?'<span>· 抄送 1 人</span>':''}${icon('down',14)}
+      </button>
+      <dl class="headerFields" id="mailHeaders" aria-label="邮件详细信息" hidden>
+        <dt>收件人</dt><dd>${to}</dd>
+        ${cc?`<dt>抄送</dt><dd>${cc}</dd>`:''}
+        ${replyTo!==address?`<dt>回复至</dt><dd class="warn">${replyTo}</dd>`:''}
+        <dt>发送时间</dt><dd>${sentAt}</dd>
+      </dl>
+    </div>
+    <time title="${sentAt}">${summaryTime}</time>
+  </div>`;
+}
+
+function showHeaders(open) {
+  $('#mailHeaders').hidden=!open;
+  $('.recipientSummary').setAttribute('aria-expanded',String(open));
+}
+
+function reader(view) {
+  const i=selected;
+  const [,,,subject,,,file]=messages[i];
+  const fixed=['eml','serverDraft'].includes(view);
+  const spam=['spam','unsafe'].includes(view);
+  const banners={
+    eml:banner('本地邮件 · 周六的骑行路线.eml · 只读','',''+link('打开其他邮件','chooseFile')),
+    plain:banner('纯文本查看','',link('恢复排版','read')),
+    remote:banner('已拦截远程图片','',link('本次加载','loaded')),
+    serverDraft:banner('服务器 Drafts · 只读浏览'),
+    spam:banner('垃圾邮件 · 已强制拦截远程内容','warn',link('非垃圾邮件','!restore')),
+    trash:banner('回收站 · 这封邮件的提醒已暂停','warn',link('恢复','!restore')),
+    offline:banner('当前离线 · 使用已缓存的内容，整理操作待同步。','warn',link('重新连接','retry')),
+    paused:banner('提醒已暂停 · 恢复原信后继续提醒','warn',link('恢复','!restore')),
+    auth:banner('工作账户认证失效，其他账户同步正常。','warn',link('更新授权码','password')),
+    disk:banner('剩余 163 MB，正文和附件自动下载已暂停。','warn',link('清理缓存','storage')),
+    due:banner('今天 09:00 已到期 · 待报销','warn',link('延期','later')+link('完成','completed')),
+    thread:banner('生活 · 此会话包含 3 封邮件','',''+link('展开引用','quote'))
+  };
+  const warning=i===12?banner('回复将发往 reply@other.example，与发件人域名不同。','warn',link('查看信头','!headers')):'';
+  const find=view==='find'?`<div class="findbar flex">${icon('search',16)}<input type="search" value="路线" aria-label="正文内查找"><small id="matches"></small>${ic('up','!previousMatch','上一个')+ic('down','!nextMatch','下一个')+ic('x','read','关闭查找')}</div>`:'';
+  const reminder=view==='reminders'?banner(({0:'周五 18:30',1:'今天 15:00',2:'已到期 · 09:00',6:'已完成'})[i],i===2?'warn':'',link(i===6?'重新设置':'延期','later')+(i===6?'':link('完成','completed'))):'';
+  return `<div class="reader stack" tabindex="0">${toolbar(view)}
+    <div class="readScroll scroll">${banners[view]||''}${reminder}${warning}
+      <div class="headline flex"><h1 class="grow">${subject}</h1>${fixed?'':starButton(i,21)}${fixed||spam||view==='trash'||view==='paused'?'':ic('bell',i===2?'later':'remind','稍后提醒','',20)}</div>
+      ${mailHeader(i)}${find}<article class="letter">${letterBody(i,view)}</article>
+      ${view==='quote'||view==='thread'?'<details open><summary>12月15日 · 沐言 写道</summary><blockquote>周末去湖边如何？<details open><summary>林夏的上一封邮件</summary><blockquote>好呀，我来准备路线。</blockquote></details></blockquote></details>':''}
+      ${file&&!['broken','large','missing'].includes(view)?`<section class="attach">${fileCard(file,'1.2 MB · '+(i===12?'仅限另存为':'已缓存'),i===12?'risk':'download')}</section>`:''}
+    </div></div>`;
+}
+function batchPanel() {
+  const mixed=new Set(selectedRows.map(i=>messages[i][1])).size>1;
+  return page('已选择 '+selectedRows.length+' 封邮件',`${section('整理邮件')}<div class="btns">${[['标为已读','!readAll'],['标为未读','!unreadAll'],['加星','!addStar'],['取消星标','!unstar'],['添加或移除标签','batchTags'],['优先级','organize'],['归档','report'],['垃圾邮件','report'],['移至回收站','report'],['恢复','report']].map(([label,id])=>outline(label,id)).join('')}${button('移动到文件夹','move','folder','outline',mixed?'disabled':'')}</div>
+  ${mixed?banner('所选邮件来自多个账户。移动到自定义文件夹时，请只选择一个账户。','warn'):''}
+  ${selectedRows.map(i=>row(messages[i][3],messages[i][0],account(messages[i][1]))).join('')}`,cancel('inbox','取消多选'));
+}
+function mainWindow(view='inbox',content='') {
+  const items=viewRows(view);
+  if(listViews.includes(view)&&view!=='batch'&&!items.includes(selected)&&items.length) selected=items[0];
+  const reveal=isReading||readerViews.includes(view)||view==='batch';
+  const blank=empty('选择一封邮件','使用方向键浏览，按 Enter 打开正文。','','mail');
+  return sidebar()+topBar()+`<div class="work ${content?'single':''} ${reveal?'open':''}">
+    ${content||mailList(view,items)+(view==='batch'?batchPanel():items.length?reader(view):blank)}</div>`;
+}
+
+
+const confirmButtons=(action,label='确定',back='!back')=>cancel(back)+primary(label,action);
+const issue=(title,body,action,label,back='!back')=>dialog(title,body,confirmButtons(action,label,back),'alert');
+const note=(title,body,action,label,graphic='info',size=485)=>dialog(title,body,confirmButtons(action,label),graphic,size);
+const destructive=(title,desc,label,action)=>dialog(title,desc,cancel()+danger(label,action),'trash');
+function colorField(value) {
+  return `<label class="field">识别色<input type="color" value="${value}" style="height:39px"></label>`;
+}
+function editorLayer(id) {
+  const msg=messages[selected];
+  const addr=msg[5];
+  const back='!back';
+  const actions=[['回复','reply','reply','Ctrl R'],['全部回复','replyAll','all'],['转发','forward','forward'],'',['标记为未读','!mark','mail'],['星标','!star:'+selected,'star'],['稍后提醒','remind','bell'],['整理','organize','tag'],['移动到','move','folder'],['移至回收站','undoDelete','trash','Del']];
+  switch(id) {
+    case 'drawer': return `<div class="shade drawer">${sidebar(true)}</div>`;
+    case 'contact': return menu([addr,['写邮件','compose','edit'],['往来邮件','history','mail'],['往来附件','files','clip'],['复制地址','!copy','copy']],'top:34%;right:20%');
+    case 'more': return menu([['查找正文','find','search','Ctrl F'],['纯文本查看','plain','file'],['查看邮件源码','source','menu'],['另存为 EML','saveMail','download'],['打开本地邮件','chooseFile','folder'],'',['标记为垃圾邮件','spam','alert'],['永久删除','delete','trash','⇧ Del']]);
+    case 'context': return menu(actions,'left:26%;top:24%');
+    case 'filter': return menu([['未读','unread','mail'],['有附件','attached','clip'],['星标','starred','star'],['按优先级、标签等筛选','advanced','filter']],'top:115px;left:25%');
+    case 'sort': return menu([['时间倒序','!sort:time','clock'],['星标优先','!sort:star','star'],['优先级从高到低','!sort:priority','sort']],'top:115px;left:25%');
+    case 'source': return dialog('邮件源码',`<pre>From: ${msg[0]} &lt;${addr}&gt;
+To: ${emails[msg[1]]}
+Date: Wed, 16 Dec 2026 10:42:00 +0800
+Subject: ${msg[3]}
+Message-ID: &lt;ride-1216@ride.example&gt;
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="posta-1216"
+
+--posta-1216
+Content-Type: text/plain; charset=UTF-8
+
+${msg[4]}
+--posta-1216--</pre>`,outline('复制源码','!copy')+primary('另存为 EML','saveMail'),'file',700);
+    case 'link': return issue('链接显示的地址与目标不同',row('邮件中显示','https://club.example/offer')+row('实际前往','https://promo.example/offer')+banner('请核对实际域名，确认后将使用默认浏览器打开。','warn'),'!done','仍要打开');
+    case 'chooseFile': return note('打开本地邮件',empty('拖入 .eml 邮件文件','或从本机选择文件。原信将以只读方式打开。',outline('选择文件','eml','folder'),'mail')+row('周六的骑行路线.eml','下载 · 1.4 MB',icon('check')),'eml','打开','folder');
+    case 'saveMail': return note('另存为原始 EML',group(field('文件名',msg[3]+'.eml')+choice('保存至','文档|下载|桌面'))+hint('包含原始邮件头、正文及全部附件。'),'!saved','保存','download');
+    case 'download': return dialog('附件下载',fileCard(msg[6]||'环湖骑行路线.pdf','1.2 MB · 已缓存','saveFile')+row('沿途风景.jpg','2.6 MB / 4.2 MB'+progress(62),link('取消','!back'))+row('路线补充.pdf','网络中断 · 324 KB',link('重试','retry')),cancel(back,'关闭')+primary('全部另存为','saveFile','download'),'clip',540);
+    case 'saveFile': return note('附件另存为',group(field('文件名','环湖骑行路线 (1).pdf')+choice('保存位置','下载|桌面|文档'))+banner('已存在同名文件，新副本会自动编号。')+hint('保存后保留 Windows 网络来源标记。'),'!saved','保存','download');
+    case 'risk': return issue('此附件只能另存为',row('活动说明.exe','应用程序 · 1.2 MB')+banner('文件名中含有改变文字方向的字符，已移除。可执行文件可能损害计算机，请先核实发件人。','danger')+field('安全文件名','活动说明.exe'),'!saved','另存为');
+    case 'nextUnread': return note('已到达列表末尾','当前筛选范围内还有未读邮件。要从第一封未读继续吗？','!firstUnread','从头继续','mail');
+    case 'create': return menu([['新建文件夹','newFolder','folder'],['新建标签','newTag','tag'],['新建分组','group','grid'],['新建智能文件夹','advanced','smart'],['添加邮箱','welcome','plus'],['打开本地邮件','chooseFile','file']],'bottom:54px;left:16px');
+    case 'folderMenu': return menu(['生活 · 项目资料',['固定到常用','pinned','pin'],['新建文件夹','newFolder','plus'],['重命名','renameFolder','edit'],['删除文件夹','deleteFolder','trash'],'','系统文件夹',['指定映射','mapping','folder'],['重命名系统文件夹','','lock']],'bottom:18%;left:15%');
+    case 'newFolder':case 'renameFolder':return note(screens[id],group(choice('所属账户','生活|工作')+field('文件夹名称',id==='newFolder'?'骑行活动':'项目资料')),'custom','保存','folder');
+    case 'deleteFolder': return destructive('删除“项目资料”？','生活账户的这个文件夹含 16 封邮件。删除将同步到服务器，并移除常用入口。','删除文件夹','inbox');
+    case 'pinned': return note('常用文件夹',row('项目资料','生活',ic('down','!reorder','下移')+link('取消固定','!drop'))+row('项目资料','工作',ic('up','!reorder','上移')+link('取消固定','!drop'))+hint('取消固定只移除快捷入口，原文件夹仍在账户中。'),'inbox','完成','pin');
+    case 'organize':return dialog('整理邮件',section('标签')+tags.map((tagName,i)=>check(dot(tagColors[i])+tagName,msg[7]===i||i===1&&msg[7]===0)).join('')+link('新建标签','newTag','plus')+group(choice('处理优先级','高|普通|低',priority(selected),'id="priority"')+choice('移动到','保留当前位置|归档|项目资料|垃圾邮件')),confirmButtons('!priority','应用'),'tag');
+    case 'move':return note('移动到',hint('仅显示原账户内可用的文件夹。')+section(accounts[msg[1]])+['收件箱','归档','项目资料','回收站'].map((item,i)=>navItem(item,i===3?'undoDelete':'report','folder')).join('')+link('新建文件夹','newFolder','plus'),'report','移动','folder');
+    case 'copyOnly':return issue('服务器只支持复制','此账户无法精确移除原件。标签、优先级和提醒会留在原邮件上。','report','仅复制，保留原件');
+    case 'report':return dialog('批量操作结果',row('生活','移动成功 2 封 · 仅复制 1 封',icon('check'))+row('工作','成功 1 封 · 失败 2 封',link('核对冲突','conflicts'))+banner('已复制，原件待处理。继续时将仅处理源邮件。','warn'),primary('完成','inbox'),'folder');
+    case 'undoDelete':return toast('已移到回收站 · 8 秒',link('撤销','!restore'));
+    case 'delete':case 'clear':return destructive(id==='delete'?'永久删除这封邮件？':'清空'+(lastView==='spam'?'垃圾邮件':'回收站')+'？',row(accounts[msg[1]],id==='delete'?msg[3]:'只清除当前确认的邮件，保留之后收到的新信。',id==='delete'?'1 封':'26 封')+banner('相关标签关联和提醒将被清除，操作无法撤销。','danger'),'永久删除','inbox');
+    case 'noDelete':return dialog('无法永久删除',banner('服务器缺少精确清除能力。请在服务商网页端管理原件。','warn'),cancel(back,'返回')+button('永久删除','','trash','red','disabled'),'shield');
+    case 'noMapping':return issue('先指定回收站','工作账户未识别到回收站。请先选择服务器上的对应文件夹。','mapping','指定文件夹');
+    case 'newTag':case 'editTag':case 'duplicate':
+      return note(screens[id],group(field('标签名称',id==='newTag'?'票据':'发票')+colorField(tagColors[0])+choice('所属分组','财务|未分组')+choice('排列位置','分组首位|分组末尾'))+(id==='duplicate'?banner('财务组内已有同名标签，请修改名称。','danger'):'')+link('新建分组','group','plus'),'tags','保存','tag');
+    case 'group':return note('标签分组',field('分组名称','财务')+hint('可将同类标签放入同一个分组。'),'tags','保存','grid');
+    case 'dropTag':return destructive('删除“待报销”？','将解除 12 封邮件的标签关联，保留原件和其他标签。智能文件夹“本月待报销”需要重新指定条件。','删除标签','invalid');
+    case 'dropGroup':return destructive('删除“财务”分组？','“发票”和“待报销”将移到未分组，邮件与标签关联都会保留。','删除分组','tags');
+    case 'batchTags':return dialog('批量整理标签',hint('已选择 3 封邮件')+check('发票 · 全部选中',true)+check('待报销 · 部分选中',false,'data-mixed')+check('项目')+check('旅行'),cancel()+outline('移除所选标签','report')+primary('添加所选标签','report'),'tag');
+    case 'remind':case 'later':
+      return dialog(id==='later'?'调整提醒':'稍后提醒',row(msg[3],accounts[msg[1]])+`<div class="btns">${outline('1 小时后','!hour','clock')+outline('明天 09:00','!tomorrow')}</div>`+group(field('本地日期','2026-12-18','date','id="day"')+field('触发时间','09:00','time','id="time"'))+hint('上海 · UTC+8　仅在这台电脑提醒。')+(id==='remind'?banner('彻底退出后，错过的提醒将在下次启动时补发。')+check('关闭主窗口时最小化到托盘'):link('取消提醒','reminders')),confirmButtons('!alarm',id==='later'?'确认延期':'设置提醒'),'bell');
+    case 'completed':return note('提醒已完成',row('电子发票已开具','今天 10:45 完成',tag(0)+tag(1))+link('重新设置时间','later','clock'),'reminders','返回提醒','check');
+    case 'locate':return dialog('原邮件待定位',banner('原文件夹已变化，请核对生活账户中的候选邮件。','warn')+row('周六的骑行路线','林夏 · 12月16日 10:42 · 归档',check('指定此封')),cancel()+outline('解除关联','reminders')+primary('重新指定','reminders'),'search');
+    case 'advanced':case 'editSearch':
+      return dialog(id==='advanced'?'高级搜索':'编辑智能文件夹',group((id==='editSearch'?field('名称','本月待报销')+choice('排序','时间倒序|星标优先|优先级从高到低'):'')+choice('搜索范围','全部账户|当前账户|当前文件夹')+field('关键词',query||'发票','text','id="keyword"')+field('发件人')+field('收件人 / 抄送')+field('主题')+field('正文内容')+field('附件文件名')+choice('附件','有附件|无附件|不限',0,'id="withFile"')+choice('已读状态','不限|已读|未读')+choice('星标','不限|已加星|未加星')+choice('优先级','不限|高|普通|低')+choice('提醒','不限|已到期|未到期|已完成')+choice('收取日期','本月|近 7 天|自定义|不限')+choice('大小','不限|小于 1 MB|1–10 MB|大于 10 MB')+field('起始日','2026-12-01','date')+field('截止日','2026-12-31','date')+choice('标签匹配','包含任一|同时包含',1)+`<div class="flex">${check('发票',true)+check('待报销',true)}</div>`)+check('包含回收站和垃圾邮件'),(id==='advanced'?link('清空','!reset')+outline('保存搜索','saveSearch')+primary('搜索','!search','search'):danger('删除','removeSearch')+primary('保存','smart')),'filter',670);
+    case 'saveSearch':return note('保存为智能文件夹',field('名称','本月待报销')+row('全部账户 · 本月','有附件 · 同时包含发票、待报销 · 时间倒序')+hint('相对日期按打开当天计算。'),'smart','保存','smart');
+    case 'removeSearch':return destructive('删除“本月待报销”？','仅移除已保存的搜索条件，原邮件继续保留。','删除','inbox');
+    case 'invalid':return issue('本月待报销 · 条件已失效',banner('引用的标签“待报销”已删除。重新指定标签或账户范围后可继续搜索。','warn'),'editSearch','修复条件');
+    case 'bulkSave':return note('全部另存为',row('环湖骑行路线.pdf','已缓存 · 1.2 MB',icon('check'))+row('湖边公园.jpg','正文附件尚未下载',link('联网后重试','retry'))+choice('保存到','下载|文档|桌面'),'!saved','保存已缓存项','download');
+  }
+}
+function filesPage() {
+  return page('往来附件',hint(messages[contactIndex][5]+' · 近 90 天索引')+tabs([['往来邮件','history'],['往来附件','files']])+group(field('附件名')+choice('类型','全部|PDF|图片')+choice('时间','近 90 天|本月|自定义')+choice('账户','当前账户|全部账户'))+
+    viewRows('history').filter(i=>messages[i][6]).map((i,j)=>row(messages[i][6],messages[i][3]+' · '+messages[i][2]+' · '+(j?'2.3 MB · 待下载':'1.2 MB · 已缓存'),account(messages[i][1])+link('定位原信','!open:'+i),check('',true,'aria-label="选择附件"'))).join(''),primary('批量另存','bulkSave','download'));
+}
+
+
+const providers=['QQ 邮箱','网易 163','网易 126','网易 yeah','阿里邮箱','腾讯企业邮','iCloud','Fastmail','Gmail'];
+let provider=0, protocol='IMAP';
+function serverForm() {
+  const pop=protocol==='POP3';
+  const fields=(title,domain,port,alt)=>section(title)+group(field('服务器',domain)+field('端口',port,'number')+choice('加密方式','隐式 TLS|强制 STARTTLS · '+alt)+field('登录用户名',emails[0]));
+  return group(choice('收信协议','IMAP|POP3',+pop,'id="protocol"')+field('邮箱地址',emails[0]))+
+    fields('收信 · '+protocol,(pop?'pop':'imap')+'.home.example',pop?995:993,pop?110:143)+fields('发信 · SMTP','smtp.home.example',465,587)+group(field('收信密码或授权码','','password','placeholder="已保存凭据"')+field('发信密码或授权码','','password','placeholder="同收信账户"'));
+}
+function wizard(title,body,buttons,step='') {
+  return `<div class="gateway"><div class="wizard"><header class="between">${logo}<span>${step}</span></header><section><h1>${title}</h1>${body}</section><footer class="flex">${buttons}</footer></div></div>`;
+}
+function setup(id) {
+  const setupActions=cancel('welcome','上一步')+primary('测试连接','test','next');
+  const details=`<details><summary>脱敏技术详情</summary><pre>账户 #01　·　SMTP　·　${id==='tls'?'TLS / HOST_MISMATCH':'AUTH / 535'}\nsmtp.home.example · 465</pre></details>`;
+  const receive=row('收信 · '+protocol,'加密连接与认证通过','<b class="good">已连接</b>',icon('inbox'));
+  const send=row('发信 · SMTP','身份验证与能力探测通过','<b class="good">已连接</b>',icon('send'));
+  switch(id) {
+    case 'welcome':return wizard('添加邮箱','<p class="muted">选择你的邮箱服务商，或直接输入邮箱地址。</p>'+section('邮箱地址')+field('','', 'email','placeholder="name@example.com" id="email"')+
+      `<div class="providers">${providers.map((item,i)=>`<button class="outline" data-act="!provider:${i}"><b style="color:${['#1964a7','#b82d36','#b63d34','#b7333e','#a34f0b','#246696','#1d6998','#196893','#b6392d'][i]}">${['Q','163','126','Y','A','企','☁','F','G'][i]}</b>${item}</button>`).join('')}</div>`,link('打开本地邮件','chooseFile')+'<span class="grow"></span>'+outline('IMAP / POP3','manual')+primary('继续','!match'));
+    case 'preset':return wizard('连接'+providers[provider],group(field('邮箱地址','muyan@'+['qq.com','163.com','126.com','yeah.net','aliyun.com','exmail.example','icloud.com','fastmail.com','gmail.com'][provider])+field('账户短名','生活'))+field('授权码或应用专用密码','','password','placeholder="请输入服务商生成的授权码"')+banner('请先在邮箱网页端开启 IMAP 和 SMTP 服务，再生成授权码或应用专用密码。')+row('IMAP + SMTP','使用服务商推荐的加密配置',link('手动配置','manual'))+hint('保存后由 Windows 凭据管理器保管。'),setupActions,'1 / 2');
+    case 'manual':return wizard('手动配置',serverForm(),setupActions,'1 / 2');
+    case 'test':return wizard('正在测试连接',receive+row('发信 · SMTP','正在验证发信身份…',icon('refresh'))+progress(64)+hint('仅验证连接与认证，不发送邮件。'),cancel('manual','取消测试')+primary('查看测试结果',protocol==='POP3'?'pop':'success'),'2 / 2');
+    case 'success':return wizard('邮箱已就绪',receive+send+group(choice('同步范围','近 30 天|近 90 天|近 1 年|全部',1)+choice('自动收取','即时（IDLE）|每 5 分钟|仅手动'))+check('设为默认发件账户',true),cancel('manual','返回修改')+primary('保存并同步','firstSync'),'2 / 2');
+    case 'partial':return wizard('收信已连接',receive+row('发信 · SMTP','认证失败，请检查授权码。','<b class="danger">发信待配置</b>')+details+banner('可以先收取邮件，稍后从账户设置补全发信配置。','warn'),cancel('manual','修改配置')+primary('仅保存收信','firstSync'),'2 / 2');
+    case 'testError':return wizard('收信连接失败',row('IMAP · 认证未通过','请核对用户名、授权码，并确认已开启 IMAP 服务。','<b class="danger">失败</b>')+send+link('检查代理设置','network')+'<details><summary>脱敏技术详情</summary><pre>#01　IMAP / AUTHENTICATIONFAILED</pre></details>',cancel('manual','修改配置')+primary('重新测试','test'),'2 / 2');
+    case 'tls':return wizard('无法建立安全连接',receive+banner('生活 · smtp.home.example 的证书与主机名不匹配，已在发信认证前停止连接。','danger')+details,cancel('manual','修改服务器')+primary('重新测试','test'),'2 / 2');
+    case 'oauthOnly':return wizard('此邮箱要求 OAuth 2.0',banner('当前版本暂不支持 OAuth 2.0 登录，计划在后续版本提供。','warn')+'<p>如果服务商提供应用专用密码或授权码，可使用它继续配置。</p>',cancel('welcome','更换邮箱')+primary('使用应用专用密码','manual'));
+    case 'pop':return wizard('首次收取 POP3 邮件',row('服务器待取','含附件，预计占用 1.8 GB','<h2>1,286 封</h2>')+check('保留服务器副本',true)+banner('POP3 将完整下载邮件。已读、整理和删除仅在本机生效。'),cancel('manual')+outline('改用 IMAP','!imap')+primary('开始收取','firstSync'));
+    case 'uidl':return wizard('无法自动增量收取',banner('该 POP3 服务器缺少 UIDL，无法可靠区分已下载的邮件。','warn'),cancel('manual')+primary('改用 IMAP','!imap'));
+    case 'vault':return wizard('凭据库不可用',banner('Windows 凭据管理器暂时不可用。凭据仅在本次运行期间保存在内存中，下次启动需要重新输入。','warn'),cancel('manual')+primary('仅本次使用','firstSync'));
+    case 'install':return wizard('安装 Posta',hint('Windows 10 / 11 x64 · 仅为当前 Windows 用户安装')+section('安装位置')+field('','%LOCALAPPDATA%\\Programs\\Posta')+check('创建桌面快捷方式',true)+check('登录 Windows 时启动'),cancel('inbox')+primary('安装','installed'));
+    case 'installed':return wizard('安装完成',progress(100)+row('Posta 已安装','可以在 Windows 默认应用中设置邮件链接和 .eml 关联。',link('设置关联','associations')),primary('打开 Posta','welcome'));
+    case 'uninstall':return wizard('卸载 Posta',row('将移除应用、快捷方式、默认关联及自启项。','本机数据约 3.8 GB')+check('保留本机邮件、草稿与设置',true)+check('保留 Windows 凭据管理器中的账户凭据',true)+banner('取消保留数据将永久清除本地副本。','warn'),cancel('inbox')+danger('卸载','!done'));
+  }
+}
+const settingNav=[
+  ['常规与外观','general','screen'],['账户管理','accounts','user'],['阅读与隐私','privacy','shield'],['整理与检索','sorting','tag'],['邮件提醒','alarm','clock'],['写信与发送','writing','send'],['通知','notifications','bell'],['网络与数据','network','database']
+];
+const accountNav=[['身份与签名','identity'],['服务器','servers'],['文件夹映射','mapping']];
+function settingPanel(id) {
+  const formRow=(label,desc='',checked=true)=>row(label,desc,toggle(label,checked));
+  const prefs=(label,opts,n=0)=>row(label,'',options(opts,n,'aria-label="'+label+'"'));
+  const addr=emails[accountIndex];
+  const identities=accounts.map((a,i)=>row(a,emails[i]+' · '+(i===2?'POP3':'IMAP'),(id==='pausedAccount'&&i===1?link('恢复同步','accounts'):link('暂停','pause'))+link('编辑','!identity:'+i)+ic('up','!reorder','调整排序')+ic('trash','remove','移除账户'),dot(colors[i]))).join('');
+  const displaySettings=group(choice('主题','跟随系统|明亮|黑暗',themeOptions.indexOf(mode),'id="theme"')+choice('列表密度','舒适 · 3 行|紧凑 · 2 行',Number(compact),'id="density"'));
+  switch(id) {
+    case 'general':return section('外观')+box(displaySettings+row('正文默认缩放','80% – 160%',options('80%|90%|100%|110%|120%|130%|140%|150%|160%',(zoom-80)/10,'id="zoom"')))+section('启动与关闭')+box(prefs('关闭主窗口时','直接退出|最小化到系统托盘')+formRow('登录 Windows 时启动','',false)+formRow('启动后静默驻留托盘','',false))+section('桌面集成')+box(row('默认邮件应用','mailto: 链接和 .eml 文件',outline('设置关联','associations')));
+    case 'accounts':case 'pausedAccount':return box(prefs('默认发件账户','工作 · '+emails[1]+'|生活 · '+emails[0]+'|订阅 · '+emails[2]+'|每次选择'))+section('已连接邮箱')+box(identities)+banner(id==='pausedAccount'?'工作账户已暂停同步与发送。仍可阅读和检索本机邮件。':'账户排序同步应用到导航区。');
+    case 'identity':return tabs(accountNav)+box(group(field('账户短名',accounts[accountIndex])+colorField(getComputedStyle(app).getPropertyValue(['--life','--work','--digest'][accountIndex]).trim())+field('发件显示名','沐言')+field('邮箱地址',addr))+`<label class="field">纯文本签名<textarea rows="3">沐言&#10;${addr}</textarea></label>`+check('新建邮件时附加',true)+check('回复与转发时附加',true))+box(prefs('同步范围','近 30 天|近 90 天|近 1 年|全部',1)+prefs('不支持即时收取时','每 1 分钟|每 5 分钟|每 15 分钟|每 30 分钟|仅手动',1)+formRow('接收新邮件通知'))+section('账户操作')+link('移除账户','remove','trash');
+    case 'servers':return tabs(accountNav)+box(serverForm())+row('发信待配置','更新后重新测试连接。',link('修改凭据','password')+primary('测试连接','test'));
+    case 'mapping':return tabs(accountNav)+box(['已发送','归档','垃圾邮件','回收站'].map((name,i)=>prefs(name,'自动识别 · '+['Sent','Archive','Junk','Trash'][i]+'|Sent|Archive|Junk|Trash|项目资料')).join(''))+banner('优先读取服务器的特殊用途标记，再匹配标准文件夹名。');
+    case 'privacy':return box(prefs('自动标为已读','关闭|立即|完整显示 2 秒后',2)+prefs('邮件查看模式','HTML 优先|纯文本优先')+formRow('拦截远程内容','可在阅读时单次放行图片。垃圾邮件始终拦截。')+row('已读回执','忽略对方的自动回执请求。',icon('shield')))+section('本地隐私')+box(row('凭据保管','由当前用户的 Windows 凭据管理器保存。',icon('lock'))+row('邮件与索引','依赖 Windows 用户隔离与系统磁盘加密。')+row('本地诊断日志','默认关闭使用统计与遥测。',link('导出诊断包','diagnostic')));
+    case 'sorting':return box(prefs('默认处理优先级','高|普通|低',1)+prefs('当前视图排序','时间倒序|星标优先|优先级从高到低')+row('标签与分组','4 个标签 · 1 个分组',link('管理','tags'))+row('常用文件夹','固定并调整顺序',link('管理','pinned'))+row('智能文件夹','本月待报销',link('编辑条件','editSearch'))+row('全文索引','近 90 天 · 已完成',link('重建索引','index')));
+    case 'tags':return section('财务')+box(tags.map((name,i)=>(i===2?section('未分组'):'')+row(name,['18 封','12 封','8 封','3 封'][i],link('编辑','editTag')+ic('up','!reorder','上移')+ic('trash','dropTag','删除标签'),dot(tagColors[i]))).join(''))+row('财务分组','删除分组后，标签会移到未分组。',link('重命名','group')+link('删除分组','dropGroup'));
+    case 'alarm':return box(formRow('提醒到期时通知','沿用账户预览偏好和 Windows 勿扰设置。')+row('错过的提醒','下次启动或唤醒时补发一次。',icon('clock'))+formRow('关闭时最小化到托盘','彻底退出后将暂停提醒。',false))+banner('应用内到期列表和角标始终更新。','',link('查看提醒','reminders'));
+    case 'writing':case 'seconds':return section('本机草稿')+box(row('自动保存','停顿 2 秒、切换视图或收起写信面板时保存。',icon('check')))+section('发送前撤销')+box(row('启用发送前撤销缓冲','倒计时结束后才会提交邮件。',toggle('启用发送前撤销缓冲',id==='seconds'||!!undoSeconds,'id="undo"'))+row('缓冲秒数','1 – 60 秒，整数',field('秒',undoSeconds||5,'number','id="seconds" min="1" max="60" step="1" style="width:98px" '+(id==='seconds'||undoSeconds?'':'disabled'))))+section('发件身份')+box(row('默认账户及签名','按发件账户附加纯文本签名。',link('管理身份','identity')));
+    case 'notifications':return box(formRow('Windows 系统通知','遵循专注助手和勿扰设置。')+formRow('到期提醒通知'))+section('按账户设置')+box(accounts.map((a,i)=>row(a,emails[i],options('仅账户与数量|发件人与主题')+toggle(a+'新信'),dot(colors[i]))).join(''))+hint('5 秒内的新信合并提醒。首次导入和历史补同步保持静默。');
+    case 'network':case 'proxy':return section('网络代理')+box(row('连接方式','',options('跟随 Windows|直连|HTTP 代理|SOCKS5 代理',id==='proxy'?3:0,'id="proxy"'))+(id==='proxy'?group(field('服务器','proxy.example')+field('端口',1080,'number')):''))+section('本机数据')+box(row('邮件与缓存','%LOCALAPPDATA%\\Posta\\ · 3.8 GB',link('查看空间','storage'))+row('全文检索索引','最近更新于 10:45',link('重建','index'))+row('脱敏诊断包','错误类别、协议阶段和状态码',link('导出','diagnostic'))+row('协议与文件关联','mailto: · .eml',link('默认应用','associations')));
+    case 'storage':return section('已用空间 · 3.8 GB')+box(agentsSpace())+section('数据分类')+box(row('可重建 · 1.4 GB','IMAP 正文、附件缓存、索引与日志',outline('清理缓存','clean'))+row('本机独有 · 2.4 GB','POP3 邮件、草稿、队列附件、仅本机已发送和整理数据',icon('lock')))+link('导出本地邮件','exportData','download');
+  }
+}
+function agentsSpace() {
+  return accounts.map((a,i)=>row(a,emails[i]+progress([47,21,32][i]),['1.8 GB','0.8 GB','1.2 GB'][i],dot(colors[i]))).join('');
+}
+function settings(id) {
+  const parent=accountNav.some(([,route])=>route===id)||id==='pausedAccount'?'accounts':({proxy:'network',storage:'network',tags:'sorting',seconds:'writing'})[id]||id;
+  const nav=settingNav.map(([label,route,graphic])=>navItem(label,route,graphic,'',route===parent?'active':'')).join('');
+  const actions=parent==='accounts'&&['accounts','pausedAccount'].includes(id)?primary('添加邮箱','welcome','plus'):id==='tags'?outline('新建分组','group')+primary('新建标签','newTag','plus'):primary('保存设置','!settings');
+  return `<div class="settings"><aside class="scroll">${button('返回邮箱','inbox','back')}<h2>设置</h2>${nav}</aside><main class="scroll"><article><div class="between bar"><h1>${screens[id]}</h1><div class="btns">${actions}</div></div>${settingPanel(id)}</article></main></div>`;
+}
+
+
+const composeViews=['compose','reply','replyAll','forward','mailto','addresses','invalidAddress','attach','oversize','unavailable','draft','saveError','standalone'];
+const sendLayers=['chooseSender','signature','cross','noSubject','discard'];
+function composer(id) {
+  if(id==='minimized') return `<div class="panel minDraft"><header class="flex">${icon('file')}<b class="grow cut">${escape(savedDraft?.title||'回复：周六的骑行路线')}</b>${ic('expand','draft','继续编辑')+ic('trash','discard','放弃草稿')}</header></div>`;
+  const m=messages[selected];
+  const replying=['reply','replyAll','cross','signature'].includes(id);
+  const fwd=id==='forward';
+  const from=replying||fwd?m[1]:lastView==='account'?accountIndex:1;
+  const content=replying?'周六早上见！我会提前十分钟到东门。':id==='draft'?'你好，\n\n周三下午两点见。':id==='mailto'?'你好，请发一份最新的活动日程。':'';
+  const draft=savedDraft||{
+    from,to:replying?m[5]:id==='mailto'?'events@ride.example':id==='invalidAddress'?'linxia@':id==='compose'?'':'chen@studio.example',
+    cc:id==='replyAll'?'hao@ride.example':'',bcc:'',
+    title:replying?'回复：'+m[3]:fwd?'转发：'+m[3]:id==='mailto'?'咨询活动日程':id==='compose'||id==='noSubject'?'':'下周的评审时间',body:content,signature:'沐言  ·  '+emails[from],
+    attachment:fwd?m[6]:id==='oversize'?'项目资料.zip':['draft','attach'].includes(id)?'项目周报.pdf':''
+  };
+  const notices={
+    invalidAddress:banner('请修正标红的收件地址。','danger'),
+    oversize:banner('附件 21 MB，预计传输 27.9 MB，超过服务器 25 MB 限制。','danger'),
+    saveError:banner('草稿保存失败。编辑内容已保留。','danger',link('重试','!save')+link('另存本地','saveMail')),
+    unavailable:banner('此账户已暂停，请恢复账户或选择其他发件人。','warn',link('修复账户','accounts')),
+    mailto:banner('从邮件链接填入，请核对收件人和内容后发送。')
+  };
+  const addressRow=(label,key)=>`<div class="address"><span>${label}</span>${draft[key]?`<button class="pill ${key==='to'&&id==='invalidAddress'?'danger':''}" data-act="!remove:${key}" title="移除地址">${escape(draft[key])}${icon('x',13)}</button>`:''}<input type="text" data-address="${key}" aria-label="${label}" placeholder="${key==='to'&&!draft.to?'输入或粘贴邮箱地址':''}">${key==='to'?ic('user','addresses','近期联系人'):''}</div>`;
+  return `<section class="panel stack ${id==='standalone'?'detached':''}"><header class="flex">${icon('edit')}<strong class="grow">${replying?screens[id]:id==='standalone'?'Posta · 独立写信窗口':'写邮件'}</strong>${hint('本机草稿')+ic('minus','minimized','收起写信')+ic('x','drafts','保存并关闭')}</header>
+  <div class="content scroll grow">${notices[id]||''}
+    <div class="address"><span>发件人</span>${dot(colors[draft.from])+options(emails.map((x,i)=>accounts[i]+' · '+x).join('|'),draft.from,'id="sender" aria-label="发件账户"')}</div>
+    ${addressRow('收件人','to')}
+    ${id==='addresses'?row('林夏',messages[0][5],link('添加','!recipient'),avatar(0)):''}
+    ${addressRow('抄送','cc')+addressRow('密送','bcc')}
+    <div class="address"><span>主题</span><input type="text" id="subject" aria-label="主题" value="${escape(draft.title)}"></div>
+    <textarea id="body" aria-label="正文" placeholder="写下邮件正文…">${escape(draft.body)}</textarea>
+    <div class="address"><span>签名</span><input type="text" id="sign" aria-label="签名" value="${escape(draft.signature)}"></div>
+    ${replying||fwd?`<details><summary>引用原信 · ${m[0]}</summary><blockquote>${m[4]}</blockquote></details>`:''}
+    ${draft.attachment?row(escape(draft.attachment),id==='oversize'?'21 MB / 25 MB':'共 1.2 MB · 已保留副本',ic('x','!remove:attachment','移除附件'),icon('clip')):'<small style="padding-top:9px">可拖入附件或粘贴截图</small>'}
+  </div>
+  <footer class="flex">${primary('发送','!send','send')+button('附件','!file','clip')+link('存草稿','!save')}<span class="grow"></span>${hint('纯文本')+ic('trash','discard','放弃草稿')}</footer></section>`;
+}
+function captureDraft() {
+  if(!$('#subject')) return;
+  const draft={from:$('#sender').selectedIndex,title:$('#subject').value,body:$('#body').value,signature:$('#sign').value};
+  for(const input of app.querySelectorAll('[data-address]')) {
+    const chip=input.parentElement.querySelector('.pill');
+    draft[input.dataset.address]=[chip?.textContent,input.value.trim()].filter(Boolean).join(', ');
+  }
+  draft.attachment=$('[data-act="!remove:attachment"]')?.parentElement.querySelector('.grow')?.firstChild.textContent||'';
+  savedDraft=draft;
+}
+function queuePage(id) {
+  if(id==='drafts') return page('草稿',section('本机草稿 · 2')+box(row(escape(savedDraft?.title||'下周的评审时间'),'陈晨 · 刚刚保存',account(savedDraft?.from??1)+link('继续编辑','draft')+ic('trash','discard','放弃草稿'),icon('file'))+row('回复：周六的骑行路线','林夏 · 今天 10:38',account(0)+link('继续编辑','reply'),icon('file')))+hint('输入停顿 2 秒后自动保存在本机。'),primary('写邮件','compose','edit'));
+  const tasks=box(row('项目评审安排','已提交 1 · 待重试 1 · 等待修正 1',account(1)+link('查看结果','delivery'),icon('send'))+row('周六的骑行路线','提交响应丢失 · 1 个地址待确认',account(0)+link('核对','unknown'),icon('alert'))+row('冬日徒步报名','排队中 · 附件副本 1.2 MB',account(2)+link('查看','queued'),icon('clock')));
+  let detail='';
+  switch(id) {
+    case 'recovered':detail=banner('已恢复 3 个任务。1 个地址需要核对，其他待发邮件将继续。','warn',link('核对','unknown'));break;
+    case 'queued':detail=box(row('冬日徒步报名','当前离线 · 联网后使用订阅账户发送',account(2))+fileCard('报名表.pdf','1.2 MB · 本机副本')+row('club@hike.example','尚未提交',link('退回编辑','draft')+link('取消发送','cancelTask')));break;
+    case 'sending':detail=box(row('冬日徒步报名','正在提交正文 · 768 KB / 1.2 MB',account(2))+progress(64)+row('club@hike.example','已接受收件地址，等待最终响应。'));break;
+    case 'delivery':detail=box(row('项目评审安排','工作 · '+emails[1],link('仅重试失败地址','sending'))+row('chen@studio.example','250 · 已提交','<span class="good">已提交</span>')+row('an@studio.example','451 · 临时拒绝 · 30 秒后第 2/3 次重试','<span class="warn">待重试</span>')+row('yao@studio.example','550 · 地址不存在',link('修正地址','fixAddress'))+row('未提交的地址','仅处理结果明确的地址。',link('退回编辑','draft')+link('取消','cancelTask')));break;
+    case 'unknown':detail=box(row('周六的骑行路线','生活 · 最终响应丢失',account(0))+banner('邮件可能已经提交。请先核对收件情况，此地址已暂停自动重试。','warn')+row('linxia@ride.example','发送结果待确认',outline('选择重发','resend')+primary('确认已发','outbox')));break;
+    case 'copyError':detail=banner('邮件已提交，已发送副本保存失败。重试仅补存副本。','warn',link('重试保存','outbox'));break;
+  }
+  return page('发件箱',detail+section('待处理 · 3 个任务')+tasks,id==='outbox'?link('同步状态','sync','refresh'):link('全部任务','outbox','back'));
+}
+function composeLayer(id) {
+  switch(id) {
+    case 'chooseSender':return dialog('选择发件账户',hint('当前未指定默认发件账户。')+accounts.map((a,i)=>row(a,emails[i],link('使用','!from:'+i),dot(colors[i]))).join('')+check('设为默认发件账户'),cancel(),'user');
+    case 'signature':return dialog('替换已编辑的签名？',row('切换至工作账户',emails[1])+banner('已编辑的正文将保留。签名可保留当前内容或使用新账户签名。'),cancel()+outline('保留签名','!keepSign')+primary('替换签名','!replaceSign'),'edit');
+    case 'cross':return issue('确认跨账户回复',row('原信所属账户',emails[messages[selected][1]])+row('即将使用的发件地址',emails[savedDraft?.from??1])+banner('回复将使用新账户的签名、发信服务器和已发送文件夹。','warn'),'!submit','确认发送');
+    case 'noSubject':return issue('邮件还没有主题','添加主题便于对方查找这封邮件。','!afterSubject','仍然发送');
+    case 'discard':return destructive('放弃这封草稿？','正文和草稿中的附件副本将从本机移除。','放弃草稿','!discard');
+    case 'buffer':return toast('将在 '+(undoSeconds||5)+' 秒后发送',link('撤销发送','draft')+link('退出','exitBuffer'));
+    case 'resend':return issue('此地址可能收到重复邮件',row('林夏','linxia@ride.example')+'上次发送的最终结果未知。确认再次向此地址提交吗？','sending','确认重发','unknown');
+    case 'fixAddress':return note('修正收件地址',field('地址','yao@studio.example')+hint('仅重试修正后的收件地址。'),'sending','保存并重试','edit');
+    case 'cancelTask':return issue('取消未提交的发送任务？','仅取消结果明确且尚未提交的地址。已提交和待确认的记录将保留。','outbox','取消发送');
+  }
+}
+
+function systemLayer(id) {
+  const counts=row('本机独有','POP3 邮件 862 封 · 草稿 2 封 · 已发送 16 封')+row('整理数据','标签关联 47 条 · 活动提醒 3 个');
+  switch(id) {
+    case 'sync':return dialog('同步状态',row('生活 · IMAP','10:45 同步成功 · 即时收信','<span class="good">已同步</span>',dot(colors[0]))+row('工作 · IMAP','10:42 · 正在补齐近 90 天索引'+progress(42),'42%',dot(colors[1]))+row('订阅 · POP3','上次成功 09:15 · 连接超时',link('重试','retry'),dot(colors[2]))+banner('2 条离线操作需要核对。','warn',link('处理冲突','conflicts')),outline('暂停同步','pause')+primary('全部同步','firstSync'),'cloud',535);
+    case 'retry':return note('暂时无法连接',banner('订阅 · 连接超时，30 秒后自动重试。','warn')+row('最后成功同步于 09:15','仍可查找已缓存邮件和编写草稿。',link('代理设置','network')),'firstSync','立即重试','cloud');
+    case 'password':return note('更新密码或授权码',row('工作',emails[1],account(1))+group(field('新授权码','','password')+choice('更新范围','收信与发信|仅收信|仅发信'))+hint('验证通过后自动恢复该账户的同步。'),'test','验证并更新','lock');
+    case 'conflicts':return dialog('同步冲突',hint('已完成的操作将保留，仅处理下列两封。')+row('周六的骑行路线','生活 · 离线加星时原信已被移动。',link('忽略','!drop')+outline('核对','reconcile'))+row('项目评审安排','工作 · 已复制，原件待处理。',link('忽略','!drop')+outline('仅重做移除','report')),primary('完成','inbox'),'refresh',620);
+    case 'reconcile':return note('核对原邮件',row('周六的骑行路线','林夏 · 2026-12-16 10:42 · 生活')+row('原位置','收件箱')+row('服务器位置','归档 · 已确认原件')+check('在新位置重新加星',true),'starred','重做','star');
+    case 'rebuild':return issue('正在重建文件夹映射',banner('工作账户的收件箱 UIDVALIDITY 已变化。无法确认目标的离线操作已暂停。','warn')+progress(64),'conflicts','核对操作');
+    case 'pause':return note('暂停工作账户？','暂停收信和待发队列，保留本机阅读、搜索和提醒。','pausedAccount','暂停账户','pause');
+    case 'clean':return note('清理可重建缓存',check('IMAP 正文 · 540 MB',true)+check('IMAP 附件 · 760 MB',true)+check('诊断日志 · 100 MB')+banner('保留 POP3、本机草稿、已发送、队列副本、整理记录与另存的文件。'),'!done','清理所选缓存','database');
+    case 'index':return note('重新建立全文索引？','重建期间，搜索只覆盖已完成索引的邮件。星标、标签、优先级与提醒将保留。','incomplete','开始重建','search');
+    case 'diagnostic':return note('导出脱敏诊断包',row('Posta-diagnostics.zip','协议阶段、错误类型、匿名账户编号与状态码')+banner('自动排除凭据、明文地址、邮件主题、正文和附件。')+choice('导出位置','桌面|下载|文档'),'!saved','导出','shield');
+    case 'remove':return dialog('移除订阅账户前',row('订阅',emails[2])+counts+banner('还有 1 个待发任务。请先完成发送、取消或退回草稿。','warn',link('去处理','queued')),outline('导出 EML','exportData')+button('移除账户','','','red','disabled'),'alert');
+    case 'exportData':return note('导出本地邮件',check('POP3 邮件 · 862 封',true)+check('本机草稿 · 2 封',true)+check('仅本机已发送 · 16 封',true)+choice('目标文件夹','文档 / 邮件备份|桌面')+banner('EML 包含邮件和完整附件。标签、提醒与优先级保存在 Posta 中。'),'!saved','导出 880 封','download');
+    case 'confirmRemove':return destructive('确认移除订阅账户？',counts+row('待发任务','0 个 · 已处理完成',link('导出 EML','exportData'))+banner('将清除本机邮件、凭据、缓存、关联、通知及快捷入口。限定此账户的智能文件夹需要修复。服务器原信与共用标签库保留。','danger'),'移除账户','accounts');
+    case 'associations':return note('设置默认邮件应用',row('MAILTO','使用 Posta 打开写信链接',link('查看示例','mailto'),icon('send'))+row('.eml','只读打开本地邮件',link('查看示例','eml'),icon('file'))+banner('在 Windows 默认应用中搜索 Posta，分别选择协议和文件类型。'),'!done','打开默认应用','screen');
+    case 'tray':return menu(['Posta · 12 封未读',['打开 Posta','inbox','inbox'],['写邮件','compose','edit'],['立即同步','firstSync','refresh'],['暂停同步','pause','pause'],'',['彻底退出','exit','x']],'bottom:22px;right:22px');
+    case 'notify':case 'notice':return `<section class="menu" style="bottom:18px;right:16px;width:min(356px,90%);padding:16px"><div class="between">${logo}${ic('x','!back','关闭通知')}</div><hr>${button(id==='notify'?'生活 · 收到 3 封新邮件':'工作 · 2 个提醒已到期',id==='notify'?'account':'reminders',id==='notify'?'inbox':'clock')}${hint('刚刚　 ·　Windows 通知中心')}</section>`;
+    case 'exit':return dialog('退出 Posta？','发件箱还有 3 个未完成任务。草稿和队列会保存在本机，下次启动继续处理。',cancel('inbox','取消退出')+outline('查看发件箱','outbox')+primary('退出','recovered'),'outbox');
+    case 'exitBuffer':return dialog('还有 1 封邮件正在等待发送','撤销倒计时尚未结束。请选择如何处理这封邮件。',cancel('buffer','取消退出')+outline('退回草稿','drafts')+primary('立即发出','sending'),'clock');
+  }
+}
+function futureLayer(id) {
+  switch(id) {
+    case 'oauth':return note('通过浏览器授权',row('工作',emails[1])+banner('在系统浏览器完成授权后，返回 Posta 继续添加账户。'),'!done','前往浏览器','lock');
+    case 'serverSearch':return note('搜索更早的邮件',group(choice('IMAP 账户','生活|工作')+field('关键词','发票')+field('开始日期','2025-01-01','date')+field('结束日期','2025-12-31','date'))+hint('需要连接所选账户的邮件服务器。'),'results','搜索服务器','search');
+    case 'shortcuts':return note('自定义快捷键',row('写邮件','',field('','Ctrl + N'))+row('下一封未读','',field('','F8'))+row('搜索邮件','',field('','Ctrl + K')),'!saved','保存快捷键','gear');
+    case 'rules':return note('自动分拣',row('工作 · 收件箱','按顺序处理新邮件。',link('新建规则','rule','plus'))+row('1　财务发票','加标签「发票」并加星',toggle('财务发票')+link('编辑','rule'))+row('2　每周简报','移至订阅并停止后续规则',toggle('每周简报')+ic('up','!reorder','上移')),'previewRule','预览历史命中','filter');
+    case 'rule':return note('编辑分拣规则',field('规则名称','财务发票')+group(choice('条件','主题包含|发件人|附件|大小')+field('内容','发票')+choice('处理方式','加标签|加星|标已读|移动到')+choice('标签','发票|项目'))+check('停止后续规则'),'rules','保存规则','tag');
+    case 'previewRule':return issue('确认应用到历史邮件？',row('仅工作账户 · 近 90 天','12 封命中「财务发票」')+row('差旅报销与发票提交说明','加标签 · 发票')+row('电子发票已开具','加标签 · 发票'),'rules','应用至 12 封');
+    case 'note':return note('私人备注',field('搜索本机备注')+section('周六的骑行路线')+'<textarea rows="5">提前给自行车打气，带上水壶。</textarea>'+hint('仅保存在本机，回复、转发和导出时排除。'),'!saved','保存','edit');
+    case 'templates':return note('工作 · 纯文本模板',row('确认会议','确认收到，我将准时参加。',link('编辑','template')+ic('trash','!drop','删除'))+row('请查收附件','相关资料见附件。',link('插入','template')),'template','新建模板','file');
+    case 'template':return note('插入纯文本模板',field('主题','确认会议')+section('正文')+'<textarea rows="4">确认收到，我将准时参加。</textarea>'+check('替换草稿中的原主题')+hint('正文插入光标位置，沿用当前发件人和签名。'),'draft','插入草稿','file');
+    case 'print':return note('打印预览',group(choice('打印机','Microsoft Print to PDF|系统默认')+choice('纸张','A4|A5'))+box('<h3>周六的骑行路线</h3>'+hint('林夏 · 12 月 16 日')+letterBody(0,'read')),'!done','打印','file',610);
+    case 'update':return note('应用内更新',row('发现新版本','Posta 1.1 · 预计下载 32 MB')+hint('重新启动前将保存本机草稿和待发任务。'),'!done','下载并安装','download');
+  }
+}
+
+
+const queueViews=['outbox','queued','sending','delivery','unknown','copyError','recovered','drafts'];
+const settingsViews=[...settingNav.map(pair=>pair[1]),...accountNav.map(pair=>pair[1]),'storage','tags','proxy','pausedAccount','seconds'];
+const parentScreens={
+  remove:'accounts',confirmRemove:'accounts',exportData:'storage',clean:'storage',index:'sorting',pause:'accounts',diagnostic:'network',associations:'general',
+  newTag:'tags',editTag:'tags',group:'tags',duplicate:'tags',dropTag:'tags',dropGroup:'tags',batchTags:'batch',removeSearch:'smart',
+  newFolder:'account',renameFolder:'account',deleteFolder:'account',folderMenu:'account',clear:'trash',noDelete:'trash',noMapping:'account',
+  fixAddress:'delivery',resend:'unknown',cancelTask:'queued',exitBuffer:'buffer',bulkSave:'files',link:'unsafe',risk:'unsafe',completed:'reminders',
+  locate:'reminders',later:'due',saveSearch:'results',editSearch:'smart',signature:'reply',cross:'reply',discard:'draft',noSubject:'compose'
+};
+function buildGuide() {
+  $('#composeSample').innerHTML=icon('edit',17)+'写邮件';
+  // 复用阅读区信头生成静态对照，移除原窗体的交互入口和元素 ID。
+  for(const sample of document.querySelectorAll('.headerExamples figure')) {
+    const expanded=sample.classList.contains('expanded');
+    const template=document.createElement('template');
+    template.innerHTML=mailHeader(5);
+    const fields=template.content.querySelector('.headerFields');
+    fields.removeAttribute('id');
+    fields.hidden=!expanded;
+    for(const button of template.content.querySelectorAll('button')) {
+      const label=document.createElement('span');
+      label.className=button.className;
+      label.append(...button.childNodes);
+      button.replaceWith(label);
+    }
+    const body=document.createElement('div');
+    body.className='headerExampleBody';
+    body.textContent='你好，沐言。';
+    sample.querySelector('div').replaceChildren(template.content,body);
+  }
+  const roles={
+    surface:'阅读底色',side:'侧栏',field:'输入背景',line:'分隔线',ink:'主要文字',muted:'辅助文字',
+    accent:'链接与焦点',button:'确认按钮',tint:'邮件选中',green:'成功',orange:'警告',red:'错误',
+    'nav-selection':'侧栏选中',control:'控件表面',indicator:'未读圆点',
+    hover:'悬停底色',star:'星标','mark-bg':'搜索命中',life:'生活账户',work:'工作账户',digest:'订阅账户'
+  };
+  for(const scheme of document.querySelectorAll('.scheme')) {
+    const style=getComputedStyle(scheme);
+    scheme.querySelector('.swatches').innerHTML=Object.entries(roles).map(([key,label])=>{
+      const hex=style.getPropertyValue('--'+key).trim().toUpperCase();
+      return `<div class="swatch"><i style="background:var(--${key})"></i><span>${label}<code>${hex}</code></span></div>`;
+    }).join('');
+  }
+  $('#spacingScale').innerHTML=[4,8,16,24,32].map(n=>`<span><i style="width:${n}px"></i>${n} px</span>`).join('');
+  $('#accountSamples').innerHTML=accounts.map((name,i)=>account(i)).join('');
+  $('#mailSamples').innerHTML=`<span><i class="unreadMark"></i><strong>未读</strong></span>
+    <span class="starred">${icon('star',16)}星标</span><span class="danger">${icon('up',16)}高优先级</span>
+    <span class="warn">${icon('bell',16)}已到期</span><span>${tag(0)} +1</span>`;
+  $('#feedbackSamples').innerHTML=banner('已同步 · 生活账户更新于 10:45','good')
+    +banner('离线中 · 已缓存的邮件仍可阅读','warn')
+    +banner('工作账户认证失效，请更新授权码','danger');
+}
+buildGuide();
+
+const systemDark=matchMedia('(prefers-color-scheme: dark)');
+const themeOptions=['auto','light','dark'];
+let previous='inbox';
+
+function updateLocation() {
+  const fragment='#'+(mode==='auto'?'':mode+'/')+current;
+  if(location.hash!==fragment) history.replaceState(null,'',fragment);
+}
+
+// 主题切换只更新色板和控件，保留编辑内容、选区和滚动位置。
+function theme() {
+  const dark=mode==='dark'||mode==='auto'&&systemDark.matches;
+  const root=document.documentElement;
+  if(root.classList.contains('dark')!==dark) {
+    root.classList.add('switching');
+    root.classList.toggle('dark',dark);
+    void root.offsetWidth;
+    root.classList.remove('switching');
+  }
+  for(const button of document.querySelectorAll('#appearance button')) {
+    button.setAttribute('aria-pressed',String(button.dataset.act===(dark?'!theme:dark':'!theme:light')));
+  }
+  const preference=$('#theme');
+  if(preference) preference.selectedIndex=themeOptions.indexOf(mode);
+  updateLocation();
+}
+systemDark.addEventListener('change',theme);
+
+function designShell() {
+  const groupInfo=groups.find(group=>Object.hasOwn(group[3],current));
+  const p1=groupInfo===groups.at(-1);
+  $('#studio').innerHTML=`<div>
+    <div class="flex" style="gap:3px"><button class="picker" data-act="!directory" title="打开界面目录">${icon('grid')}<span class="catalogLabel">界面目录</span><span class="cut">${p1?'P1 · ':''}${screens[current]}</span>${icon('down',15)}</button>${ic('left','!prev','上一界面','prev',16)+ic('right','!next','下一界面','next',16)}</div>
+    <div id="appearance" role="group" aria-label="界面外观">
+      <button data-act="!theme:light">${icon('sun')}明亮</button>
+      <button data-act="!theme:dark">${icon('moon')}黑暗</button>
+    </div>
+    <div class="right flex" style="gap:5px">
+      <button id="specLink" data-act="!spec" title="查看设计说明与视觉规范" aria-label="查看设计说明与视觉规范">${icon('file',16)}<span>设计规范</span></button>
+      <span class="sep"></span>
+      <button id="widthBtn" class="btn" data-act="!widths" title="切换窗口宽度">${icon(width===480?'phone':'screen')}<span>${width?width+' px':'自适应'}</span>${icon('down',14)}</button>
+      <div id="widths" hidden>${[['自适应',0],['三栏 · 1280 × 800',1280],['双栏 · 920 × 740',920],['单栏 · 480 × 660',480]].map(([label,w])=>button(label,'!width:'+w,width===w?'check':w===480?'phone':'screen')).join('')}</div>
+      ${ic('expand','!focus','全屏预览')}
+    </div>
+  </div>`;
+  theme();
+  $('#viewName').textContent=screens[current];
+  $('#viewRef').textContent=groupInfo[0]+'　'+groupInfo[1];
+  $('#viewNote').textContent=groupInfo[2];
+}
+function catalog(filter='') {
+  const term=filter.trim().toLowerCase();
+  $('#catalog').innerHTML=groups.map(([title,ref,,pages])=>{
+    const matched=Object.entries(pages).filter(([id,label])=>(title+ref+label+id).toLowerCase().includes(term));
+    return matched.length?`<section><h4>${title}　·　${matched.length}</h4><div>${matched.map(([id,label])=>button(label,'!show:'+id,'',id===current?'active':'')).join('')}</div></section>`:'';
+  }).join('')||empty('没有匹配的界面','换个关键词试试，如「草稿」或「提醒」。','','search');
+}
+directory.innerHTML=`<header class="flex"><h2 class="grow">界面目录</h2><input type="search" id="catalogFilter" aria-label="搜索界面" placeholder="搜索页面、弹窗或状态…" autofocus>${ic('x','!closeDir','关闭目录')}</header><div class="scroll" id="catalog"></div>`;
+$('#catalogFilter').oninput=e=>catalog(e.target.value);
+directory.addEventListener('click',e=>{if(e.target===directory) directory.close()});
+function layout(id) {
+  if(settingsViews.includes(id)) return settings(id);
+  if(queueViews.includes(id)) return mainWindow('inbox',queuePage(id));
+  if(id==='files') return mainWindow('inbox',filesPage());
+  if(composeViews.includes(id)||id==='minimized') return mainWindow('read')+composer(id);
+  const wizardPage=setup(id);
+  if(wizardPage) return wizardPage;
+  if(listViews.includes(id)||readerViews.includes(id)||['firstSync','auth','offline','disk','newMail'].includes(id)) return mainWindow(id);
+  const layer=editorLayer(id)||composeLayer(id)||systemLayer(id)||futureLayer(id);
+  if(!layer) throw Error('未定义的界面 '+id);
+  const parent=parentScreens[id]||(['context','more','organize','contact','remind','download','source','saveMail'].includes(id)?'read':'inbox');
+  return layout(parent)+layer;
+}
+const isNarrow=()=>frame.clientWidth<760;
+function render(keepScroll=false) {
+  const top=$('.rows')?.scrollTop||0;
+  const readingTop=$('.readScroll')?.scrollTop||0;
+  const navTop=$('.navBody')?.scrollTop||0;
+  app.style.setProperty('--bodySize',zoom*.16+'px');
+  app.classList.toggle('collapsed',navHidden);
+  app.innerHTML=layout(current);
+  if(keepScroll&&$('.rows')) $('.rows').scrollTop=top;
+  if(keepScroll&&$('.readScroll')) $('.readScroll').scrollTop=readingTop;
+  if($('.navBody')) $('.navBody').scrollTop=navTop;
+  if($('.sheet,.panel:not(.minDraft),.drawer')) {
+    const overlay=app.lastElementChild;
+    for(const el of app.children) if(el!==overlay) el.inert=true;
+  }
+  if($('[data-mixed]')) $('[data-mixed]').indeterminate=true;
+  if(current==='find') findText();
+  document.title='Posta · 轻盈三栏 · '+screens[current];
+  designShell();
+}
+function navigate(id,fromCatalog=false) {
+  if(!Object.hasOwn(screens,id)) throw Error('未知目标 '+id);
+  if(directory.open) directory.close();
+  captureDraft();
+  if(fromCatalog) {
+    selected=specialMail[id]??0;
+    selectedRows=id==='batchTags'?[0,1,2]:[];
+    composeMode=id==='cross'||id==='signature'?'reply':id;
+    savedDraft=null;
+    tagIndex=0;
+    contactIndex=0;
+    accountIndex=0;
+    query='';
+    dateFilter=attachmentFilter=false;
+    order='time';
+    lastView='inbox';
+    navHidden=false;
+  }
+  if(id!==current) previous=fromCatalog?parentScreens[id]||'inbox':current;
+  if(listViews.includes(current)&&!fromCatalog) {
+    lastListTop=$('.rows')?.scrollTop||0;
+    lastView=current;
+  }
+  if(['inbox','attached','unread','starred'].includes(id)) query='';
+  if(id==='inbox'&&current!=='read') selected=0;
+  if(id==='contact'||id==='history'&&current!=='files') contactIndex=selected;
+  if(id==='results'&&!query||['smart','incomplete'].includes(id)) {
+    query='发票';
+    dateFilter=attachmentFilter=true;
+  }
+  if(id==='noResults'&&(fromCatalog||!query)) query='冬季音乐会';
+  if(id==='batch'&&!selectedRows.length) selectedRows=[0,1,2];
+  if(id==='spam') selected=12;
+  if(id==='trash') selected=5;
+  if(id==='reminders'||id==='due') selected=2;
+  if(id==='compose'||['reply','replyAll','forward','mailto'].includes(id)&&!sendLayers.includes(current)) {
+    savedDraft=null;
+    composeMode=id;
+  }
+  if(id==='manual'&&fromCatalog) protocol='IMAP';
+  current=id;
+  isReading=readerViews.includes(id)||['disk','auth','offline'].includes(id);
+  render();
+  if(id==='details') showHeaders(true);
+  if(id==='find') $('.findbar input').select();
+}
+let matchIndex=0;
+function findText(direction=0) {
+  const article=$('.letter');
+  const term=$('.findbar input').value.trim();
+  article.innerHTML=letterBody(selected,'read');
+  const walker=document.createTreeWalker(article,NodeFilter.SHOW_TEXT);
+  const nodes=[];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  for(const node of nodes) {
+    if(!term||!node.data.includes(term)) continue;
+    const parts=node.data.split(term);
+    node.before(parts.shift());
+    for(const part of parts) {
+      const mark=document.createElement('mark');
+      mark.textContent=term;
+      node.before(mark,part);
+    }
+    node.remove();
+  }
+  const marks=article.querySelectorAll('mark');
+  matchIndex=direction&&marks.length?(matchIndex+direction+marks.length)%marks.length:0;
+  $('#matches').textContent=(marks.length?matchIndex+1:0)+' / '+marks.length;
+  if(marks.length) {
+    marks[matchIndex].className='current';
+    if(direction) marks[matchIndex].scrollIntoView({block:'nearest'});
+  }
+}
+
+
+let noticeTimer;
+function flash(text) {
+  clearTimeout(noticeTimer);
+  $('.toast')?.remove();
+  app.insertAdjacentHTML('beforeend',toast(text));
+  const notice=$('.toast');
+  noticeTimer=setTimeout(()=>notice.remove(),2800);
+}
+function openMail(i,focus=false) {
+  selected=i;
+  isReading=true;
+  const top=$('.rows')?.scrollTop||0;
+  lastListTop=top;
+  render();
+  if($('.rows')) $('.rows').scrollTop=top;
+  if(focus) {
+    const target=isNarrow()?$('.reader'):$('[data-mail="'+i+'"]');
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:'nearest'});
+  }
+}
+function runSearch(value) {
+  query=value.trim();
+  navigate(query?viewRows('results').length?'results':'noResults':'inbox');
+}
+function sendDraft() {
+  captureDraft();
+  const recipients=[savedDraft.to,savedDraft.cc,savedDraft.bcc].join(',').split(/[,;，；\n]/).map(s=>s.trim()).filter(Boolean);
+  if(!recipients.length) return flash('请至少填写一位收件人');
+  if(recipients.some(s=>!/^.+@[^@\s]+\.[^@\s]+$/.test(s))) return navigate('invalidAddress');
+  if(current==='oversize'&&savedDraft.attachment) return flash('附件超过服务器限制，请移除后再发送');
+  if(!savedDraft.title.trim()) return navigate('noSubject');
+  confirmSender();
+}
+function confirmSender() {
+  const changed=['reply','replyAll'].includes(composeMode)&&savedDraft?.from!==messages[selected][1];
+  navigate(changed?'cross':undoSeconds?'buffer':'sending');
+}
+function changeWidth(value) {
+  width=value;
+  const heights={1280:800,920:740,480:660};
+  frame.style.width=width?'min(98%, '+(width+2)+'px)':'';
+  frame.style.height=width?heights[width]+'px':'';
+  designShell();
+}
+function nextUnread(start=false) {
+  const items=viewRows(current);
+  const target=items.slice(start?0:items.indexOf(selected)+1).find(i=>unread.has(i));
+  if(target!==undefined) openMail(target,true);
+  else if(items.some(i=>unread.has(i))) navigate('nextUnread');
+  else flash('当前范围内没有未读邮件');
+}
+function activate(action,btn) {
+  if(!action) return;
+  if(action[0]!=='!') return navigate(action);
+  const [key,val]=action.slice(1).split(':');
+  const index=Number(val);
+  switch(key) {
+    case 'directory':
+      $('#catalogFilter').value='';
+      catalog();
+      directory.showModal();
+      $('#catalog .active')?.scrollIntoView({block:'center'});
+      break;
+    case 'closeDir':directory.close();break;
+    case 'show':navigate(val,true);break;
+    case 'prev':case 'next':navigate(ids[(ids.indexOf(current)+(key==='prev'?-1:1)+ids.length)%ids.length],true);break;
+    case 'spec':$('#notes').scrollIntoView({block:'start'});break;
+    case 'preview':window.scrollTo(0,0);break;
+    case 'widths':$('#widths').hidden=!$('#widths').hidden;break;
+    case 'width':changeWidth(index);break;
+    case 'theme':mode=val;theme();break;
+    case 'focus':document.body.classList.toggle('focus');window.scrollTo(0,0);break;
+    case 'nav':navHidden=!navHidden;render(true);break;
+    case 'fold':expanded.has(val)?expanded.delete(val):expanded.add(val);render(true);break;
+    case 'account':accountIndex=index;navigate('account');break;
+    case 'tag':tagIndex=index;navigate('tagged');break;
+    case 'identity':accountIndex=index;navigate('identity');break;
+    case 'open':selected=index;navigate('read');break;
+    case 'sort':order=val;navigate(listViews.includes(previous)?previous:'inbox');break;
+    case 'list':
+      if(!listViews.includes(current)) navigate(listViews.includes(lastView)?lastView:'inbox');
+      isReading=false;
+      render();
+      if($('.rows')) $('.rows').scrollTop=lastListTop;
+      $('[data-mail="'+selected+'"]')?.focus({preventScroll:true});
+      break;
+    case 'star':
+      stars.has(index)?stars.delete(index):stars.add(index);
+      if(current==='context') navigate('inbox');else render(true);
+      break;
+    case 'mark':unread.add(selected);navigate('inbox');break;
+    case 'archive':navigate('archive');flash('已归档');break;
+    case 'restore':navigate('inbox');flash('已恢复到收件箱');break;
+    case 'priority':for(const i of previous==='batch'?selectedRows:[selected]) priorities[i]=$('#priority').selectedIndex;navigate('inbox');break;
+    case 'all':selectedRows=viewRows('inbox');render();break;
+    case 'readAll':case 'unreadAll':case 'addStar':case 'unstar':
+      for(const i of selectedRows) {
+        const set=['readAll','unreadAll'].includes(key)?unread:stars;
+        if(key==='readAll'||key==='unstar') set.delete(i);else set.add(i);
+      }
+      navigate('inbox');
+      break;
+    case 'firstUnread':navigate(listViews.includes(previous)?previous:'inbox');nextUnread(true);break;
+    case 'hour':case 'tomorrow':$('#day').value=key==='hour'?'2026-12-16':'2026-12-17';$('#time').value=key==='hour'?'11:45':'09:00';break;
+    case 'alarm':
+      if(!$('#day').value||!$('#time').value||$('#day').value+'T'+$('#time').value<='2026-12-16T10:45') flash('请选择未来时间');
+      else navigate('reminders');
+      break;
+    case 'headers':showHeaders($('#mailHeaders').hidden);break;
+    case 'previousMatch':case 'nextMatch':findText(key==='nextMatch'?1:-1);break;
+    case 'reset':app.querySelectorAll('.sheet input').forEach(input=>{input.value='';input.checked=false});break;
+    case 'date':dateFilter=false;render(true);break;
+    case 'attachFilter':attachmentFilter=false;render(true);break;
+    case 'search':attachmentFilter=$('#withFile').selectedIndex===0;dateFilter=true;runSearch($('#keyword').value);break;
+    case 'provider':provider=index;navigate('preset');break;
+    case 'match': {
+      const domain=$('#email').value.split('@')[1]?.toLowerCase();
+      provider=['qq.com','163.com','126.com','yeah.net','aliyun.com','exmail.qq.com','icloud.com','fastmail.com','gmail.com'].indexOf(domain);
+      if(provider<0) { provider=0;navigate(domain==='outlook.com'?'oauthOnly':'manual') }
+      else navigate('preset');
+      break;
+    }
+    case 'imap':protocol='IMAP';navigate('manual');break;
+    case 'remove':captureDraft();savedDraft[val]='';render();break;
+    case 'recipient':captureDraft();savedDraft.to=messages[0][5];render();break;
+    case 'file':captureDraft();savedDraft.attachment='环湖骑行路线.pdf';render();break;
+    case 'discard':navigate('inbox');savedDraft=null;break;
+    case 'keepSign':case 'replaceSign':case 'from':
+      captureDraft();
+      savedDraft.from=key==='from'?index:savedDraft.from;
+      if(key!=='keepSign') savedDraft.signature='沐言  ·  '+emails[savedDraft.from];
+      current=composeViews.includes(composeMode)?composeMode:'compose';
+      render();
+      break;
+    case 'save':captureDraft();flash('已保存到本机草稿');break;
+    case 'send':sendDraft();break;
+    case 'afterSubject':confirmSender();break;
+    case 'submit':navigate(undoSeconds?'buffer':'sending');break;
+    case 'settings':
+      if($('#undo')) {
+        const seconds=Number($('#seconds').value);
+        if($('#undo').checked&&(!Number.isInteger(seconds)||seconds<1||seconds>60)) return flash('请输入 1 到 60 之间的整数');
+        undoSeconds=$('#undo').checked?seconds:0;
+      }
+      flash('设置已应用到本次预览');
+      break;
+    case 'dismiss':btn.closest('.toast')?.remove();break;
+    case 'drop':btn.closest('.setting')?.remove();break;
+    case 'reorder': {
+      const row=btn.closest('.setting');
+      if(row?.previousElementSibling) row.previousElementSibling.before(row);
+      else if(row?.nextElementSibling) row.nextElementSibling.after(row);
+      break;
+    }
+    case 'back':navigate(previous===current?'inbox':previous);break;
+    case 'saved':case 'copy':case 'done':flash('已预览「'+btn.textContent.trim()+'」操作');break;
+  }
+}
+document.addEventListener('click',e=>{
+  const btn=e.target.closest('[data-act]');
+  if(!e.target.closest('#widthBtn')) $('#widths').hidden=true;
+  if(btn) return activate(btn.dataset.act,btn);
+  if(e.target.classList.contains('shade')||app.querySelector(':scope > .menu')&&!e.target.closest('.menu')) return activate('!back');
+  const mail=e.target.closest('[data-mail]');
+  if(!mail) return;
+  const i=Number(mail.dataset.mail);
+  if(current==='batch'||e.ctrlKey||e.shiftKey) {
+    const set=new Set(current==='batch'?selectedRows:[selected]);
+    if(e.shiftKey) {
+      const order=viewRows('inbox');
+      const edges=[order.indexOf(i),order.indexOf(selected)].sort((a,b)=>a-b);
+      order.slice(edges[0],edges[1]+1).forEach(item=>set.add(item));
+    } else if(set.has(i)) set.delete(i);
+    else set.add(i);
+    selectedRows=Array.from(set);
+    if(current==='batch'&&selectedRows.length) render(true);
+    else navigate(selectedRows.length?'batch':'inbox');
+  } else openMail(i);
+});
+app.addEventListener('contextmenu',e=>{
+  const mail=e.target.closest('[data-mail]');
+  if(!mail) return;
+  e.preventDefault();
+  selected=Number(mail.dataset.mail);
+  navigate('context');
+});
+app.addEventListener('input',e=>{if(e.target.closest('.findbar')) findText()});
+app.addEventListener('change',e=>{
+  const control=e.target;
+  switch(control.id) {
+    case 'theme':mode=themeOptions[control.selectedIndex];theme();break;
+    case 'density':compact=!!control.selectedIndex;break;
+    case 'zoom':zoom=parseInt(control.value);break;
+    case 'protocol':protocol=control.value;render();break;
+    case 'proxy':if(control.selectedIndex>=2&&current!=='proxy') navigate('proxy');break;
+    case 'undo':$('#seconds').disabled=!control.checked;break;
+    case 'sender':
+      captureDraft();
+      if(!emails.some(addr=>savedDraft.signature==='沐言  ·  '+addr)) navigate('signature');
+      else {savedDraft.signature='沐言  ·  '+emails[savedDraft.from];render()}
+      break;
+  }
+});
+document.addEventListener('keydown',e=>{
+  if(e.isComposing||e.keyCode===229||directory.open) return;
+  const input=e.target.matches('input,textarea,select');
+  const mail=e.target.closest('[data-mail]');
+  const key=e.key.toLowerCase();
+  if(key==='escape') {
+    if($('#mailHeaders:not([hidden])')) {
+      showHeaders(false);
+      $('.recipientSummary').focus({preventScroll:true});
+      return;
+    }
+    if(!$('#widths').hidden) $('#widths').hidden=true;
+    else if($('.shade,.menu,.findbar')) activate('!back');
+    else if($('#subject')) navigate('minimized');
+    else if(document.body.classList.contains('focus')) activate('!focus');
+    else if(isReading) activate('!list');
+    else if(current!=='inbox') navigate('inbox');
+    return;
+  }
+  if(e.ctrlKey&&['k','e','f'].includes(key)&&$('#query')&&!$('.shade,.panel')) {
+    e.preventDefault();
+    if(key==='f'&&$('.letter')&&$('.reader').offsetWidth) navigate('find');
+    else $('#query').select();
+    return;
+  }
+  if(e.ctrlKey&&$('#subject')&&(key==='s'||key==='enter')) {
+    e.preventDefault();
+    activate(key==='s'?'!save':'!send');
+    return;
+  }
+  if(input) {
+    if(key==='enter'&&e.target.id==='query') {
+      attachmentFilter=dateFilter=false;
+      runSearch(e.target.value);
+    } else if(key==='enter'&&e.target.closest('.findbar')) findText(e.shiftKey?-1:1);
+    else if(key==='enter'&&e.target.dataset.address) { captureDraft();render() }
+    return;
+  }
+  if($('.shade,.panel,.menu')) return;
+  const command=e.ctrlKey?({n:'compose',r:e.shiftKey?'replyAll':'reply',l:'forward',u:'!mark',a:mail?'batch':null})[key]:({f5:'firstSync',f10:e.shiftKey?'context':null,delete:e.shiftKey?'delete':'undoDelete'})[key];
+  if(command) {
+    e.preventDefault();
+    if(key==='a') selectedRows=viewRows(current);
+    activate(command);
+  } else if(e.ctrlKey&&key==='q') {unread.delete(selected);render(true)}
+  else if(key==='f8') {e.preventDefault();nextUnread()}
+  else if(mail&&e.target===mail) {
+    const i=Number(mail.dataset.mail);
+    if(key===' ') {e.preventDefault();activate('!star:'+i)}
+    if(key==='enter') {openMail(i);$('.reader')?.focus()}
+    if(key==='arrowup'||key==='arrowdown') {
+      e.preventDefault();
+      const rows=viewRows(current);
+      const target=rows[rows.indexOf(i)+(key==='arrowdown'?1:-1)];
+      if(target!==undefined) openMail(target,true);
+    }
+  }
+});
+function initialPage() {
+  const parts=location.hash.slice(1).split('/');
+  const id=parts.at(-1);
+  mode=themeOptions.includes(parts[0])?parts[0]:'auto';
+  navigate(Object.hasOwn(screens,id)?id:'inbox',true);
+}
+window.addEventListener('hashchange',initialPage);
+initialPage();
+</script>
+</body>
+</html>
+
