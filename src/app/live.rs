@@ -1,4 +1,8 @@
-use super::{Inbox, Posta, inbox::Folder, worker::Worker};
+use super::{
+    Inbox, Posta,
+    inbox::Folder,
+    worker::{PendingNotice, Worker},
+};
 use crate::{
     account::Account,
     components::{
@@ -271,71 +275,55 @@ impl Live {
         }
         self.entries = self.store.entries()?;
         let mut desktop = desktop;
+        self.poll_accounts(stamp, notify, |account, body| {
+            if let Some(desktop) = desktop.as_deref_mut() {
+                desktop.toast(waker.clone(), &account.id, &account.label, body)?;
+            }
+            Ok(())
+        })?;
+        Ok(reload)
+    }
+
+    pub(super) fn poll_accounts(
+        &mut self,
+        stamp: i64,
+        notify: bool,
+        mut toast: impl FnMut(&Account, &str) -> std::result::Result<(), &'static str>,
+    ) -> Result<()> {
         for account in &self.accounts {
             let worker = self
                 .workers
                 .entry(account.id.clone())
                 .or_insert_with(|| Worker::new(account));
-            let before = worker.high_water;
-            if worker.poll(&self.root, account, &self.store, self.exit.is_some())? {
-                self.sync_changed = true;
-                let (validity,latest):(i64,i64)=self.store.0.query_row(
-                    "SELECT coalesce(max(f.validity),0),coalesce(max(m.uid),0) FROM folders f
-                     LEFT JOIN messages m ON m.folder=f.name AND m.account=f.account AND m.validity=f.validity
-                     WHERE f.account=?1 AND f.name='INBOX'",[&account.id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-                let arrivals = self.store.arrivals(&account.id, before, validity, latest)?;
-                let count = arrivals.len();
-                self.arrivals.extend(arrivals);
-                if count > 0 && account.notify && !account.paused {
-                    let preview = if account.preview {
-                        self.store.0.query_row(
-                            "SELECT sender || ' · ' || subject FROM messages WHERE account=?1 AND folder='INBOX' AND validity=?2 AND uid=?3",
-                            rusqlite::params![account.id,validity,latest],
-                            |r| r.get(0),
-                        )?
-                    } else {
-                        String::new()
-                    };
-                    let item = worker.notification.get_or_insert((stamp + 5, 0, preview));
-                    item.1 += count;
-                }
-                if worker.completed_sync
-                    || before.is_some_and(|(generation, _)| generation == validity)
-                {
-                    worker.high_water = Some((
-                        validity,
-                        latest.max(
-                            before
-                                .filter(|b| b.0 == validity)
-                                .map(|b| b.1)
-                                .unwrap_or_default(),
-                        ),
-                    ));
-                } else if before.is_some() {
-                    worker.high_water = None;
-                }
+            let enabled = notify && account.notify && !account.paused;
+            if !enabled {
+                worker.notification = None;
             }
-            if worker.notification.as_ref().is_some_and(|n| n.0 <= stamp)
-                && let Some((_, count, preview)) = worker.notification.take()
-                && notify
-                && let Some(desktop) = desktop.as_deref_mut()
-                && account.notify
-                && !account.paused
+            if worker.notification.as_ref().is_some_and(|n| n.due <= stamp)
+                && let Some(batch) = worker.notification.take()
             {
-                let body = if account.preview && count == 1 {
-                    preview
-                } else {
-                    format!("{count} 封新邮件")
-                };
-                if desktop
-                    .toast(waker.clone(), &account.id, &account.label, &body)
-                    .is_err()
-                {
+                let body = batch.body(&self.store, account)?;
+                if toast(account, &body).is_err() {
                     worker.status = "系统通知不可用";
                 }
             }
+            if worker.poll(&self.root, account, &self.store, self.exit.is_some())? {
+                self.sync_changed = true;
+                let arrivals = self
+                    .store
+                    .collect_arrivals(&account.id, worker.completed_sync)?;
+                if enabled && let Some(&key) = arrivals.first() {
+                    let batch = worker.notification.get_or_insert(PendingNotice {
+                        due: stamp + 5,
+                        count: 0,
+                        first: key,
+                    });
+                    batch.count += arrivals.len();
+                }
+                self.arrivals.extend(arrivals);
+            }
         }
-        Ok(reload)
+        Ok(())
     }
 }
 

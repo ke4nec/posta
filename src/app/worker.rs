@@ -18,6 +18,33 @@ enum Event {
     Socket(std::net::TcpStream),
     Failed(Error),
 }
+pub(super) struct PendingNotice {
+    pub due: i64,
+    pub count: usize,
+    pub first: i64,
+}
+
+impl PendingNotice {
+    pub fn body(&self, db: &Store, account: &Account) -> Result<String> {
+        use rusqlite::OptionalExtension;
+        if self.count == 1
+            && account.preview
+            && let Some(preview) =
+                db.0.query_row(
+                    "SELECT sender || ' · ' || subject FROM messages m
+                 JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
+                 WHERE m.key=?1 AND m.account=?2 AND m.folder='INBOX'",
+                    rusqlite::params![self.first, account.id],
+                    |row| row.get(0),
+                )
+                .optional()?
+        {
+            return Ok(preview);
+        }
+        Ok(format!("{} 封新邮件", self.count))
+    }
+}
+
 pub(super) struct Worker {
     pub secret: Option<Zeroizing<String>>,
     pub status: &'static str,
@@ -30,8 +57,7 @@ pub(super) struct Worker {
     next_sync: i64,
     next_send: i64,
     failures: usize,
-    pub notification: Option<(i64, usize, String)>,
-    pub high_water: Option<(i64, i64)>,
+    pub notification: Option<PendingNotice>,
     idle: Option<std::net::TcpStream>,
     refresh_after_sync: bool,
     pub backfill: bool,
@@ -77,7 +103,6 @@ impl Worker {
             next_send: 0,
             failures: 0,
             notification: None,
-            high_water: None,
             idle: None,
             refresh_after_sync: false,
             backfill: false,
@@ -345,6 +370,186 @@ mod tests {
         assert_eq!(task.recipients[1].state, "queued");
         assert_eq!(task.recipients[1].attempts, 0);
         assert!(!db.copy_due(&profile.id, i64::MAX).unwrap());
+    }
+
+    use super::super::live::Live;
+
+    fn sync_event(live: &mut Live, account: &Account, event: Event) {
+        let (tx, rx) = mpsc::channel();
+        tx.send(event).unwrap();
+        live.workers.get_mut(&account.id).unwrap().sync = Some(rx);
+    }
+
+    fn deliver_header(live: &mut Live, profile: &Account, validity: i64, uid: i64) {
+        live.store
+            .0
+            .execute(
+                "INSERT OR REPLACE INTO folders VALUES(?1, 'INBOX', ?2)",
+                rusqlite::params![profile.id, validity],
+            )
+            .unwrap();
+        live.store.0.execute(
+            "INSERT INTO messages(account, folder, validity, uid, stamp, sender, address, subject, preview, unread, starred, attachment)
+             VALUES(?1,'INBOX',?2,?3,100,'Lin','lin@example.org','周六骑行','',1,0,0)",
+            rusqlite::params![profile.id, validity, uid],
+        ).unwrap();
+        sync_event(live, profile, Event::Complete);
+    }
+
+    fn notifications(live: &mut Live, stamp: i64, enabled: bool) -> Vec<(String, String)> {
+        let mut notices = vec![];
+        live.poll_accounts(stamp, enabled, |account, body| {
+            notices.push((account.id.clone(), body.to_owned()));
+            Ok(())
+        })
+        .unwrap();
+        notices
+    }
+
+    #[test]
+    fn notifications_discard_muted_arrivals_and_pending_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = Account::preset("a@example.org");
+        let mut b = Account::preset("b@example.org");
+        b.preview = true;
+        let db = Store::open(dir.path()).unwrap();
+        a.save(&db, "", false).unwrap();
+        b.save(&db, "", false).unwrap();
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        for account in [&a, &b] {
+            deliver_header(&mut live, account, 9, 10);
+        }
+        assert!(notifications(&mut live, 1, true).is_empty());
+        assert!(live.arrivals.is_empty());
+        deliver_header(&mut live, &a, 9, 11);
+        assert!(notifications(&mut live, 2, false).is_empty());
+        assert_eq!(live.arrivals.len(), 1);
+        assert!(
+            notifications(&mut live, 7, true).is_empty(),
+            "muted arrivals leaked after re-enabling"
+        );
+        deliver_header(&mut live, &a, 9, 12);
+        assert!(notifications(&mut live, 8, true).is_empty());
+        assert!(notifications(&mut live, 9, false).is_empty());
+        assert!(
+            notifications(&mut live, 13, true).is_empty(),
+            "mute did not cancel the batch"
+        );
+        deliver_header(&mut live, &a, 9, 13);
+        deliver_header(&mut live, &b, 9, 11);
+        assert!(notifications(&mut live, 14, true).is_empty());
+        deliver_header(&mut live, &a, 9, 14);
+        assert!(notifications(&mut live, 18, true).is_empty());
+        assert_eq!(
+            notifications(&mut live, 19, true),
+            [
+                (a.id.clone(), "2 封新邮件".into()),
+                (b.id.clone(), "Lin · 周六骑行".into()),
+            ]
+        );
+        assert!(notifications(&mut live, 24, true).is_empty());
+        deliver_header(&mut live, &a, 9, 15);
+        deliver_header(&mut live, &b, 9, 12);
+        assert!(notifications(&mut live, 25, true).is_empty());
+        live.accounts[0].paused = true;
+        live.accounts[1].notify = false;
+        assert!(notifications(&mut live, 26, true).is_empty());
+        live.accounts[0].paused = false;
+        live.accounts[1].notify = true;
+        assert!(notifications(&mut live, 30, true).is_empty());
+
+        deliver_header(&mut live, &a, 9, 16);
+        assert!(notifications(&mut live, 31, true).is_empty());
+        deliver_header(&mut live, &a, 9, 17);
+        assert_eq!(
+            notifications(&mut live, 40, true),
+            [(a.id.clone(), "1 封新邮件".into())]
+        );
+        assert_eq!(
+            notifications(&mut live, 45, true),
+            [(a.id.clone(), "1 封新邮件".into())]
+        );
+    }
+
+    #[test]
+    fn notifications_resume_after_restart_and_ignore_history_and_new_generations() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut account = Account::preset("mail@example.org");
+        let db = Store::open(dir.path()).unwrap();
+        account.save(&db, "", false).unwrap();
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        deliver_header(&mut live, &account, 9, 10);
+        assert!(notifications(&mut live, 1, true).is_empty());
+        drop(live);
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        deliver_header(&mut live, &account, 9, 11);
+        assert!(notifications(&mut live, 2, true).is_empty());
+        assert_eq!(
+            live.arrivals.len(),
+            1,
+            "lost the first incremental message on restart"
+        );
+        assert_eq!(
+            notifications(&mut live, 7, true),
+            [(account.id.clone(), "1 封新邮件".into())]
+        );
+        deliver_header(&mut live, &account, 9, 4);
+        assert!(notifications(&mut live, 8, true).is_empty());
+        deliver_header(&mut live, &account, 10, 99);
+        assert!(notifications(&mut live, 9, true).is_empty());
+        assert!(notifications(&mut live, 15, true).is_empty());
+        assert_eq!(live.arrivals.len(), 1);
+    }
+
+    #[test]
+    fn notifications_wait_for_full_import_and_forget_removed_accounts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut account = Account::preset("mail@example.org");
+        account.pop = true;
+        let mut db = Store::open(dir.path()).unwrap();
+        account.save(&db, "", false).unwrap();
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        deliver_header(&mut live, &account, 0, 1);
+        sync_event(
+            &mut live,
+            &account,
+            Event::Index(crate::sync::SyncProgress {
+                folder: "收件箱".into(),
+                processed: 1,
+                total: Some(2),
+            }),
+        );
+        assert!(notifications(&mut live, 1, true).is_empty());
+        drop(live);
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        deliver_header(&mut live, &account, 0, 2);
+        assert!(notifications(&mut live, 2, true).is_empty());
+        assert!(live.arrivals.is_empty());
+        assert!(notifications(&mut live, 7, true).is_empty());
+        db.0.execute("DELETE FROM messages WHERE account=?1", [&account.id])
+            .unwrap();
+        sync_event(&mut live, &account, Event::Complete);
+        assert!(notifications(&mut live, 8, true).is_empty());
+        deliver_header(&mut live, &account, 0, 1);
+        assert!(notifications(&mut live, 9, true).is_empty());
+        assert!(live.arrivals.is_empty());
+        drop(live);
+        db.remove_account(&account, &db.usage(&account.id).unwrap())
+            .unwrap();
+        let count: i64 =
+            db.0.query_row("SELECT count(*) FROM inbox_progress", [], |row| row.get(0))
+                .unwrap();
+        assert_eq!(count, 0);
+        account.save(&db, "", false).unwrap();
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        sync_event(&mut live, &account, Event::Complete);
+        assert!(notifications(&mut live, 10, true).is_empty());
+        deliver_header(&mut live, &account, 0, 3);
+        assert!(notifications(&mut live, 11, true).is_empty());
+        assert_eq!(
+            notifications(&mut live, 16, true),
+            [(account.id, "1 封新邮件".into())]
+        );
     }
 
     #[test]

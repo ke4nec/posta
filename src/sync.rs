@@ -103,6 +103,46 @@ pub fn encode_folder(name: &str) -> String {
 }
 
 impl Store {
+    pub fn collect_arrivals(&self, account: &str, completed: bool) -> Result<Vec<i64>> {
+        use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
+
+        // Read the same committed batch for the list and the per-account notification cursor.
+        let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
+        let before: Option<(i64, i64)> = tx
+            .query_row(
+                "SELECT validity,uid FROM inbox_progress WHERE account=?1",
+                [account],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let (validity, latest): (i64, i64) = tx
+            .query_row(
+                "SELECT f.validity, coalesce((SELECT max(m.uid) FROM messages m
+              WHERE m.account=f.account AND m.folder=f.name AND m.validity=f.validity),0)
+             FROM folders f WHERE f.account=?1 AND f.name='INBOX'",
+                [account],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or((0, 0));
+        let arrivals = self.arrivals(account, before, validity, latest)?;
+        // Only a complete import can establish a baseline, including an empty POP3 inbox.
+        // Removing or moving the newest local copy must never lower an existing cursor.
+        let advance = match before {
+            Some((generation, uid)) if generation == validity => latest > uid,
+            _ => completed,
+        };
+        if advance {
+            tx.execute(
+                "INSERT INTO inbox_progress(account, validity, uid) VALUES(?1, ?2, ?3)
+                 ON CONFLICT(account) DO UPDATE SET validity=excluded.validity, uid=excluded.uid",
+                params![account, validity, latest],
+            )?;
+        }
+        tx.commit()?;
+        Ok(arrivals)
+    }
+
     pub fn arrivals(
         &self,
         account: &str,
