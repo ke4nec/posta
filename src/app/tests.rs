@@ -279,6 +279,31 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     assert!(h.app.live.as_ref().unwrap().body.is_some());
     capture(&h, "offline");
+    h.click(Role::Button, "高级搜索");
+    h.settle();
+    capture(&h, "advanced");
+    h.click(Role::TextInput, "主题");
+    h.type_text("骑行");
+    h.settle();
+    h.click(Role::Button, "取消");
+    h.settle();
+    h.click(Role::Button, "标签与优先级");
+    h.settle();
+    capture(&h, "tags");
+    h.click(Role::TextInput, "标签名称");
+    h.type_text("骑行");
+    h.click(Role::Button, "保存标签");
+    h.settle();
+    h.click(Role::Button, "添加");
+    h.settle();
+    assert_eq!(
+        h.app.live.as_ref().unwrap().store.index().unwrap()[0]
+            .tags
+            .len(),
+        1
+    );
+    h.click(Role::Button, "完成");
+    h.settle();
     h.click(Role::Button, "整理");
     h.settle();
     capture(&h, "organize");

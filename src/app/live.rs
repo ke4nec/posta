@@ -22,7 +22,8 @@ use std::{
 
 pub(super) struct Live {
     pub store: Store,
-    root: PathBuf,
+    pub root: PathBuf,
+    indexing: Option<Receiver<Result<()>>>,
     pub accounts: Vec<Account>,
     pub wizard: Option<Wizard>,
     pub workers: HashMap<String, Worker>,
@@ -34,6 +35,7 @@ pub(super) struct Live {
     pub reload: bool,
     pub actions: crate::components::organizer::Organizer,
     pub loaded: Option<i64>,
+    refresh_body_index: bool,
     pub body: Option<mail::Letter>,
     pub body_error: Option<Error>,
     downloading: Option<Receiver<Result<mail::Letter>>>,
@@ -50,7 +52,13 @@ impl Live {
             .collect();
         let wizard = accounts.is_empty().then(|| Wizard::new(None));
         let entries = store.entries()?;
+        let (tx, rx) = mpsc::channel();
+        let dir = root.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Store::open(&dir).and_then(|db| db.reindex(None)));
+        });
         Ok(Self {
+            indexing: Some(rx),
             store,
             root,
             accounts,
@@ -65,6 +73,7 @@ impl Live {
             reload: false,
             actions: Default::default(),
             loaded: None,
+            refresh_body_index: false,
             body: None,
             body_error: None,
             downloading: None,
@@ -78,7 +87,13 @@ impl Live {
             .into_iter()
             .map(|(id, name)| (id, decode_folder(&name)))
             .collect();
-        Ok(Inbox::live(&self.accounts, self.store.index()?, folders))
+        let mut inbox = Inbox::live(&self.accounts, self.store.index()?, folders);
+        inbox
+            .library
+            .load(&self.store, &self.accounts, &inbox.folders)?;
+        inbox.library.criteria.sort = self.store.view_sort("inbox")?;
+        inbox.refresh();
+        Ok(inbox)
     }
 
     pub fn refresh_entries(&mut self) {
@@ -146,6 +161,7 @@ impl Live {
             match rx.try_recv() {
                 Ok(Ok(letter)) => {
                     self.body = Some(letter);
+                    self.reload |= std::mem::take(&mut self.refresh_body_index);
                     self.downloading = None;
                 }
                 Ok(Err(e)) => {
@@ -165,6 +181,13 @@ impl Live {
 
     fn poll(&mut self, ui: &mut Ui<'_>, desktop: Option<&mut platform::Desktop>) -> Result<bool> {
         let mut reload = std::mem::take(&mut self.reload);
+        if let Some(rx) = &self.indexing
+            && let Ok(result) = rx.try_recv()
+        {
+            self.indexing = None;
+            result?;
+            reload = true;
+        }
         let stamp = now();
         ui.request_repaint_after(Duration::from_millis(450));
         if stamp < self.next_check {
@@ -321,6 +344,37 @@ impl Posta {
                     };
                     next.query = std::mem::take(&mut inbox.query);
                     next.filter = inbox.filter;
+                    next.library = std::mem::take(&mut inbox.library);
+                    if !next.library.criteria.keyword.is_empty()
+                        || !next.library.criteria.body.is_empty()
+                    {
+                        let previous: std::collections::HashMap<_, _> = inbox
+                            .records
+                            .iter_mut()
+                            .filter(|r| r.body_hit || r.body_field_hit)
+                            .map(|r| {
+                                (
+                                    r.key,
+                                    (r.body_hit, r.body_field_hit, std::mem::take(&mut r.snippet)),
+                                )
+                            })
+                            .collect();
+                        for r in &mut next.records {
+                            if let Some((keyword, field, snippet)) = previous.get(&r.key)
+                                && r.cached
+                            {
+                                r.body_hit = *keyword;
+                                r.body_field_hit = *field;
+                                r.snippet.clone_from(snippet);
+                            }
+                        }
+                    }
+                    if let Err(e) = next
+                        .library
+                        .load(&live.store, &live.accounts, &next.folders)
+                    {
+                        self.message = Some(e.message());
+                    }
                     next.selected = next
                         .headers
                         .iter()
@@ -335,8 +389,16 @@ impl Posta {
         }
         if self.local.is_none()
             && live.queue.is_none()
+            && !inbox.library.files_open
+            && !inbox.library.tags_open
+            && !ui.is_dialog_open("advanced")
             && (self.reading || ui.window_size().0 >= 760.)
         {
+            if inbox.key() != live.loaded {
+                live.refresh_body_index = inbox
+                    .selected
+                    .is_some_and(|i| !inbox.records[inbox.headers[i].sample].cached);
+            }
             live.read(
                 inbox.key(),
                 inbox.selected.map(|id| inbox.headers[id].account),

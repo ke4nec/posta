@@ -5,6 +5,7 @@ use cpui::{IconName, Key, Response, Sizing, Ui, accesskit::Role};
 pub struct MailRow<'a> {
     pub name: &'a str,
     pub subject: &'a str,
+    pub highlight: &'a str,
     pub preview: &'a str,
     pub time: &'a str,
     pub account: usize,
@@ -119,12 +120,29 @@ impl MailRow<'_> {
                                 }
                             });
                         if !self.compact {
-                            ui.text(self.preview)
+                            if !self.highlight.is_empty()
+                                && let Some((before, after)) =
+                                    self.preview.split_once(self.highlight)
+                            {
+                                ui.rich_text::<()>(|rich| {
+                                    rich.text(before);
+                                    rich.text(self.highlight)
+                                        .bg(cpui::Color::hex(0xfff1a6))
+                                        .text_color(cpui::Color::hex(0x513a0d));
+                                    rich.text(after);
+                                })
                                 .w_fill()
                                 .line_height(18)
                                 .text_size(12.5)
-                                .muted()
                                 .truncate();
+                            } else {
+                                ui.text(self.preview)
+                                    .w_fill()
+                                    .line_height(18)
+                                    .text_size(12.5)
+                                    .muted()
+                                    .truncate();
+                            }
                         }
                     });
                 });

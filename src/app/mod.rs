@@ -1,4 +1,5 @@
-mod inbox;
+pub(crate) mod inbox;
+mod library;
 mod live;
 #[cfg(test)]
 mod tests;

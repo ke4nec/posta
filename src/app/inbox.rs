@@ -61,6 +61,7 @@ pub struct Inbox {
     pub folder: Folder,
     pub filter: Filter,
     pub query: String,
+    pub library: crate::components::library::Library,
     pub pending: usize,
 }
 
@@ -99,6 +100,7 @@ impl Inbox {
             folder: Folder::Inbox,
             filter: Filter::All,
             query: String::new(),
+            library: Default::default(),
             pending: 0,
         };
         inbox.refresh();
@@ -106,6 +108,17 @@ impl Inbox {
     }
 
     pub fn title(&self) -> &str {
+        if self.library.active() {
+            if let Some(id) = self.library.smart
+                && let Some((_, name, _)) = self.library.catalog.searches.iter().find(|v| v.0 == id)
+            {
+                return name;
+            }
+            if !self.library.criteria.contact.is_empty() {
+                return "往来邮件";
+            }
+            return "搜索结果";
+        }
         match self.folder {
             Folder::Account(i) => &self.labels[i],
             Folder::Server(i) => &self.folders[i].1,
@@ -141,6 +154,7 @@ impl Inbox {
             folder: Folder::Inbox,
             filter: Filter::All,
             query: String::new(),
+            library: Default::default(),
             pending: 0,
         }
     }
@@ -180,26 +194,48 @@ impl Inbox {
         let needle = self.query.trim().to_lowercase();
         if self.samples.is_empty() {
             self.visible.clear();
+            self.library.criteria.keyword.clone_from(&self.query);
+            let criteria = &self.library.criteria;
+            let active = self.library.active();
+            let group = self
+                .library
+                .catalog
+                .tags
+                .iter()
+                .filter(|t| Some(t.parent) == criteria.group)
+                .map(|t| t.id)
+                .collect();
+            if self.library.invalid {
+                self.selected = None;
+                return;
+            }
             for (id, h) in self.headers.iter().enumerate() {
                 let r = &self.records[h.sample];
-                let inside = match self.folder {
-                    Folder::Inbox => r.folder == "INBOX",
-                    Folder::Account(account) => h.account == account && r.folder == "INBOX",
-                    Folder::Starred => h.starred && !r.junk && !r.trash,
-                    Folder::Server(i) => self.folders.get(i).is_some_and(|(account, name)| {
-                        *account == r.account && *name == crate::sync::decode_folder(&r.folder)
-                    }),
+                let inside = if active {
+                    criteria.matching(r, &self.library.month, &group)
+                } else {
+                    match self.folder {
+                        Folder::Inbox => r.folder == "INBOX",
+                        Folder::Account(account) => h.account == account && r.folder == "INBOX",
+                        Folder::Starred => h.starred && !r.junk && !r.trash,
+                        Folder::Server(i) => self.folders.get(i).is_some_and(|(account, name)| {
+                            *account == r.account && *name == crate::sync::decode_folder(&r.folder)
+                        }),
+                    }
                 };
                 if inside
                     && (self.filter != Filter::Unread || h.unread)
                     && (self.filter != Filter::Attachment || r.attachment)
-                    && (needle.is_empty()
-                        || [&r.name, &r.address, &r.subject, &r.preview]
-                            .iter()
-                            .any(|s| s.to_lowercase().contains(&needle)))
                 {
                     self.visible.push(id);
                 }
+            }
+            match criteria.sort {
+                1 => self.visible.sort_by_key(|i| !self.headers[*i].starred),
+                2 => self.visible.sort_by_key(|i| {
+                    std::cmp::Reverse(self.records[self.headers[*i].sample].priority)
+                }),
+                _ => {}
             }
             if !self.selected.is_some_and(|i| self.visible.contains(&i)) {
                 self.selected = self.visible.first().copied();

@@ -2,6 +2,7 @@
 
 mod account;
 mod app;
+mod catalog;
 mod components;
 mod folders;
 mod mail;

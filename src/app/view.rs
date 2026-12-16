@@ -136,6 +136,30 @@ impl Posta {
                         editor.collapsed = false;
                         ui.close_dialog("nav");
                     }
+                    if let Some(live) = &mut self.live
+                        && inbox
+                            .library
+                            .navigation(ui, &live.accounts, &mut inbox.query)
+                    {
+                        live.queue = None;
+                        inbox.library.validate(&live.accounts, &inbox.folders);
+                        if let Some(id) = inbox.library.smart
+                            && let Ok(Some(mode)) =
+                                rusqlite::OptionalExtension::optional(live.store.0.query_row(
+                                    "SELECT mode FROM sorts WHERE view=?1",
+                                    [format!("search:{id}")],
+                                    |r| r.get::<_, i32>(0),
+                                ))
+                        {
+                            inbox.library.criteria.sort = mode;
+                        }
+                        inbox.filter = Filter::All;
+                        inbox.refresh();
+                        self.local = None;
+                        self.reading = false;
+                        self.jump = Some(0);
+                        ui.close_dialog("nav");
+                    }
                     ui.sidebar_label(zh::ACCOUNTS);
                     for (i, name) in inbox.labels.iter().enumerate() {
                         ui.sidebar_item(&mut inbox.folder, Folder::Account(i), name)
@@ -212,6 +236,15 @@ impl Posta {
                 });
             });
             if inbox.folder != previous {
+                inbox.library.reset();
+                inbox.library.return_to = None;
+                inbox.query.clear();
+                if let Some(live) = &self.live {
+                    inbox.library.criteria.sort = live
+                        .store
+                        .view_sort(&inbox.view_id(&live.accounts))
+                        .unwrap_or_default();
+                }
                 if let Some(live) = &mut self.live {
                     live.queue = None;
                     live.actions.keys.clear();
@@ -316,6 +349,16 @@ impl Posta {
                                 self.focus_search = false;
                             }
                             if input.changed() {
+                                if let Some(live) = &self.live {
+                                    if inbox.query.is_empty() {
+                                        inbox.library.restore = true;
+                                    } else if inbox.library.return_to.is_none() {
+                                        inbox.library.return_to = Some((inbox.key(), self.top));
+                                        if !inbox.library.active() {
+                                            inbox.scope_current(&live.accounts);
+                                        }
+                                    }
+                                }
                                 inbox.refresh();
                                 self.jump = Some(0);
                                 self.reading = false;
@@ -325,6 +368,9 @@ impl Posta {
                             }
                             if size > 300.0 && inbox.query.is_empty() {
                                 ui.text("Ctrl K").text_sm().muted();
+                            }
+                            if self.live.is_some() && action(ui, I::List, "高级搜索") {
+                                inbox.library.advanced = true;
                             }
                         });
                     ui.spacer();
@@ -391,6 +437,7 @@ impl Posta {
                 });
             }
             self.buffers(ui);
+            self.library(ui);
             self.organize(ui);
             if self.queue_view(ui) {
                 return;
@@ -429,6 +476,30 @@ impl Posta {
                 .children(|ui| {
                     ui.text(inbox.title()).font_semibold().text_size(17);
                     ui.spacer();
+                    if let Some(live) = &mut self.live {
+                        let sort = inbox.library.criteria.sort;
+                        if ui
+                            .button(["时间", "星标优先", "优先级"][sort.clamp(0, 2) as usize])
+                            .ghost()
+                            .small()
+                            .clicked()
+                        {
+                            let mode = (sort + 1) % 3;
+                            inbox.library.criteria.sort = mode;
+                            if live
+                                .store
+                                .0
+                                .execute(
+                                    "INSERT OR REPLACE INTO sorts VALUES(?1,?2)",
+                                    rusqlite::params![inbox.view_id(&live.accounts), mode],
+                                )
+                                .is_err()
+                            {
+                                self.message = Some("无法保存排序");
+                            }
+                            inbox.refresh();
+                        }
+                    }
                     if action(ui, I::List, zh::COMPACT) {
                         self.compact = !self.compact;
                         self.restore_list = true;
@@ -484,7 +555,11 @@ impl Posta {
                             (
                                 &r.name,
                                 &r.subject,
-                                r.preview.as_str(),
+                                if r.body_hit {
+                                    r.snippet.as_str()
+                                } else {
+                                    r.preview.as_str()
+                                },
                                 r.time.as_str(),
                                 None,
                                 r.attachment,
@@ -501,6 +576,7 @@ impl Posta {
                             )
                         };
                     let row_view = MailRow {
+                        highlight: inbox.query.trim(),
                         name,
                         subject,
                         preview,

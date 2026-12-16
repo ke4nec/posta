@@ -44,7 +44,7 @@ pub fn parse(raw: &[u8]) -> Result<Letter, &'static str> {
     parse_owned(raw.into())
 }
 
-fn addresses(value: Option<&mail_parser::Address<'_>>) -> String {
+pub fn addresses(value: Option<&mail_parser::Address<'_>>) -> String {
     value
         .into_iter()
         .flat_map(|a| a.iter())

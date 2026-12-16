@@ -293,6 +293,7 @@ impl Store {
             );
             CREATE INDEX IF NOT EXISTS ready ON recipients(state,due);
         ")?;
+        crate::catalog::schema(&conn)?;
         Ok(Self(conn))
     }
 

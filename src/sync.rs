@@ -8,6 +8,18 @@ use mail_parser::MessageParser;
 use rusqlite::{OptionalExtension, params};
 
 pub struct Record {
+    pub tags: Vec<i64>,
+    pub priority: i32,
+    pub reminder: bool,
+    pub day: String,
+    pub bytes: Option<u64>,
+    pub files: Vec<crate::catalog::FileInfo>,
+    pub to: String,
+    pub cc: String,
+    pub cached: bool,
+    pub body_hit: bool,
+    pub body_field_hit: bool,
+    pub snippet: String,
     pub key: i64,
     pub account: String,
     pub folder: String,
@@ -90,8 +102,10 @@ impl Store {
             strftime('%m-%d %H:%M',m.stamp,'unixepoch','localtime'),m.unread,m.starred,m.attachment,
             EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND phase NOT IN ('conflict','preview')),
             EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='junk' AND r.name=m.folder),
-            EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='trash' AND r.name=m.folder)
-            FROM messages m JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity WHERE NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped') ORDER BY stamp DESC,key DESC")?;
+            EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='trash' AND r.name=m.folder),
+            (SELECT group_concat(tag) FROM tagged WHERE message=m.key),coalesce(p.value,0),strftime('%Y-%m-%d',m.stamp,'unixepoch','localtime'),
+            s.recipients,s.cc,s.files,s.bytes,m.body IS NOT NULL,EXISTS(SELECT 1 FROM reminders WHERE message=m.key AND done=0)
+            FROM messages m LEFT JOIN search_content s ON s.message=m.key LEFT JOIN priorities p ON p.message=m.key JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity WHERE NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped') ORDER BY stamp DESC,key DESC")?;
         Ok(query
             .query_map([], |row| {
                 Ok(Record {
@@ -109,6 +123,26 @@ impl Store {
                     pending: row.get(11)?,
                     junk: row.get(12)?,
                     trash: row.get(13)?,
+                    tags: row
+                        .get::<_, Option<String>>(14)?
+                        .unwrap_or_default()
+                        .split(',')
+                        .filter_map(|s| s.parse().ok())
+                        .collect(),
+                    priority: row.get(15)?,
+                    day: row.get(16)?,
+                    to: row.get::<_, Option<_>>(17)?.unwrap_or_default(),
+                    cc: row.get::<_, Option<_>>(18)?.unwrap_or_default(),
+                    files: row
+                        .get::<_, Option<String>>(19)?
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default(),
+                    bytes: row.get::<_, Option<i64>>(20)?.map(|n| n as u64),
+                    cached: row.get(21)?,
+                    reminder: row.get(22)?,
+                    body_hit: false,
+                    body_field_hit: false,
+                    snippet: String::new(),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -157,8 +191,11 @@ impl Store {
             .chars()
             .take(180)
             .collect::<String>();
-        self.0.execute("UPDATE messages SET body=?1,preview=?2,attachment=?3 WHERE key=?4 AND account=?5 AND validity=?6 AND uid=?7",
-            params![raw,preview,mail.attachment_count()>0,key,profile.id,validity,uid])?;
+        let tx = self.0.unchecked_transaction()?;
+        if tx.execute("UPDATE messages SET body=?1,preview=?2,attachment=?3 WHERE key=?4 AND account=?5 AND validity=?6 AND uid=?7",
+            params![raw,preview,mail.attachment_count()>0,key,profile.id,validity,uid])?!=1{return Err(Error::Conflict);}
+        crate::catalog::index_mail(&tx, key, &mail, Some(raw.len() as u64), true)?;
+        tx.commit()?;
         Ok(raw.to_vec())
     }
 
@@ -290,21 +327,71 @@ impl Store {
                 .unwrap_or_else(now);
             let unread = !msg.flags().contains(&imap::types::Flag::Seen);
             let starred = msg.flags().contains(&imap::types::Flag::Flagged);
-            let mixed = String::from_utf8_lossy(header)
-                .to_ascii_lowercase()
-                .contains("multipart/mixed");
+            let mut names = Vec::new();
+            if let Some(structure) = msg.bodystructure() {
+                collect_files(structure, &mut names);
+            }
+            let mixed = !names.is_empty()
+                || String::from_utf8_lossy(header)
+                    .to_ascii_lowercase()
+                    .contains("multipart/mixed");
             tx.execute("INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
                 VALUES((SELECT value+1 FROM message_sequence),?1,?2,?3,?4,?5,?6,?7,?8,'',?9,?10,?11) ON CONFLICT(account,folder,validity,uid) DO UPDATE SET
                 unread=CASE WHEN EXISTS(SELECT 1 FROM actions WHERE message=messages.key AND kind='read' AND phase!='conflict') THEN messages.unread ELSE excluded.unread END,
                 starred=CASE WHEN EXISTS(SELECT 1 FROM actions WHERE message=messages.key AND kind='star' AND phase!='conflict') THEN messages.starred ELSE excluded.starred END",params![profile.id,folder,validity,uid,stamp,name,address,
                     mail.subject().unwrap_or(crate::zh::UNTITLED),unread,starred,mixed])?;
+            let key=tx.query_row("SELECT key FROM messages WHERE account=?1 AND folder=?2 AND validity=?3 AND uid=?4",params![profile.id,folder,validity,uid],|r|r.get(0))?;
+            crate::catalog::index_mail(&tx, key, &mail, msg.size.map(u64::from), false)?;
+            if !names.is_empty() {
+                let files = serde_json::to_string(&names).map_err(|_| Error::Invalid)?;
+                tx.execute(
+                    "UPDATE search_content SET files=?2 WHERE message=?1 AND body IS NULL",
+                    params![key, files],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(())
     }
 }
 
-const HEADERS: &str = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])";
+fn collect_files(
+    structure: &imap_proto::BodyStructure<'_>,
+    files: &mut Vec<crate::catalog::FileInfo>,
+) {
+    use imap_proto::BodyStructure::*;
+    let (common, other) = match structure {
+        Multipart { bodies, .. } => {
+            for part in bodies {
+                collect_files(part, files);
+            }
+            return;
+        }
+        Basic { common, other, .. }
+        | Message { common, other, .. }
+        | Text { common, other, .. } => (common, other),
+    };
+    let name = common
+        .disposition
+        .iter()
+        .flat_map(|d| d.params.iter().flatten())
+        .chain(common.ty.params.iter().flatten())
+        .find(|(k, _)| k.eq_ignore_ascii_case("filename") || k.eq_ignore_ascii_case("name"))
+        .map(|(_, v)| v.as_ref());
+    if name.is_some()
+        || common
+            .disposition
+            .as_ref()
+            .is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"))
+    {
+        files.push(crate::catalog::FileInfo {
+            name: name.unwrap_or(crate::zh::ATTACHMENT).to_owned(),
+            bytes: other.octets as usize,
+        });
+    }
+}
+
+const HEADERS: &str = "(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER])";
 
 #[cfg(test)]
 mod tests {

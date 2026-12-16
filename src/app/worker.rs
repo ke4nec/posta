@@ -31,6 +31,7 @@ pub(super) struct Worker {
     pub high_water: Option<(i64, i64)>,
     idle: Option<std::net::TcpStream>,
     refresh_after_sync: bool,
+    pub backfill: bool,
 }
 
 impl Drop for Worker {
@@ -71,6 +72,7 @@ impl Worker {
             high_water: None,
             idle: None,
             refresh_after_sync: false,
+            backfill: false,
         }
     }
 
@@ -166,7 +168,10 @@ impl Worker {
             self.status = "正在同步…";
             let (tx, rx) = mpsc::channel();
             self.sync = Some(rx);
-            let (root, profile, password) = (root.to_owned(), account.clone(), secret.clone());
+            let (root, mut profile, password) = (root.to_owned(), account.clone(), secret.clone());
+            if std::mem::take(&mut self.backfill) {
+                profile.days = 0;
+            }
             thread::spawn(move || {
                 if let Err(e) = receive(&root, &profile, &password, &tx) {
                     let _ = tx.send(Event::Failed(e));
