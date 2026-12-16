@@ -97,9 +97,28 @@ pub fn encode_folder(name: &str) -> String {
 }
 
 impl Store {
+    pub fn arrivals(
+        &self,
+        account: &str,
+        before: Option<(i64, i64)>,
+        validity: i64,
+        latest: i64,
+    ) -> Result<Vec<i64>> {
+        let Some((generation, uid)) = before else {
+            return Ok(Vec::new());
+        };
+        if generation != validity || latest <= uid {
+            return Ok(Vec::new());
+        }
+        let mut query=self.0.prepare("SELECT key FROM messages WHERE account=?1 AND folder='INBOX' AND validity=?2 AND uid>?3 AND uid<=?4")?;
+        Ok(query
+            .query_map(params![account, validity, uid, latest], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn index(&self) -> Result<Vec<Record>> {
         let mut query=self.0.prepare("SELECT m.key,m.account,m.folder,m.sender,m.address,m.subject,m.preview,
-            strftime('%m-%d %H:%M',m.stamp,'unixepoch','localtime'),m.unread,m.starred,m.attachment,
+            strftime('%H:%M',m.stamp,'unixepoch','localtime'),m.unread,m.starred,m.attachment,
             EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND phase NOT IN ('conflict','preview')),
             EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='junk' AND r.name=m.folder),
             EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='trash' AND r.name=m.folder),

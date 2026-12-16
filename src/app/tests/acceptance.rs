@@ -144,6 +144,74 @@ fn offline_first_frame_and_queries() {
 }
 
 #[test]
+fn arrivals_follow_the_view_and_preserve_scroll_and_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("local@example.org");
+    account.paused = true;
+    account.save(&db, "test", false).unwrap();
+    db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',1)", [&account.id])
+        .unwrap();
+    db.0.execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<32)
+        INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        SELECT ?1,'INBOX',1,x,unixepoch()+x,'测试','mail@example.org','原信','',0,0,0 FROM n",[&account.id]).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let inbox = live.inbox().unwrap();
+    let mut h = Harness::with(
+        Setup::new().size(1280, 800).fonts(options().fonts),
+        Posta {
+            live: Some(live),
+            inbox: Some(inbox),
+            ..Default::default()
+        },
+    );
+    h.settle();
+    h.scroll_at((365., 460.), 0., 820.);
+    h.settle();
+    let before = h.app.inbox.as_ref().unwrap();
+    let selected = before.key();
+    let top = before.row_key(h.app.top.0);
+    let offset = h.app.top.1;
+    assert!(h.app.top.0 > 0);
+    db.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES(?1,'INBOX',1,33,unixepoch()+33,'测试','mail@example.org','新信','',1,0,0)",[&account.id]).unwrap();
+    assert!(db.arrivals(&account.id, None, 1, 33).unwrap().is_empty());
+    assert!(
+        db.arrivals(&account.id, Some((2, 32)), 1, 33)
+            .unwrap()
+            .is_empty()
+    );
+    let live = h.app.live.as_mut().unwrap();
+    live.arrivals
+        .extend(db.arrivals(&account.id, Some((1, 32)), 1, 33).unwrap());
+    live.sync_changed = true;
+    wait_until(&mut h, |app| app.inbox.as_ref().unwrap().pending == 1);
+    h.settle();
+    let after = h.app.inbox.as_ref().unwrap();
+    assert_eq!(after.key(), selected);
+    assert_eq!(after.row_key(h.app.top.0), top);
+    assert!((h.app.top.1 - offset).abs() < 1.);
+    capture(&h, "arrival");
+    let inbox = h.app.inbox.as_mut().unwrap();
+    inbox.filter = super::super::inbox::Filter::Attachment;
+    inbox.refresh();
+    assert_eq!(inbox.pending, 0);
+    inbox.filter = super::super::inbox::Filter::All;
+    inbox.refresh();
+    assert_eq!(inbox.pending, 1);
+    inbox.selected = inbox
+        .headers
+        .iter()
+        .position(|header| Some(inbox.records[header.sample].key) == selected);
+    h.settle();
+    h.click(Role::Button, "有 1 封新邮件");
+    h.settle();
+    assert_eq!(h.app.top.0, 0);
+    assert_eq!(h.app.inbox.as_ref().unwrap().pending, 0);
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), selected);
+}
+
+#[test]
 #[ignore = "Two 60-second scrolling runs with SQLite writes"]
 fn scrolling_with_incremental_delivery() {
     let dir = mailbox();

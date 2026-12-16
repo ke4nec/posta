@@ -63,6 +63,7 @@ pub struct Inbox {
     pub query: String,
     pub library: crate::components::library::Library,
     pub pending: usize,
+    pub arrivals: std::collections::HashSet<i64>,
 }
 
 impl Inbox {
@@ -102,6 +103,7 @@ impl Inbox {
             query: String::new(),
             library: Default::default(),
             pending: 0,
+            arrivals: Default::default(),
         };
         inbox.refresh();
         inbox
@@ -156,6 +158,7 @@ impl Inbox {
             query: String::new(),
             library: Default::default(),
             pending: 0,
+            arrivals: Default::default(),
         }
     }
 
@@ -190,10 +193,27 @@ impl Inbox {
         }
     }
 
+    pub fn row_key(&self, row: usize) -> Option<i64> {
+        let id = *self.visible.get(row)?;
+        self.records.get(self.headers[id].sample).map(|r| r.key)
+    }
+
+    pub fn reveal_new(&mut self) {
+        if !self.arrivals.is_empty() {
+            for &id in &self.visible {
+                self.arrivals
+                    .remove(&self.records[self.headers[id].sample].key);
+            }
+        }
+        self.pending = 0;
+        self.refresh();
+    }
+
     pub fn refresh(&mut self) {
         let needle = self.query.trim().to_lowercase();
         if self.samples.is_empty() {
             self.visible.clear();
+            self.pending = 0;
             self.library.criteria.keyword.clone_from(&self.query);
             let criteria = &self.library.criteria;
             let active = self.library.active();
@@ -228,6 +248,9 @@ impl Inbox {
                     && (self.filter != Filter::Attachment || r.attachment)
                 {
                     self.visible.push(id);
+                    if !self.arrivals.is_empty() && self.arrivals.contains(&r.key) {
+                        self.pending += 1;
+                    }
                 }
             }
             match criteria.sort {

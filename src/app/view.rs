@@ -598,13 +598,12 @@ impl Posta {
             });
             if inbox.pending > 0
                 && ui
-                    .button(format_args!("{} {}", inbox.pending, zh::NEW_MAIL))
+                    .button(format_args!("有 {} {}", inbox.pending, zh::NEW_MAIL))
                     .w_fill()
                     .clicked()
             {
                 let previous = inbox.selected;
-                inbox.pending = 0;
-                inbox.refresh();
+                inbox.reveal_new();
                 if previous != inbox.selected {
                     self.reader = Reader::new(self.settings.zoom);
                 }
@@ -621,13 +620,7 @@ impl Posta {
                 .list(inbox.visible.len())
                 .row_height(if self.compact { 66 } else { 86 })
                 .fill()
-                .row_key(|row| {
-                    let id = inbox.visible[row];
-                    inbox
-                        .records
-                        .get(inbox.headers[id].sample)
-                        .map_or(id as i64, |r| r.key)
-                })
+                .row_key(|row| inbox.row_key(row).unwrap_or(inbox.visible[row] as i64))
                 .show(|ui, row| {
                     let id = inbox.visible[row];
                     let h = &inbox.headers[id];
@@ -641,7 +634,7 @@ impl Posta {
                                 } else {
                                     r.preview.as_str()
                                 },
-                                r.time.as_str(),
+                                inbox.library.list_time(&r.day, &r.time),
                                 None,
                                 r.attachment,
                             )

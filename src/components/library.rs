@@ -17,6 +17,8 @@ pub struct Library {
     pub catalog: Catalog,
     pub criteria: Criteria,
     pub month: String,
+    today: String,
+    yesterday: String,
     pub invalid: bool,
     pub smart: Option<i64>,
     pub advanced: bool,
@@ -58,6 +60,24 @@ fn toggle<T: PartialEq>(items: &mut Vec<T>, item: T) {
     }
 }
 
+#[test]
+fn list_time_uses_the_local_calendar_across_new_year() {
+    let library = Library {
+        today: "2026-01-01".into(),
+        yesterday: "2025-12-31".into(),
+        ..Default::default()
+    };
+    assert_eq!(library.list_time("2026-01-01", "10:42"), "10:42");
+    assert_eq!(library.list_time("2025-12-31", "23:50"), "昨天");
+    assert_eq!(library.list_time("2025-12-30", "23:50"), "2025-12-30");
+    let later = Library {
+        today: "2026-05-04".into(),
+        yesterday: "2026-05-03".into(),
+        ..Default::default()
+    };
+    assert_eq!(later.list_time("2026-01-01", "10:42"), "01-01");
+}
+
 fn choice(ui: &mut Ui<'_>, label: &str, on: bool) -> bool {
     if on {
         ui.button(label).small().primary().clicked()
@@ -91,15 +111,39 @@ impl Library {
         folders: &[(String, String)],
     ) -> Result<()> {
         self.catalog = db.catalog()?;
-        self.month =
-            db.0.query_row("SELECT strftime('%Y-%m','now','localtime')", [], |r| {
-                r.get(0)
-            })?;
+        self.update_calendar(db)?;
         self.validate(accounts, folders);
         self.last = None;
         self.pending = None;
         Ok(())
     }
+    pub fn update_calendar(&mut self, db: &Store) -> Result<bool> {
+        let (today, yesterday): (String, String) = db.0.query_row(
+            "SELECT date('now','localtime'),date('now','localtime','-1 day')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let month_changed = self.month != today[..7];
+        self.month = today[..7].into();
+        self.today = today;
+        self.yesterday = yesterday;
+        Ok(month_changed && self.criteria.month)
+    }
+
+    pub fn list_time<'a>(&self, day: &'a str, time: &'a str) -> &'a str {
+        if day == self.today {
+            time
+        } else if day == self.yesterday {
+            "昨天"
+        } else if let Some((year, date)) = day.split_once('-')
+            && self.today.starts_with(year)
+        {
+            date
+        } else {
+            day
+        }
+    }
+
     pub fn validate(&mut self, accounts: &[Account], folders: &[(String, String)]) {
         let ids = accounts.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
         self.invalid = !self.criteria.valid(&self.catalog, &ids, folders);

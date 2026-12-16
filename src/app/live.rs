@@ -26,6 +26,7 @@ pub(super) struct Live {
     indexing: Option<Receiver<Result<bool>>>,
     background: Option<Receiver<Result<Vec<crate::sync::Record>>>>,
     pub(super) sync_changed: bool,
+    pub(super) arrivals: std::collections::HashSet<i64>,
     pub accounts: Vec<Account>,
     pub wizard: Option<Wizard>,
     pub workers: HashMap<String, Worker>,
@@ -69,6 +70,7 @@ impl Live {
             indexing: Some(rx),
             background: None,
             sync_changed: false,
+            arrivals: Default::default(),
             store,
             root,
             accounts,
@@ -276,15 +278,9 @@ impl Live {
                     "SELECT coalesce(max(f.validity),0),coalesce(max(m.uid),0) FROM folders f
                      LEFT JOIN messages m ON m.folder=f.name AND m.account=f.account AND m.validity=f.validity
                      WHERE f.account=?1 AND f.name='INBOX'",[&account.id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-                let count: i64 = if let Some((generation, uid)) = before
-                    && generation == validity
-                    && latest > uid
-                {
-                    self.store.0.query_row("SELECT count(*) FROM messages WHERE account=?1 AND folder='INBOX' AND validity=?2 AND uid>?3",
-                    rusqlite::params![account.id,validity,uid],|r|r.get(0))?
-                } else {
-                    0
-                };
+                let arrivals = self.store.arrivals(&account.id, before, validity, latest)?;
+                let count = arrivals.len();
+                self.arrivals.extend(arrivals);
                 if count > 0 && account.notify && !account.paused {
                     let preview = if account.preview {
                         self.store.0.query_row(
@@ -296,7 +292,7 @@ impl Live {
                         String::new()
                     };
                     let item = worker.notification.get_or_insert((stamp + 5, 0, preview));
-                    item.1 += count as usize;
+                    item.1 += count;
                 }
                 if worker.status == "已同步"
                     || before.is_some_and(|(generation, _)| generation == validity)
@@ -394,6 +390,7 @@ impl Posta {
         }
         let inbox = self.inbox.as_mut().unwrap();
         ui.request_repaint_after(Duration::from_millis(450));
+        let check_date = now() >= live.next_check;
         let update = live
             .poll(ui.waker(), self.desktop.as_mut(), self.settings.notify)
             .and_then(|local| live.next_inbox(local, ui.waker()));
@@ -446,9 +443,35 @@ impl Posta {
                     .headers
                     .iter()
                     .position(|h| Some(next.records[h.sample].key) == key);
+                next.arrivals = std::mem::take(&mut inbox.arrivals);
+                next.arrivals.extend(live.arrivals.drain());
+                if live.background.is_none() && !next.arrivals.is_empty() {
+                    // A snapshot in flight may still contain keys missing from this one.
+                    let mut pending = std::mem::take(&mut next.arrivals);
+                    for r in &next.records {
+                        if r.folder == "INBOX" && pending.remove(&r.key) {
+                            next.arrivals.insert(r.key);
+                            if pending.is_empty() {
+                                break;
+                            }
+                        }
+                    }
+                }
                 next.refresh();
+                if let Some(anchor) = inbox.row_key(self.top.0)
+                    && let Some(position) =
+                        (0..next.visible.len()).find(|row| next.row_key(*row) == Some(anchor))
+                {
+                    self.top.0 = position;
+                    self.restore_list = true;
+                }
                 *inbox = next;
             }
+            Ok(None) if check_date => match inbox.library.update_calendar(&live.store) {
+                Ok(true) => inbox.refresh(),
+                Ok(false) => {}
+                Err(e) => self.message = Some(e.message()),
+            },
             Ok(None) => {}
             Err(e) => self.message = Some(e.message()),
         }
