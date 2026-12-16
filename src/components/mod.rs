@@ -9,6 +9,7 @@ mod recipients;
 pub mod reminders;
 mod remote;
 pub mod row;
+mod send_buffer;
 pub mod transfer;
 pub mod wizard;
 

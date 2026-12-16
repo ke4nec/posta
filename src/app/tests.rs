@@ -688,6 +688,74 @@ fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
 }
 
 #[test]
+fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_existing_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("sender@example.org");
+    profile.can_send = true;
+    profile.primary = true;
+    profile.label = "工作".into();
+    profile.save(&store, "", false).unwrap();
+    let mut second = crate::account::Account::preset("other@example.org");
+    second.label = "个人".into();
+    second.undo = 60;
+    second.save(&store, "", false).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Button, "设置");
+    h.settle();
+    assert!(h.get(Role::TextInput, "缓冲秒数").node.is_disabled());
+    h.click(Role::Switch, "启用发送前撤销缓冲");
+    h.settle();
+    assert_eq!(h.get(Role::TextInput, "缓冲秒数").node.value(), Some("5"));
+    for input in ["0", "61", "1.5", "10"] {
+        h.click(Role::TextInput, "缓冲秒数");
+        h.shortcut(Shortcut::command('a'));
+        h.type_text(input);
+        h.settle();
+        assert_eq!(
+            h.get(Role::Button, "完成设置").node.is_disabled(),
+            input != "10"
+        );
+    }
+    capture(&h, "send-buffer");
+    h.click(Role::Button, "个人");
+    h.settle();
+    assert_eq!(h.get(Role::TextInput, "缓冲秒数").node.value(), Some("60"));
+    h.click(Role::Button, "工作");
+    h.settle();
+    assert_eq!(h.get(Role::TextInput, "缓冲秒数").node.value(), Some("10"));
+    h.click(Role::Button, "完成设置");
+    h.settle();
+    assert_eq!(crate::account::Account::load(&store).unwrap()[0].undo, 10);
+    h.app.compose(Editor::mailto(
+        "to@example.org".into(),
+        "主题".into(),
+        "正文".into(),
+    ));
+    h.settle();
+    let start = crate::outbox::millis();
+    h.click(Role::Button, zh::SEND);
+    h.settle();
+    let holds = store.holds().unwrap();
+    assert_eq!(holds.len(), 1);
+    assert!((start + 10000..=crate::outbox::millis() + 10000).contains(&holds[0].1));
+    h.click(Role::Button, "设置");
+    h.settle();
+    assert_eq!(h.get(Role::TextInput, "缓冲秒数").node.value(), Some("10"));
+    h.click(Role::Switch, "启用发送前撤销缓冲");
+    h.click(Role::Button, "完成设置");
+    h.settle();
+    assert_eq!(store.holds().unwrap(), holds);
+    let profiles = crate::account::Account::load(&store).unwrap();
+    assert_eq!(profiles[0].undo, 0);
+    assert_eq!(profiles[1].undo, 60);
+}
+
+#[test]
 fn attachment_limits_warn_before_submission_and_allow_offline_saves() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::outbox::Store::open(dir.path()).unwrap();

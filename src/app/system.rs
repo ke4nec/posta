@@ -16,7 +16,7 @@ impl Posta {
         let (id, usage) = match self.preferences.show(
             ui,
             &mut self.settings,
-            &live.accounts,
+            &mut live.accounts,
             &live.store,
             &live.root,
         ) {

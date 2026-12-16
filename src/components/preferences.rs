@@ -1,3 +1,4 @@
+use super::send_buffer::SendBuffer;
 use crate::{
     account::Account,
     outbox::{Error, Result, Store},
@@ -15,6 +16,7 @@ pub struct Preferences {
     pub open: bool,
     pub busy: Option<Receiver<Result<()>>>,
     selected: String,
+    buffer: Option<SendBuffer>,
     usage: Option<Usage>,
     pending: Option<(String, Usage)>,
     pub message: String,
@@ -22,17 +24,40 @@ pub struct Preferences {
 }
 
 impl Preferences {
+    fn apply_buffer(&mut self, accounts: &mut [Account], db: &Store) -> bool {
+        let Some(buffer) = &self.buffer else {
+            return true;
+        };
+        let Some(seconds) = buffer.value() else {
+            return false;
+        };
+        let Some(account) = accounts.iter_mut().find(|p| p.id == self.selected) else {
+            return false;
+        };
+        if account.undo != seconds {
+            let mut changed = account.clone();
+            changed.undo = seconds;
+            if let Err(e) = changed.update(db) {
+                self.message = e.message().into();
+                return false;
+            }
+            *account = changed;
+        }
+        true
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
         settings: &mut Settings,
-        accounts: &[Account],
+        accounts: &mut [Account],
         db: &Store,
         root: &Path,
     ) -> Result<Option<(String, Usage)>> {
         if self.open {
             self.open = false;
             self.usage = None;
+            self.buffer = None;
             self.pending = None;
             ui.open_dialog("preferences");
         }
@@ -40,7 +65,15 @@ impl Preferences {
             return Ok(None);
         }
         if !accounts.iter().any(|a| a.id == self.selected) {
+            self.buffer = None;
+            self.usage = None;
             self.selected = accounts.first().map(|a| a.id.clone()).unwrap_or_default();
+        }
+        if self.buffer.is_none() {
+            self.buffer = accounts
+                .iter()
+                .find(|a| a.id == self.selected)
+                .map(|a| SendBuffer::new(a.undo));
         }
         if self.usage.is_none() && !self.selected.is_empty() {
             self.usage = Some(db.usage(&self.selected)?);
@@ -74,6 +107,7 @@ impl Preferences {
                             s.item(2, "2 秒");
                         });
                     ui.text("账户与存储").font_semibold();
+                    let mut choose = None;
                     for a in accounts.iter().filter(|_| accounts.len() > 1) {
                         if ui
                             .button(a.short_name(accounts))
@@ -82,10 +116,18 @@ impl Preferences {
                             .disabled(self.busy.is_some())
                             .clicked()
                         {
-                            self.selected = a.id.clone();
-                            self.usage = None;
-                            self.message.clear();
+                            choose = Some(a.id.clone());
                         }
+                    }
+                    if let Some(id) = choose
+                        && id != self.selected
+                        && self.apply_buffer(accounts, db)
+                    {
+                        self.selected = id;
+                        self.buffer = None;
+                        self.usage = None;
+                        self.message.clear();
+                        ui.request_repaint();
                     }
                     if let Some(u) = &self.usage {
                         let label = accounts
@@ -94,6 +136,9 @@ impl Preferences {
                             .map(|p| p.short_name(accounts))
                             .unwrap_or_default();
                         ui.text(label).font_semibold();
+                        if let Some(buffer) = &mut self.buffer {
+                            buffer.show(ui);
+                        }
                         ui.text(format!(
                             "缓存 {:.2} MB · 本地邮件和草稿 {:.2} MB",
                             u.cache as f64 / 1048576.,
@@ -162,7 +207,14 @@ impl Preferences {
                         .muted()
                         .text_sm();
                 });
-                if ui.button("完成设置").primary().w_fill().clicked() {
+                if ui
+                    .button("完成设置")
+                    .primary()
+                    .w_fill()
+                    .disabled(self.buffer.as_ref().is_some_and(|b| b.value().is_none()))
+                    .clicked()
+                    && self.apply_buffer(accounts, db)
+                {
                     ui.close_dialog("preferences");
                 }
             });

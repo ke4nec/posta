@@ -1,4 +1,4 @@
-use super::{Artwork, Palette, action, rule};
+use super::{Artwork, Palette, action, rule, send_buffer::SendBuffer};
 use crate::{
     account::{Account, Endpoint},
     outbox::{Error, Result, Store},
@@ -41,9 +41,8 @@ pub struct Wizard {
     existing: bool,
     stage: Stage,
     ports: [String; 2],
-    seconds: String,
+    buffer: SendBuffer,
     order: String,
-    undo: bool,
     manual: bool,
     enterprise: bool,
     proxy: usize,
@@ -180,12 +179,7 @@ impl Wizard {
                 profile.incoming.port.to_string(),
                 profile.outgoing.port.to_string(),
             ],
-            seconds: if profile.undo == 0 {
-                "5".into()
-            } else {
-                profile.undo.to_string()
-            },
-            undo: profile.undo > 0,
+            buffer: SendBuffer::new(profile.undo),
             manual: existing.is_some(),
             enterprise: false,
             proxy,
@@ -262,15 +256,7 @@ impl Wizard {
                 _ => self.address.trim().to_string(),
             };
         }
-        profile.undo = if self.undo {
-            self.seconds
-                .parse::<u8>()
-                .ok()
-                .filter(|s| (1..=60).contains(s))
-                .ok_or(Error::Invalid)?
-        } else {
-            0
-        };
+        profile.undo = self.buffer.value().ok_or(Error::Invalid)?;
         profile.position = self.order.parse().map_err(|_| Error::Invalid)?;
         let config = profile.clone();
         let secret = self.password.clone();
@@ -403,10 +389,7 @@ impl Wizard {
         if !profile.auto_sent {
             field(ui, "已发送文件夹", &mut profile.sent);
         }
-        ui.checkbox(&mut self.undo, "启用发送前撤销缓冲");
-        if self.undo {
-            field(ui, "缓冲秒数（1–60）", &mut self.seconds);
-        }
+        self.buffer.show(ui);
     }
 
     pub fn show(&mut self, ui: &mut Ui<'_>, art: &Artwork, store: &Store) -> Option<Outcome> {
