@@ -1026,6 +1026,109 @@ fn reply_all_and_forward_preserve_the_correct_addresses_thread_and_attachments()
 }
 
 #[test]
+fn draft_write_failure_preserves_old_revision_and_all_pending_edits_for_export_and_retry() {
+    use crate::outbox::{Draft, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("writer@example.org");
+    profile.interval = u32::MAX;
+    profile.primary = true;
+    profile.save(&db, "", false).unwrap();
+    let mut draft = Draft::default();
+    draft.content.account = profile.id.clone();
+    draft.content.from = profile.sender();
+    draft.content.subject = "开会时间".into();
+    draft.content.body = "上一个版本".into();
+    draft.content.to = "team@example.org".into();
+    draft.files.push(crate::mail::attachment::Attachment::new(
+        "草稿.txt",
+        b"original".to_vec(),
+    ));
+    db.save(&draft, None).unwrap();
+    let id = draft.id.clone();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    live.store
+        .0
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_second_file BEFORE INSERT ON files
+        WHEN NEW.ordinal=1 BEGIN SELECT RAISE(ABORT,'simulated write failure'); END;",
+        )
+        .unwrap();
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    let mut editor = Editor::resume(draft);
+    editor.cc = "copy@example.org".into();
+    editor.bcc = "hidden@example.org".into();
+    editor.body = "保留最新内容".into();
+    editor.signature = "研发部".into();
+    let png = include_bytes!("../../assets/logo.png").as_slice();
+    editor.attach_screenshot(cpui::ClipboardImage::from_png(png).unwrap());
+    let expected = editor.draft.content.clone();
+    h.app.compose(editor);
+    h.settle();
+    h.click(Role::Button, "保存并关闭");
+    h.settle();
+    assert!(h.find(Role::Button, "另存本地").is_some());
+    assert!(h.find(Role::Button, "重试保存").is_some());
+    capture(&h, "draft-storage-error");
+    let draft = &h.app.editor.as_ref().unwrap().draft;
+    assert!(draft.content == expected);
+    let previous = db.draft(&id).unwrap();
+    assert_eq!(previous.files[0].data.as_ref(), b"original");
+    assert_eq!(previous.content.body, "上一个版本");
+    assert_eq!(previous.files.len(), 1);
+    let backup = tempfile::tempdir().unwrap();
+    assert!(draft.export(&backup.path().join("absent")).is_err());
+    draft.export(backup.path()).unwrap();
+    let folder = std::fs::read_dir(backup.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let body = std::fs::read_to_string(folder.join("草稿.txt")).unwrap();
+    for value in [
+        &expected.to,
+        &expected.cc,
+        &expected.bcc,
+        &expected.subject,
+        &expected.body,
+        &expected.signature,
+    ] {
+        assert!(body.contains(value));
+    }
+    let exported: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|file| std::fs::read(file.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(exported.len(), 3);
+    for file in &draft.files {
+        assert!(
+            exported
+                .iter()
+                .any(|bytes| bytes.as_slice() == file.data.as_ref())
+        );
+    }
+    h.app
+        .live
+        .as_mut()
+        .unwrap()
+        .store
+        .0
+        .execute_batch("DROP TRIGGER reject_second_file")
+        .unwrap();
+    h.click(Role::Button, "重试保存");
+    h.settle();
+    let retried = db.draft(&id).unwrap();
+    assert!(retried.content == expected);
+    assert_eq!(retried.files.len(), 2);
+    assert_eq!(retried.files[0].data.as_ref(), b"original");
+    assert_eq!(retried.files[1].data.as_ref(), png);
+    assert!(h.find(Role::Button, "重试保存").is_none());
+}
+
+#[test]
 fn draft_list_confirms_discard_and_restores_screenshot_and_file_after_restart() {
     use crate::components::queue::{Folder, Queue};
     use crate::outbox::{Draft, Store};
