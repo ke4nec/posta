@@ -688,6 +688,59 @@ fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
 }
 
 #[test]
+fn attachment_limits_warn_before_submission_and_allow_offline_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("sender@example.org");
+    profile.can_send = true;
+    profile.undo = 60;
+    profile.size = Some(100_000);
+    profile.save(&store, "", false).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    let mut editor = Editor::mailto("test@example.org".into(), "资料".into(), "正文".into());
+    let id = editor.draft.id.clone();
+    for name in ["a.bin", "b.bin"] {
+        editor
+            .draft
+            .files
+            .push(crate::mail::attachment::Attachment::new(
+                name,
+                vec![0x85; 37499],
+            ));
+    }
+    editor
+        .draft
+        .files
+        .push(crate::mail::attachment::Attachment::new(
+            "c.bin",
+            vec![0x88],
+        ));
+    h.app.compose(editor);
+    h.settle();
+    capture(&h, "attachment-limit");
+    h.resize(480, 600);
+    h.settle();
+    capture(&h, "attachment-narrow");
+    assert!(h.get(Role::Button, zh::SEND).node.is_disabled());
+    h.click(Role::MultilineTextInput, zh::BODY);
+    h.shortcut(Shortcut::command(Key::Enter));
+    h.shortcut(Shortcut::command('s'));
+    h.settle();
+    assert_eq!(store.draft(&id).unwrap().files.len(), 3);
+    h.app.live.as_mut().unwrap().accounts[0].size = Some(110_000);
+    h.settle();
+    capture(&h, "attachment-warn");
+    assert!(!h.get(Role::Button, zh::SEND).node.is_disabled());
+    h.click(Role::Button, zh::SEND);
+    h.settle();
+    assert!(h.app.editor.is_none());
+    assert_eq!(store.holds().unwrap().len(), 1);
+}
+
+#[test]
 fn replies_lock_to_the_owner_and_keep_body_on_confirmed_switch() {
     use crate::account::Account;
     let root = tempfile::tempdir().unwrap();

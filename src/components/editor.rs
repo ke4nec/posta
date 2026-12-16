@@ -11,6 +11,51 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn file_size(bytes: usize) -> String {
+    match bytes {
+        0..=1023 => format!("{bytes} B"),
+        1024..=1048575 => format!("{} KB", bytes.div_ceil(1024)),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
+}
+
+fn attachment_notice(ui: &mut Ui<'_>, files: &[Attachment], limit: Option<usize>) -> bool {
+    let Some(limit) = limit else {
+        return false;
+    };
+    // Each attachment is a separate MIME part with its own Base64 padding.
+    let encoded = files
+        .iter()
+        .map(|file| file.data.len().div_ceil(3) * 4)
+        .sum::<usize>();
+    if encoded < limit - limit / 10 {
+        return false;
+    }
+    let total = files.iter().map(|file| file.data.len()).sum();
+    let exceeded = encoded > limit;
+    let mut expected = file_size(encoded);
+    let mut maximum = file_size(limit);
+    if expected == maximum && encoded != limit {
+        expected = format!("{encoded} B");
+        maximum = format!("{limit} B");
+    }
+    let level = match encoded.cmp(&limit) {
+        std::cmp::Ordering::Less => "接近",
+        std::cmp::Ordering::Equal => "达到",
+        std::cmp::Ordering::Greater => "超过",
+    };
+    let notice = ui.alert(format!(
+        "附件 {}，预计传输 {expected}，{level}服务器 {maximum} 限制。",
+        file_size(total)
+    ));
+    if exceeded {
+        notice.danger();
+    } else {
+        notice.warning();
+    }
+    exceeded
+}
+
 enum Confirmation {
     EmptySubject,
     Switch(String),
@@ -372,6 +417,8 @@ impl Editor {
                 }
                 rule(ui);
                 ui.column().fill().px(18).pb(14).gap(4).children(|ui| {
+                    let large =
+                        attachment_notice(ui, &self.draft.files, profile.and_then(|p| p.size));
                     if let Some(text) = self.warning {
                         ui.row().w_fill().items_center().gap(5).children(|ui| {
                             ui.text(text).w_fill().text_sm();
@@ -418,7 +465,7 @@ impl Editor {
                             if ui
                                 .button("确认发送")
                                 .primary()
-                                .disabled(composing)
+                                .disabled(composing || large)
                                 .clicked()
                             {
                                 send = true;
@@ -515,9 +562,9 @@ impl Editor {
                                 ui.row().w_fill().gap(6).items_center().children(|ui| {
                                     ui.icon(IconName::Paperclip).size(14);
                                     ui.text(format!(
-                                        "{}  ·  {} KB",
+                                        "{}  ·  {}",
                                         file.name,
-                                        file.data.len().div_ceil(1024)
+                                        file_size(file.data.len())
                                     ))
                                     .w_fill()
                                     .truncate();
@@ -535,9 +582,6 @@ impl Editor {
                     rule(ui);
                     ui.row().w_fill().gap(8).items_center().children(|ui| {
                         let size = self.draft.files.iter().map(|f| f.data.len()).sum::<usize>();
-                        let large = profile
-                            .and_then(|a| a.size)
-                            .is_some_and(|max| size.div_ceil(3) * 4 > max);
                         let can_send = !composing
                             && !large
                             && self.confirmation.is_none()
@@ -563,12 +607,8 @@ impl Editor {
                         }
                         ui.spacer();
                         if store.is_some() {
-                            if large {
-                                ui.text(Error::TooLarge.message()).text_sm();
-                            } else if size > 0 {
-                                ui.text(format!("{} KB", size.div_ceil(1024)))
-                                    .text_sm()
-                                    .muted();
+                            if !self.draft.files.is_empty() {
+                                ui.text(format!("共 {}", file_size(size))).text_sm().muted();
                             }
                             if ui
                                 .button(if self.saved { "已保存" } else { "存草稿" })
