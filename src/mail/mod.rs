@@ -129,6 +129,13 @@ fn parse_owned(raw: Arc<[u8]>) -> Result<Letter, &'static str> {
         references: message
             .references()
             .as_text_list()
+            // Without References, only a single In-Reply-To identifies an unambiguous ancestor.
+            .or_else(|| {
+                message
+                    .in_reply_to()
+                    .as_text_list()
+                    .filter(|ids| ids.len() == 1)
+            })
             .unwrap_or_default()
             .iter()
             .map(|s| s.to_string())

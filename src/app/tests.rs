@@ -756,6 +756,105 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
 }
 
 #[test]
+fn reply_all_and_forward_preserve_the_correct_addresses_thread_and_attachments() {
+    use mail_parser::MessageParser;
+    let mut account = crate::account::Account::preset("me@example.org");
+    account.sign_reply = true;
+    account.signature = "工作签名".into();
+    let raw = concat!(
+        "From: Sender <sender@example.org>\r\n",
+        "Reply-To: Team <team@example.org>\r\n",
+        "To: Me <ME@example.org>, First <first@example.org>, team@example.org\r\n",
+        "Cc: first@example.org, Second <second@example.org>, me@example.org\r\n",
+        "Message-ID: <parent@example.org>\r\n",
+        "References: <root@example.org> <middle@example.org>\r\n",
+        "Subject: Review\r\nMIME-Version: 1.0\r\n",
+        "Content-Type: multipart/mixed; boundary=demo\r\n\r\n",
+        "--demo\r\nContent-Type: text/plain\r\n\r\nAgenda\r\n",
+        "--demo\r\nContent-Type: application/octet-stream\r\n",
+        "Content-Disposition: attachment; filename=agenda.txt\r\n\r\nfile\r\n--demo--\r\n"
+    );
+    let original = mail::parse(raw.as_bytes()).unwrap();
+    for all in [false, true] {
+        let mut reply = Editor::reply(&original, Some(&account), true, all);
+        reply.bind(&account);
+        assert_eq!(reply.to, "team@example.org");
+        assert_eq!(
+            reply.cc,
+            if all {
+                "first@example.org, second@example.org"
+            } else {
+                ""
+            }
+        );
+        assert!(reply.draft.files.is_empty());
+        assert_eq!(reply.signature, "工作签名");
+        let (envelope, wire) = reply.draft.prepare().unwrap();
+        assert_eq!(envelope.len(), if all { 3 } else { 1 });
+        let message = MessageParser::default().parse(&wire).unwrap();
+        assert_eq!(message.in_reply_to().as_text(), Some("parent@example.org"));
+        assert_eq!(
+            message.references().as_text_list().unwrap(),
+            [
+                "root@example.org",
+                "middle@example.org",
+                "parent@example.org"
+            ]
+        );
+        assert!(message.body_text(0).unwrap().contains("> Agenda"));
+        assert_eq!(message.attachments().count(), 0);
+    }
+    let short_thread = raw.replace(
+        "References: <root@example.org> <middle@example.org>",
+        "In-Reply-To: <root@example.org>",
+    );
+    let parent = mail::parse(short_thread.as_bytes()).unwrap();
+    let mut next = Editor::reply(&parent, Some(&account), true, false);
+    next.bind(&account);
+    let (_, wire) = next.draft.prepare().unwrap();
+    let message = MessageParser::default().parse(&wire).unwrap();
+    assert_eq!(
+        message.references().as_text_list().unwrap(),
+        ["root@example.org", "parent@example.org"]
+    );
+
+    let multiple = raw.replace("References:", "In-Reply-To:");
+    assert!(
+        mail::parse(multiple.as_bytes())
+            .unwrap()
+            .references
+            .is_empty()
+    );
+    let both = raw.replace(
+        "References:",
+        "In-Reply-To: <other@example.org>\r\nReferences:",
+    );
+    assert_eq!(
+        mail::parse(both.as_bytes()).unwrap().references,
+        original.references
+    );
+
+    let mut forwarded = Editor::reply(&original, Some(&account), false, false);
+    forwarded.bind(&account);
+    assert!(forwarded.to.is_empty() && forwarded.cc.is_empty() && forwarded.bcc.is_empty());
+    forwarded.to = "new@example.org".into();
+    let (_, wire) = forwarded.draft.prepare().unwrap();
+    let forward = MessageParser::default().parse(&wire).unwrap();
+    assert_eq!(forward.attachments().next().unwrap().contents(), b"file");
+    assert!(forward.in_reply_to().as_text().is_none());
+    let own = mail::parse(
+        concat!(
+            "From: Me <ME@example.org>\r\nTo: first@example.org, me@example.org\r\n",
+            "Cc: second@example.org\r\nSubject: Review\r\n\r\nAgenda"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let reply = Editor::reply(&own, Some(&account), true, false);
+    assert_eq!(reply.to, "first@example.org");
+}
+
+#[test]
 fn draft_list_confirms_discard_and_restores_screenshot_and_file_after_restart() {
     use crate::components::queue::{Folder, Queue};
     use crate::outbox::{Draft, Store};
