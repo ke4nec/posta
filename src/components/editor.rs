@@ -280,6 +280,13 @@ impl Editor {
         }
     }
 
+    pub(crate) fn attach_screenshot(&mut self, image: cpui::ClipboardImage) {
+        self.draft
+            .files
+            .push(Attachment::new("截图.png", image.into_png()));
+        self.changed();
+    }
+
     fn attach(&mut self, paths: &[PathBuf]) {
         for path in paths {
             match std::fs::read(path) {
@@ -354,10 +361,7 @@ impl Editor {
                 if !paths.is_empty() {
                     self.attach(&paths);
                 } else if let Some(image) = ui.clipboard_image() {
-                    self.draft
-                        .files
-                        .push(Attachment::new("截图.png", image.into_png()));
-                    self.changed();
+                    self.attach_screenshot(image);
                 }
             }
             if let Some(path) = ui

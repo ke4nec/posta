@@ -591,7 +591,7 @@ fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
     h.shortcut(Shortcut::command(Key::Enter));
     h.settle();
     assert!(h.find(Role::Button, "确认发送").is_none());
-    assert!(store.entries().unwrap()[0].draft);
+    assert!(store.entries().unwrap()[0].draft.is_some());
     assert_eq!(h.app.editor.as_ref().unwrap().body, "正文");
     h.compose("");
     h.shortcut(Shortcut::command(Key::Enter));
@@ -635,7 +635,7 @@ fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
     h.shortcut(Shortcut::command(Key::Enter));
     h.settle();
     assert!(h.app.editor.is_some());
-    assert!(store.entries().unwrap()[0].draft);
+    assert!(store.entries().unwrap()[0].draft.is_some());
     h.compose("");
     h.shortcut(Shortcut::command(Key::Enter));
     h.settle();
@@ -753,6 +753,102 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
     let profiles = crate::account::Account::load(&store).unwrap();
     assert_eq!(profiles[0].undo, 0);
     assert_eq!(profiles[1].undo, 60);
+}
+
+#[test]
+fn draft_list_confirms_discard_and_restores_screenshot_and_file_after_restart() {
+    use crate::components::queue::{Folder, Queue};
+    use crate::outbox::{Draft, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("sender@example.org");
+    account.can_send = true;
+    account.label = "工作".into();
+    account.color = Some(2);
+    account.save(&db, "", false).unwrap();
+    let original = dir.path().join("会议.txt");
+    std::fs::write(&original, b"agenda").unwrap();
+    let png = include_bytes!("../../assets/logo.png").as_slice();
+    let saved = {
+        let live = live::Live::open(dir.path().to_owned()).unwrap();
+        let mut h = window(1280);
+        h.app.inbox = Some(live.inbox().unwrap());
+        h.app.live = Some(live);
+        h.app.compose(Editor::mailto(
+            "lin@example.org".into(),
+            "下周的评审时间".into(),
+            "周三上午十点".into(),
+        ));
+        h.settle();
+        let editor = h.app.editor.as_mut().unwrap();
+        editor.cc = "cc@example.org".into();
+        editor.bcc = "hidden@example.org".into();
+        editor.attach_screenshot(cpui::ClipboardImage::from_png(png).unwrap());
+        h.ctx.input.dropped.push(original.clone());
+        h.frame();
+        let draft = h.app.editor.as_ref().unwrap().draft.clone();
+        assert_eq!(draft.files.len(), 2);
+        h.click(Role::Button, zh::MINIMIZE);
+        h.settle();
+        assert!(db.draft(&draft.id).unwrap().content == draft.content);
+        draft
+    };
+    std::fs::remove_file(original).unwrap();
+    let mut other = Draft::default();
+    other.content.account = account.id.clone();
+    other.content.from = account.sender();
+    other.content.subject = "周末骑行".into();
+    other.files.push(crate::mail::attachment::Attachment::new(
+        "临时.txt",
+        b"test".to_vec(),
+    ));
+    db.save(&other, None).unwrap();
+    drop(db);
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    live.queue = Some(Queue::new(Folder::Drafts));
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.resize(480, 650);
+    h.settle();
+    capture(&h, "drafts-narrow");
+    assert!(h.find(Role::Label, "本机草稿 · 2").is_some());
+    assert!(h.find(Role::Label, "2 个附件").is_some());
+    let db = Store::open(dir.path()).unwrap();
+    h.click(Role::Button, "放弃草稿 · 周末骑行");
+    h.settle();
+    capture(&h, "drafts-confirm");
+    h.key(Key::Escape);
+    h.settle();
+    assert_eq!(db.entries().unwrap().len(), 2);
+    h.click(Role::Button, "放弃草稿 · 周末骑行");
+    h.settle();
+    // Reordering the list while the confirmation is open must preserve its target.
+    db.0.execute(
+        "UPDATE letters SET updated=updated+100 WHERE id=?1",
+        [&saved.id],
+    )
+    .unwrap();
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.settle();
+    assert_eq!(h.app.live.as_ref().unwrap().entries[0].id, saved.id);
+    h.click(Role::Button, zh::DISCARD);
+    h.settle();
+    assert!(db.draft(&other.id).is_err());
+    assert_eq!(
+        db.0.query_row("SELECT count(*) FROM files", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    h.click(Role::Button, "继续编辑");
+    h.settle();
+    let editor = h.app.editor.as_ref().unwrap();
+    assert_eq!(editor.draft.id, saved.id);
+    assert!(editor.draft.content == saved.content);
+    assert_eq!(editor.draft.files[0].name, "截图.png");
+    assert_eq!(&*editor.draft.files[0].data, png);
+    assert_eq!(&*editor.draft.files[1].data, b"agenda");
+    capture(&h, "drafts-resume");
 }
 
 #[test]

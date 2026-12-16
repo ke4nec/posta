@@ -125,7 +125,9 @@ impl Posta {
                                 .icon(icon);
                             match folder {
                                 LocalFolder::Drafts => {
-                                    item.badge(live.entries.iter().filter(|e| e.draft).count());
+                                    item.badge(
+                                        live.entries.iter().filter(|e| e.draft.is_some()).count(),
+                                    );
                                 }
                                 LocalFolder::Outbox => {
                                     item.badge(

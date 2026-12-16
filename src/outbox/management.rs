@@ -8,11 +8,16 @@ pub struct Recipient {
     pub due: i64,
 }
 
+pub struct DraftInfo {
+    pub to: String,
+    pub attachments: i64,
+}
+
 pub struct Entry {
     pub id: String,
     pub account: String,
     pub subject: String,
-    pub draft: bool,
+    pub draft: Option<DraftInfo>,
     pub hold: Option<i64>,
     pub copy: String,
     pub retry_copy: i64,
@@ -36,8 +41,10 @@ impl Entry {
 impl Store {
     pub fn entries(&self) -> Result<Vec<Entry>> {
         let mut query = self.0.prepare(
-            "SELECT id,account,json_extract(content,'$.subject'),wire IS NULL,hold_until,copy,retry_copy
-            FROM letters ORDER BY updated DESC",
+            "SELECT id,account,json_extract(content,'$.subject'),wire IS NULL,hold_until,copy,retry_copy,
+             CASE WHEN wire IS NULL THEN coalesce(json_extract(content,'$.to'),'') END,
+             CASE WHEN wire IS NULL THEN (SELECT count(*) FROM files WHERE letter=letters.id) END
+            FROM letters ORDER BY updated DESC, rowid DESC",
         )?;
         let mut members = self.0.prepare(
             "SELECT address,state,code,attempts,due FROM recipients WHERE letter=?1 ORDER BY rowid",
@@ -55,11 +62,19 @@ impl Store {
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
+            let draft = if row.get::<_, bool>(3)? {
+                Some(DraftInfo {
+                    to: row.get(7)?,
+                    attachments: row.get(8)?,
+                })
+            } else {
+                None
+            };
             Ok(Entry {
                 id,
                 account: row.get(1)?,
                 subject: row.get(2)?,
-                draft: row.get(3)?,
+                draft,
                 hold: row.get(4)?,
                 copy: row.get(5)?,
                 retry_copy: row.get(6)?,

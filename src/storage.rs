@@ -104,7 +104,7 @@ impl Store {
             save(&format!("POP3-{}.eml", r.get::<_, i64>(0)?), r.get(1)?)?;
         }
         for entry in self.entries()?.into_iter().filter(|e| e.account == id) {
-            if entry.draft {
+            if entry.draft.is_some() {
                 let draft = self.draft(&entry.id)?;
                 save(&format!("草稿-{}.eml", entry.id), draft.eml()?)?;
             } else if entry.copy != "none" {

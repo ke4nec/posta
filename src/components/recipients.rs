@@ -162,7 +162,7 @@ fn switching_senders_replaces_recent_addresses_with_successful_deliveries() {
         id: account.into(),
         account: account.into(),
         subject: String::new(),
-        draft: false,
+        draft: None,
         hold: None,
         copy: String::new(),
         retry_copy: 0,

@@ -22,7 +22,7 @@ impl Folder {
 
     fn contains(self, entry: &Entry) -> bool {
         match self {
-            Self::Drafts => entry.draft,
+            Self::Drafts => entry.draft.is_some(),
             Self::Outbox => entry.pending(),
             Self::Sent => entry.copy != "none",
         }
@@ -38,6 +38,7 @@ pub enum Open {
 }
 
 enum Confirmation {
+    Discard(String),
     Resend(String),
     Cancel(Option<String>),
 }
@@ -51,6 +52,11 @@ impl Prompt {
     fn show(&self, ui: &mut Ui<'_>) -> Option<bool> {
         const KEY: &str = "queue-confirm";
         let (title, detail, button) = match &self.action {
+            Confirmation::Discard(subject) => (
+                "放弃这封草稿？",
+                format!("“{subject}”的正文和草稿中的附件副本将从本机移除。"),
+                crate::zh::DISCARD,
+            ),
             Confirmation::Resend(address) => (
                 "此地址可能收到重复邮件",
                 format!("上次发送的最终结果未知。确认再次向 {address} 提交吗？"),
@@ -88,6 +94,7 @@ impl Prompt {
 
     fn apply(self, store: &mut Store) -> Result<Open> {
         match self.action {
+            Confirmation::Discard(_) => store.discard(&self.id)?,
             Confirmation::Resend(address) => store.decide(&self.id, &address, Decision::Resend)?,
             Confirmation::Cancel(address) => store.cancel_pending(&self.id, address.as_deref())?,
         }
@@ -206,6 +213,9 @@ impl Queue {
                 .muted();
                 return;
             }
+            if folder == Folder::Drafts {
+                ui.text(format!("本机草稿 · {count}")).muted();
+            }
             if folder == Folder::Outbox {
                 let unknown = visible
                     .clone()
@@ -267,18 +277,30 @@ impl Queue {
                                 .size(16)
                                 .text_color(theme.muted_foreground);
                         }
-                        ui.text(if entry.subject.is_empty() {
+                        let subject = if entry.subject.is_empty() {
                             "（无主题）"
                         } else {
-                            &entry.subject
-                        })
-                        .w_fill()
-                        .font_semibold()
-                        .truncate();
+                            entry.subject.as_str()
+                        };
+                        ui.text(subject).w_fill().font_semibold().truncate();
                         if let Some((index, account)) = identity {
-                            super::account(ui, index, account.short_name(accounts));
+                            super::account(
+                                ui,
+                                account.color.unwrap_or(index),
+                                account.short_name(accounts),
+                            );
                         }
                         if folder == Folder::Drafts {
+                            if super::action(
+                                ui,
+                                cpui::IconName::Trash,
+                                &format!("{} · {subject}", crate::zh::DISCARD),
+                            ) {
+                                self.prompt = Some(Prompt {
+                                    id: id.clone(),
+                                    action: Confirmation::Discard(subject.to_owned()),
+                                });
+                            }
                             if ui.button("继续编辑").clicked() {
                                 event = Some(store.draft(id).map(Box::new).map(Open::Draft));
                             }
@@ -295,7 +317,23 @@ impl Queue {
                             self.expanded = (!expanded).then(|| id.clone());
                         }
                     });
-                    if entry.draft {
+                    if let Some(info) = &entry.draft {
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            let to = if info.to.trim().is_empty() {
+                                "尚未填写收件人"
+                            } else {
+                                &info.to
+                            };
+                            ui.text(to).w_fill().truncate().muted();
+                            if info.attachments > 0 {
+                                ui.icon(cpui::IconName::Paperclip)
+                                    .size(14)
+                                    .text_color(theme.muted_foreground);
+                                ui.text(format!("{} 个附件", info.attachments))
+                                    .text_sm()
+                                    .muted();
+                            }
+                        });
                         return;
                     }
                     ui.text(summary(entry, now)).w_fill().muted();

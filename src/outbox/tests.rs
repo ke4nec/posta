@@ -352,7 +352,7 @@ fn exit_batch_rolls_back_together_and_skips_the_recovery_queue() {
         db.entries()
             .unwrap()
             .iter()
-            .all(|e| !e.draft && e.pending())
+            .all(|e| e.draft.is_none() && e.pending())
     );
     db.0.execute_batch("DROP TRIGGER interrupt_undo").unwrap();
     db.undo_paused().unwrap();
@@ -420,8 +420,11 @@ fn process_termination_keeps_last_committed_draft_and_isolates_final_delivery() 
     store.recover().unwrap();
     let entries = store.entries().unwrap();
     assert_eq!(entries.len(), 2);
-    assert_eq!(entries.iter().find(|e| e.draft).unwrap().subject, "saved");
-    let task = entries.iter().find(|e| !e.draft).unwrap();
+    assert_eq!(
+        entries.iter().find(|e| e.draft.is_some()).unwrap().subject,
+        "saved"
+    );
+    let task = entries.iter().find(|e| e.draft.is_none()).unwrap();
     assert_eq!(
         task.recipients
             .iter()
