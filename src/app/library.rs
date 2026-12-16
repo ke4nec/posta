@@ -2,6 +2,7 @@ use super::{
     Inbox, Posta,
     inbox::{Filter, Folder},
 };
+use crate::components::mail_actions::MailAction;
 use crate::{account::Account, catalog::Criteria, components::reader::Reader};
 use cpui::Ui;
 
@@ -47,6 +48,8 @@ impl Posta {
             return;
         };
         if live.queue.is_some() || self.local.is_some() || live.accounts.is_empty() {
+            live.request = None;
+            live.actions.request = None;
             return;
         }
         let key = inbox.key();
@@ -54,88 +57,55 @@ impl Posta {
         let mut jump = None;
         let mut show_tags = false;
         let mut contact = None;
-        let mut choose_contact = false;
         let selected = inbox
             .selected
             .map(|i| &inbox.records[inbox.headers[i].sample]);
-        let palette = crate::components::Palette::new(ui.theme().is_dark());
         let lib = &mut inbox.library;
         lib.schedule_unread(ui);
-        ui.row()
-            .w_fill()
-            .px(12)
-            .gap(4)
-            .items_center()
-            .children(|ui| {
-                if ui.button("标签与优先级").ghost().small().clicked() {
-                    show_tags = true;
+        if let Some((target, action)) = live.request.take()
+            && let Some(r) = selected.filter(|r| r.key == target)
+        {
+            match action {
+                MailAction::Tags => show_tags = true,
+                MailAction::Organize => live.actions.expanded = true,
+                MailAction::Remind => {
+                    self.center.open = true;
+                    self.center.focus = Some(target);
                 }
-                if let Some(r) = selected {
-                    if !r.trash && !r.junk && ui.button("稍后提醒").ghost().small().clicked() {
-                        self.center.focus = Some(r.key);
-                        self.center.open = true;
-                        ui.request_repaint();
-                    }
-                    if ui.button("往来邮件").ghost().small().clicked() {
-                        choose_contact = true;
-                    }
-                    let pinned = lib
-                        .catalog
-                        .pins
-                        .iter()
-                        .any(|(a, n)| *a == r.account && *n == r.folder);
-                    if ui
-                        .button(if pinned {
-                            "取消固定"
-                        } else {
-                            "固定文件夹"
-                        })
-                        .small()
-                        .ghost()
-                        .clicked()
-                    {
-                        if let Err(e) = live.store.pin(&r.account, &r.folder, !pinned) {
-                            self.message = Some(e.message());
-                        } else {
-                            live.reload = true;
-                        }
-                    }
-                    if pinned && ui.button("置顶").small().ghost().clicked() {
-                        if let Err(e) = live.store.reorder(None, Some((&r.account, &r.folder))) {
-                            self.message = Some(e.message());
-                        } else {
-                            live.reload = true;
-                        }
-                    }
-                    for t in lib
-                        .catalog
-                        .tags
-                        .iter()
-                        .filter(|t| r.tags.contains(&t.id))
-                        .take(3)
-                    {
-                        ui.text(&t.name)
-                            .text_sm()
-                            .text_color(palette.accounts[t.color % 3]);
-                    }
-                    if r.priority != 0 {
-                        ui.text(if r.priority > 0 {
-                            "高优先级"
-                        } else {
-                            "低优先级"
-                        })
-                        .text_sm();
+                MailAction::Contacts | MailAction::Files => {
+                    lib.contact_files = action == MailAction::Files;
+                    ui.open_dialog("choose-contact");
+                }
+                MailAction::Pin(_) | MailAction::PinFirst => {
+                    let result = match action {
+                        MailAction::Pin(value) => live.store.pin(&r.account, &r.folder, value),
+                        _ => live.store.reorder(None, Some((&r.account, &r.folder))),
+                    };
+                    match result {
+                        Ok(()) => live.reload = true,
+                        Err(error) => self.message = Some(error.message()),
                     }
                 }
-            });
-        if choose_contact {
-            ui.open_dialog("choose-contact");
+                MailAction::Reply | MailAction::ReplyAll | MailAction::Forward => {
+                    if live.body_error.is_none() && (self.reading || ui.window_size().0 >= 760.) {
+                        live.request = Some((target, action));
+                    }
+                    // Loading the body schedules the next frame.
+                    return;
+                }
+                _ => live.actions.request = Some((target, action)),
+            }
+            ui.request_repaint();
         }
         if let Some(r) = selected {
             ui.sheet("choose-contact")
                 .side(cpui::Side::Right)
                 .size(385)
-                .title("往来邮件")
+                .title(if lib.contact_files {
+                    "往来附件"
+                } else {
+                    "往来邮件"
+                })
                 .children(|ui| {
                     ui.scroll().fill().gap(6).children(|ui| {
                         let mut seen = std::collections::HashSet::new();
@@ -165,6 +135,11 @@ impl Posta {
                 },
                 &mut inbox.query,
             );
+            if lib.contact_files {
+                lib.files_open = true;
+                lib.chosen.clear();
+                ui.open_dialog("contact-files");
+            }
             refresh = true;
         }
         if show_tags {

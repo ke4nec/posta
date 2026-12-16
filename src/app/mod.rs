@@ -287,8 +287,13 @@ impl Posta {
         }
         if ui.shortcut_pressed(Shortcut::command('f')) {
             if self.local.is_some()
-                || (self.inbox.as_ref().and_then(Inbox::current).is_some()
-                    && (self.reading || ui.window_size().0 >= 760.0))
+                || ((self.reading || ui.window_size().0 >= 760.0)
+                    && (self.inbox.as_ref().and_then(Inbox::current).is_some()
+                        || self.live.as_ref().is_some_and(|live| {
+                            live.queue.is_none()
+                                && live.body.is_some()
+                                && live.loaded == self.inbox.as_ref().and_then(Inbox::key)
+                        })))
             {
                 self.reader.find();
             } else {

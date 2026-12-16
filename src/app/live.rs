@@ -30,6 +30,7 @@ pub(super) struct Live {
     pub wizard: Option<Wizard>,
     pub workers: HashMap<String, Worker>,
     pub queue: Option<Queue>,
+    pub request: Option<(i64, crate::components::mail_actions::MailAction)>,
     pub entries: Vec<Entry>,
     next_check: i64,
     pub status: &'static str,
@@ -74,6 +75,7 @@ impl Live {
             wizard,
             workers,
             queue: None,
+            request: None,
             entries,
 
             next_check: 0,

@@ -91,7 +91,9 @@ fn find_tracks_the_visible_alternative_and_clears_when_switching() {
     h.type_text("unique");
     h.settle();
     assert!(h.find(Role::Label, "1 / 2").is_some());
-    h.click(Role::Button, zh::SOURCE);
+    h.click(Role::Button, zh::MORE);
+    h.settle();
+    h.click(Role::MenuItem, zh::SOURCE);
     h.settle();
     assert!(h.find(Role::Label, "0 / 0").is_some());
     h.click_at((350.0, 269.0));
@@ -299,6 +301,35 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     assert!(h.app.live.as_ref().unwrap().body.is_some());
     capture(&h, "offline");
+    h.shortcut(Shortcut::command('f'));
+    h.settle();
+    assert!(h.find(Role::Button, zh::NEXT).is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::Button, zh::NEXT).is_none());
+    h.click_at((351., 177.));
+    h.settle();
+    h.shortcut(Shortcut::new(Key::F10).shift());
+    h.settle();
+    capture(&h, "mail-keyboard");
+    assert!(h.find(Role::Button, "标签与优先级").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    h.secondary_click_at((351., 177.));
+    h.settle();
+    capture(&h, "mail-context");
+    h.click(Role::MenuItem, zh::ADD_STAR);
+    h.settle();
+    assert!(h.app.live.as_ref().unwrap().store.index().unwrap()[0].starred);
+    if h.find(Role::Button, "关闭操作提示").is_some() {
+        h.click(Role::Button, "关闭操作提示");
+        h.settle();
+    }
+    h.click(Role::Button, "联系人菜单");
+    h.settle();
+    assert!(h.find(Role::MenuItem, "往来附件").is_some());
+    h.key(Key::Escape);
+    h.settle();
     h.click(Role::Button, "设置");
     h.settle();
     capture(&h, "preferences");
@@ -330,7 +361,9 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     h.click(Role::Button, "取消");
     h.settle();
-    h.click(Role::Button, "标签与优先级");
+    h.click(Role::Button, "整理");
+    h.settle();
+    h.click(Role::MenuItem, "标签与优先级");
     h.settle();
     capture(&h, "tags");
     h.click(Role::TextInput, "标签名称");
@@ -348,6 +381,8 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.click(Role::Button, "完成");
     h.settle();
     h.click(Role::Button, "整理");
+    h.settle();
+    h.click(Role::MenuItem, "移动与批量操作");
     h.settle();
     capture(&h, "organize");
     h.app
@@ -370,7 +405,7 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     assert!(h.app.live.as_ref().unwrap().store.index().unwrap()[0].unread);
     h.click(Role::Button, "收起整理");
     h.settle();
-    h.click(Role::Button, zh::REPLY);
+    h.shortcut(Shortcut::command('r'));
     h.settle();
     assert_eq!(h.app.editor.as_ref().unwrap().from, profile.email);
     capture(&h, "reply");
@@ -380,6 +415,53 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     let db = crate::outbox::Store::open(dir.path()).unwrap();
     let entry = db.entries().unwrap().pop().unwrap();
     assert_eq!(db.draft(&entry.id).unwrap().content.account, profile.id);
+
+    h.click(Role::Button, "列表操作");
+    h.settle();
+    h.click(Role::MenuItem, "标签与优先级");
+    h.settle();
+    assert!(h.find(Role::TextInput, "标签名称").is_some());
+    h.click(Role::Button, "完成");
+    h.settle();
+    let first = h.app.inbox.as_ref().unwrap().key().unwrap();
+    db.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+        VALUES(?1,'INBOX',1,2,90,'陈晨','chen@example.org','周报','摘要',1,0,0,?2)",
+        rusqlite::params![profile.id,include_bytes!("../../assets/mail/ride.eml").as_slice()]).unwrap();
+    let second = db.0.last_insert_rowid();
+    h.app.live.as_mut().unwrap().reload = true;
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(first));
+    h.secondary_click_at((351., 255.));
+    h.settle();
+    h.click(Role::MenuItem, zh::ADD_STAR);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(second));
+    assert!(db.index().unwrap().iter().all(|r| r.starred));
+    if h.find(Role::Button, "关闭操作提示").is_some() {
+        h.click(Role::Button, "关闭操作提示");
+    }
+    h.resize(480, 600);
+    acceptance::wait_until(&mut h, |app| {
+        app.live
+            .as_ref()
+            .is_some_and(|live| live.loaded == Some(second) && live.body.is_some())
+    });
+    h.settle();
+    capture(&h, "live-narrow");
+    assert!(h.find(Role::Button, "整理").is_some());
+    h.click(Role::Button, zh::BACK);
+    h.settle();
+    h.secondary_click_at((170., 175.));
+    h.settle();
+    db.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES(?1,'INBOX',1,3,200,'林夏','test@example.org','新信','摘要',1,0,0)",[&profile.id]).unwrap();
+    h.app.live.as_mut().unwrap().reload = true;
+    h.settle();
+    h.click(Role::MenuItem, zh::REMOVE_STAR);
+    h.settle();
+    let index = db.index().unwrap();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(first));
+    assert!(index.iter().all(|r| r.starred == (r.key == second)));
 }
 
 #[test]

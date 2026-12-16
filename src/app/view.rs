@@ -11,6 +11,7 @@ use crate::{
     components::{
         Palette, action,
         editor::Editor,
+        mail_actions::{MailAction, MailActions},
         reader::{Command, Reader},
         row::MailRow,
         rule,
@@ -229,6 +230,22 @@ impl Posta {
                         }
                     }
                     if let Some(live) = &mut self.live {
+                        if ui
+                            .button("文件夹")
+                            .icon(I::Folder)
+                            .ghost()
+                            .w_fill()
+                            .clicked()
+                        {
+                            live.actions.toggle_folders(
+                                inbox
+                                    .selected
+                                    .and_then(|id| inbox.records.get(inbox.headers[id].sample)),
+                            );
+                            live.queue = None;
+                            self.local = None;
+                            ui.close_dialog("nav");
+                        }
                         if ui.button("添加邮箱").ghost().w_fill().clicked() {
                             if let Some(editor) = &mut self.editor
                                 && !editor.save(&mut live.store)
@@ -465,9 +482,9 @@ impl Posta {
                 });
             }
             self.preferences(ui);
-            self.reminder_panel(ui);
             self.buffers(ui);
             self.library(ui);
+            self.reminder_panel(ui);
             self.organize(ui);
             if self.queue_view(ui) {
                 return;
@@ -504,7 +521,10 @@ impl Posta {
                 .pr(14)
                 .items_center()
                 .children(|ui| {
-                    ui.text(inbox.title()).font_semibold().text_size(17);
+                    ui.text(inbox.title())
+                        .font_semibold()
+                        .text_size(17)
+                        .truncate();
                     ui.spacer();
                     if let Some(live) = &mut self.live {
                         let sort = inbox.library.criteria.sort;
@@ -529,6 +549,31 @@ impl Posta {
                             }
                             inbox.refresh();
                         }
+                    }
+                    if let Some(live) = &mut self.live {
+                        let trigger = ui
+                            .button("列表操作")
+                            .ghost()
+                            .icon(I::More)
+                            .icon_only()
+                            .tooltip("列表操作")
+                            .response();
+                        ui.dropdown_menu(&trigger).children(|ui| {
+                            if ui.menu_item("移动与批量操作").clicked() {
+                                live.actions.expanded = true;
+                            }
+                            if ui.menu_item("管理文件夹").clicked() {
+                                live.actions.toggle_folders(
+                                    inbox
+                                        .selected
+                                        .and_then(|id| inbox.records.get(inbox.headers[id].sample)),
+                                );
+                            }
+                            if ui.menu_item("标签与优先级").clicked() {
+                                inbox.library.tags_open = true;
+                                ui.open_dialog("tags");
+                            }
+                        });
                     }
                     if action(ui, I::List, zh::COMPACT) {
                         self.compact = !self.compact;
@@ -576,7 +621,13 @@ impl Posta {
                 .list(inbox.visible.len())
                 .row_height(if self.compact { 66 } else { 86 })
                 .fill()
-                .row_key(|row| inbox.visible[row])
+                .row_key(|row| {
+                    let id = inbox.visible[row];
+                    inbox
+                        .records
+                        .get(inbox.headers[id].sample)
+                        .map_or(id as i64, |r| r.key)
+                })
                 .show(|ui, row| {
                     let id = inbox.visible[row];
                     let h = &inbox.headers[id];
@@ -643,6 +694,20 @@ impl Posta {
                         compact: self.compact,
                     };
                     let (hit, starred) = row_view.show(ui, &self.art);
+                    if let (Some(record), Some(live)) = (record, &mut self.live)
+                        && !live.actions.selecting
+                        && let Some(command) = (MailActions {
+                            record,
+                            pinned: false,
+                        })
+                        .context(ui, &hit)
+                    {
+                        live.request = Some((record.key, command));
+                        ui.focus(&hit);
+                        select = Some(id);
+                        ui.request_repaint();
+                        return;
+                    }
                     if starred {
                         toggle = Some(id);
                     }
@@ -651,6 +716,7 @@ impl Posta {
                         self.focus_row = None;
                     }
                     if !starred && (hit.clicked() || ui.key_pressed_on(&hit, Key::Enter)) {
+                        ui.focus(&hit);
                         select = Some(id);
                     }
                     if ui.key_pressed_on(&hit, Key::Down) {
@@ -664,9 +730,14 @@ impl Posta {
                         && let Some(live) = &mut self.live
                     {
                         if ui.key_pressed_on(&hit, Key::Delete) {
-                            live.actions.keyboard = Some((
-                                inbox.records[h.sample].key,
-                                ui.input().shift || inbox.records[h.sample].trash,
+                            let record = &inbox.records[h.sample];
+                            live.actions.request = Some((
+                                record.key,
+                                if ui.input().shift || record.trash {
+                                    MailAction::Delete
+                                } else {
+                                    MailAction::Trash
+                                },
                             ));
                             ui.request_repaint();
                         }
@@ -728,6 +799,7 @@ impl Posta {
             }
             if let Some(id) = select
                 && let Some(live) = &mut self.live
+                && live.request.is_none()
                 && (live.actions.selecting || ui.input().shift || ui.input().command)
             {
                 let actions = &mut live.actions;
@@ -789,6 +861,19 @@ impl Posta {
             });
             return;
         }
+        let queued = self.live.as_mut().and_then(|live| {
+            if self.local.is_none() && live.body.is_some() && live.loaded == inbox.key() {
+                live.request.take_if(|(key, a)| {
+                    Some(*key) == live.loaded
+                        && matches!(
+                            a,
+                            MailAction::Reply | MailAction::ReplyAll | MailAction::Forward
+                        )
+                })
+            } else {
+                None
+            }
+        });
         let live_body = self
             .live
             .as_ref()
@@ -828,12 +913,58 @@ impl Posta {
                 .selected
                 .and_then(|i| inbox.records.get(inbox.headers[i].sample))
                 .is_some_and(|r| r.junk);
-        let command = ui.column().fill().children(|ui| {
-            ui.key((inbox.selected, self.local.is_some()), |ui| {
-                self.reader.show(ui, &self.art, mail, origin, narrow)
+        let actions = inbox
+            .selected
+            .and_then(|id| inbox.records.get(inbox.headers[id].sample))
+            .filter(|_| {
+                self.local.is_none()
+                    && self
+                        .live
+                        .as_ref()
+                        .is_some_and(|live| !live.actions.selecting)
             })
+            .map(|record| MailActions {
+                record,
+                pinned: inbox
+                    .library
+                    .catalog
+                    .pins
+                    .iter()
+                    .any(|(id, name)| id == &record.account && name == &record.folder),
+            });
+        let mut command = ui.column().fill().children(|ui| {
+            ui.key(
+                (inbox.key(), self.local.is_some(), origin.and_then(|o| o.0)),
+                |ui| {
+                    self.reader
+                        .show(ui, &self.art, mail, origin, narrow, actions)
+                },
+            )
         });
+        if let Some((_, a)) = queued {
+            command = match a {
+                MailAction::Reply => Some(Command::Reply),
+                MailAction::ReplyAll => Some(Command::ReplyAll),
+                MailAction::Forward => Some(Command::Forward),
+                _ => command,
+            };
+        }
+        if self.editor.as_ref().is_none_or(|e| e.collapsed) && ui.input().preedit.is_empty() {
+            if ui.shortcut_pressed(cpui::Shortcut::command('r').shift()) {
+                command = Some(Command::ReplyAll);
+            } else if ui.shortcut_pressed(cpui::Shortcut::command('r')) {
+                command = Some(Command::Reply);
+            } else if ui.shortcut_pressed(cpui::Shortcut::command('l')) {
+                command = Some(Command::Forward);
+            }
+        }
         match command {
+            Some(Command::Mail(a)) => {
+                if let (Some(live), Some(key)) = (&mut self.live, inbox.key()) {
+                    live.request = Some((key, a));
+                    ui.request_repaint();
+                }
+            }
             Some(Command::Back) => self.back(),
             Some(Command::Reply | Command::ReplyAll | Command::Forward) => {
                 let profile = self

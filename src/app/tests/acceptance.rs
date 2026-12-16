@@ -70,7 +70,7 @@ fn report(name: &str, mut samples: Vec<u128>) {
     );
 }
 
-fn wait_until(h: &mut Harness<Posta>, ready: impl Fn(&Posta) -> bool) {
+pub(super) fn wait_until(h: &mut Harness<Posta>, ready: impl Fn(&Posta) -> bool) {
     let start = Instant::now();
     loop {
         h.frame();
@@ -109,7 +109,7 @@ fn offline_first_frame_and_queries() {
     for i in 0..30 {
         let key = if i % 2 == 0 { 2 } else { 1 };
         let start = Instant::now();
-        h.click_at((348., if key == 2 { 307. } else { 223. }));
+        h.click_at((348., if key == 2 { 255. } else { 175. }));
         wait_until(&mut h, |app| {
             app.live
                 .as_ref()

@@ -1,3 +1,4 @@
+use super::mail_actions::{MailAction, MailActions};
 use super::{Artwork, Palette, account, action, remote::RemoteImages, rule};
 use crate::mail::attachment::Attachment;
 use crate::{
@@ -28,6 +29,7 @@ pub struct Reader {
 }
 
 pub enum Command {
+    Mail(MailAction),
     Back,
     Reply,
     ReplyAll,
@@ -199,6 +201,7 @@ impl Reader {
         mail: &Letter,
         origin: Option<(Option<usize>, usize, &str)>,
         narrow: bool,
+        actions: Option<MailActions<'_>>,
     ) -> Option<Command> {
         self.remote.update(ui);
         let mut command = None;
@@ -217,38 +220,46 @@ impl Reader {
                 if (narrow || origin.is_none()) && action(ui, IconName::ArrowLeft, zh::BACK) {
                     command = Some(Command::Back);
                 }
-                if ui.button(zh::REPLY).ghost().icon(IconName::Undo).clicked() {
+                let compact = width < 460.;
+                let reply = ui.button(zh::REPLY).ghost().icon(IconName::Undo);
+                if (if compact {
+                    reply.icon_only().tooltip(zh::REPLY)
+                } else {
+                    reply
+                })
+                .clicked()
+                {
                     command = Some(Command::Reply);
                 }
-                if (!mail.cc.is_empty() || mail.recipient.contains(','))
-                    && ui.button("全部回复").ghost().clicked()
-                {
+                if !tight && ui.button("全部回复").ghost().clicked() {
                     command = Some(Command::ReplyAll);
                 }
-                if ui
-                    .button(zh::FORWARD)
-                    .ghost()
-                    .icon(IconName::Redo)
-                    .clicked()
+                let forward = ui.button(zh::FORWARD).ghost().icon(IconName::Redo);
+                if (if compact {
+                    forward.icon_only().tooltip(zh::FORWARD)
+                } else {
+                    forward
+                })
+                .clicked()
                 {
                     command = Some(Command::Forward);
                 }
-                ui.spacer();
-                if action(ui, IconName::Copy, zh::COPY) {
-                    if self.plain {
-                        ui.copy_text(&mail.plain);
-                    } else {
-                        ui.copy_text(mail.document.text(self.quoted));
+                if let Some(actions) = actions {
+                    ui.column().w(1).h(18).mx(5).bg(palette.line);
+                    if let Some(a) = actions.filing(ui) {
+                        command = Some(Command::Mail(a));
                     }
                 }
-                if action(
-                    ui,
-                    IconName::Text,
-                    if self.plain { zh::RICH } else { zh::SOURCE },
-                ) {
-                    self.raw = false;
-                    self.plain = !self.plain;
-                    self.hit = 0;
+                ui.spacer();
+                if let Some(actions) = actions {
+                    if let Some(a) = actions.organize(ui) {
+                        command = Some(Command::Mail(a));
+                    }
+                } else if action(ui, IconName::Download, zh::EXPORT) {
+                    command = Some(Command::Save(vec![Attachment::new(
+                        &format!("{}.eml", mail.subject),
+                        mail.raw.clone(),
+                    )]));
                 }
                 let more = ui
                     .button(zh::MORE)
@@ -258,6 +269,24 @@ impl Reader {
                     .tooltip(zh::MORE)
                     .response();
                 ui.dropdown_menu(&more).children(|ui| {
+                    if tight && ui.menu_item("全部回复").clicked() {
+                        command = Some(Command::ReplyAll);
+                    }
+                    if ui.menu_item(zh::COPY).clicked() {
+                        if self.plain {
+                            ui.copy_text(&mail.plain);
+                        } else {
+                            ui.copy_text(mail.document.text(self.quoted));
+                        }
+                    }
+                    if ui
+                        .menu_item(if self.plain { zh::RICH } else { zh::SOURCE })
+                        .clicked()
+                    {
+                        self.raw = false;
+                        self.plain = !self.plain;
+                        self.hit = 0;
+                    }
                     if ui.menu_item(zh::FIND).clicked() {
                         self.find();
                     }
@@ -270,6 +299,18 @@ impl Reader {
                             &format!("{}.eml", mail.subject),
                             mail.raw.clone(),
                         )]));
+                    }
+                    if let Some(actions) = actions {
+                        if !actions.record.junk
+                            && !actions.record.trash
+                            && ui.menu_item("标记为垃圾邮件").clicked()
+                        {
+                            command = Some(Command::Mail(MailAction::Junk));
+                        }
+                        if !actions.record.trash && ui.menu_item("永久删除").danger().clicked()
+                        {
+                            command = Some(Command::Mail(MailAction::Delete));
+                        }
                     }
                     if ui.menu_item(zh::ZOOM_IN).disabled(self.zoom >= 6).clicked() {
                         self.zoom += 1;
@@ -318,12 +359,17 @@ impl Reader {
                     if origin.is_none() {
                         ui.text(zh::LOCAL).text_sm().text_color(palette.accent);
                     }
-                    ui.text(&mail.subject)
-                        .text_size(22)
-                        .line_height(30)
-                        .font_semibold()
-                        .w_fill()
-                        .selectable();
+                    ui.row().w_fill().items_start().gap(4).children(|ui| {
+                        ui.text(&mail.subject)
+                            .text_size(22)
+                            .line_height(30)
+                            .font_semibold()
+                            .w_fill()
+                            .selectable();
+                        if let Some(a) = actions.and_then(|a| a.headline(ui)) {
+                            command = Some(Command::Mail(a));
+                        }
+                    });
                     ui.row()
                         .w_fill()
                         .pt(14)
@@ -340,6 +386,27 @@ impl Reader {
                                         .truncate();
                                     if let Some((_, index, label)) = origin {
                                         account(ui, index, label);
+                                    }
+                                    if actions.is_some() {
+                                        let contact = ui
+                                            .button("联系人菜单")
+                                            .small()
+                                            .ghost()
+                                            .icon(IconName::ChevronDown)
+                                            .icon_only()
+                                            .tooltip("联系人菜单")
+                                            .response();
+                                        ui.dropdown_menu(&contact).children(|ui| {
+                                            if ui.menu_item("往来邮件").clicked() {
+                                                command = Some(Command::Mail(MailAction::Contacts));
+                                            }
+                                            if ui.menu_item("往来附件").clicked() {
+                                                command = Some(Command::Mail(MailAction::Files));
+                                            }
+                                            if ui.menu_item("复制地址").clicked() {
+                                                ui.copy_text(&mail.address);
+                                            }
+                                        });
                                     }
                                     if !tight {
                                         ui.text(&mail.address)

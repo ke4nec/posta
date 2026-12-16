@@ -1,3 +1,4 @@
+use super::mail_actions::MailAction;
 use crate::{
     organize::{Change, Location},
     outbox::{Error, Result, Store, now},
@@ -17,7 +18,7 @@ pub struct Organizer {
     pub issues: Vec<(i64, String, String)>,
     pub expanded: bool,
     pub anchor: Option<i64>,
-    pub keyboard: Option<(i64, bool)>,
+    pub request: Option<(i64, MailAction)>,
     folder_panel: bool,
     account: String,
     folder: String,
@@ -30,6 +31,14 @@ pub struct Organizer {
 }
 
 impl Organizer {
+    pub fn toggle_folders(&mut self, record: Option<&Record>) {
+        self.folder_panel = !self.folder_panel;
+        if let Some(r) = record {
+            self.account.clone_from(&r.account);
+            self.folder.clone_from(&r.folder);
+        }
+    }
+
     fn folders(&mut self, ui: &mut Ui<'_>, store: &mut Store) -> Result<bool> {
         let profiles = crate::account::Account::load(store)?;
         let folders = store.folders()?;
@@ -206,10 +215,19 @@ impl Organizer {
         let mut changed = false;
         let mut change = None;
         let mut role = None;
-        let keyboard = self.keyboard.take();
-        let mut delete = keyboard.is_some_and(|(_, permanent)| permanent);
-        if matches!(keyboard, Some((_, false))) {
-            change = Some(Change::Trash);
+        let request = self.request.take();
+        let mut delete = false;
+        if let Some((_, action)) = request {
+            match action {
+                MailAction::Read(v) => change = Some(Change::Read(v)),
+                MailAction::Star(v) => change = Some(Change::Star(v)),
+                MailAction::Archive => role = Some("archive"),
+                MailAction::Restore => change = Some(Change::Move("INBOX".into())),
+                MailAction::Trash => change = Some(Change::Trash),
+                MailAction::Delete => delete = true,
+                MailAction::Junk => role = Some("junk"),
+                _ => return Err(Error::Invalid),
+            }
         }
         let mut undo = false;
         let mut resolve = None;
@@ -224,6 +242,7 @@ impl Organizer {
             self.since = self.viewing.map(|_| Instant::now());
         }
         if !delete
+            && role.is_none()
             && change.is_none()
             && self.confirm.is_empty()
             && let Some(since) = self.since
@@ -238,7 +257,7 @@ impl Organizer {
                 ui.request_repaint_after(delay.saturating_sub(since.elapsed()));
             }
         }
-        if ui.input().preedit.is_empty() && self.confirm.is_empty() {
+        if request.is_none() && ui.input().preedit.is_empty() && self.confirm.is_empty() {
             if ui.shortcut_pressed(Shortcut::command('q')) {
                 change = Some(Change::Read(true));
             }
@@ -246,50 +265,52 @@ impl Organizer {
                 change = Some(Change::Read(false));
             }
         }
-        ui.row()
-            .w_fill()
-            .items_center()
-            .px(12)
-            .gap(6)
-            .children(|ui| {
-                if ui
-                    .button(if self.expanded {
-                        "收起整理"
-                    } else {
-                        "整理"
-                    })
-                    .ghost()
-                    .small()
-                    .clicked()
-                {
-                    self.expanded = !self.expanded;
-                }
-                if ui.button("文件夹").small().ghost().clicked() {
-                    self.folder_panel = !self.folder_panel;
-                    if let Some(r) = record {
-                        self.account = r.account.clone();
-                        self.folder = r.folder.clone();
+        if self.expanded
+            || self.folder_panel
+            || self.selecting
+            || self.undo_until > now()
+            || !self.issues.is_empty()
+            || !self.summary.is_empty()
+        {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .px(12)
+                .gap(6)
+                .children(|ui| {
+                    if self.expanded && ui.button("收起整理").small().ghost().clicked() {
+                        self.expanded = false;
+                        self.selecting = false;
+                        self.keys.clear();
+                        self.anchor = None;
+                        self.summary.clear();
                     }
-                }
-                if record.is_some_and(|r| r.pending) {
-                    ui.text("待同步").text_sm().muted();
-                }
-                if self.selecting {
-                    ui.text(format!("已选 {} 封", self.keys.len())).text_sm();
-                }
-                if self.undo_until > now() && ui.button("撤销移至回收站").small().clicked() {
-                    undo = true;
-                }
-                if !self.issues.is_empty()
-                    && ui
-                        .button(format!("同步冲突 {}", self.issues.len()))
-                        .small()
-                        .clicked()
-                {
-                    self.conflicts = !self.conflicts;
-                }
-                ui.text(&self.summary).w_fill().truncate().text_sm().muted();
-            });
+                    if self.folder_panel && ui.button("收起文件夹").small().ghost().clicked() {
+                        self.folder_panel = false;
+                    }
+                    if self.selecting {
+                        ui.text(format!("已选 {} 封", self.keys.len())).text_sm();
+                    }
+                    if self.undo_until > now() && ui.button("撤销移至回收站").small().clicked()
+                    {
+                        undo = true;
+                    }
+                    if !self.issues.is_empty()
+                        && ui
+                            .button(format!("同步冲突 {}", self.issues.len()))
+                            .small()
+                            .clicked()
+                    {
+                        self.conflicts = !self.conflicts;
+                    }
+                    if !self.summary.is_empty() {
+                        ui.text(&self.summary).w_fill().truncate().text_sm().muted();
+                        if super::action(ui, cpui::IconName::Close, "关闭操作提示") {
+                            self.summary.clear();
+                        }
+                    }
+                });
+        }
         if self.folder_panel {
             changed |= self.folders(ui, store)?;
         }
@@ -450,7 +471,7 @@ impl Organizer {
             let keys = if self.selecting {
                 self.keys.iter().copied().collect()
             } else {
-                keyboard
+                request
                     .map(|(key, _)| key)
                     .or(key)
                     .into_iter()
@@ -549,11 +570,18 @@ impl Organizer {
                 count.1 += 1;
             }
         }
+        let automatic = request.is_none()
+            && !self.expanded
+            && matches!(change, Some(Change::Read(true)))
+            && counts.values().all(|(_, failed)| *failed == 0);
         self.summary = counts
             .iter()
             .map(|(name, (ok, failed))| format!("{name} 已受理 {ok} 封，失败 {failed} 封"))
             .collect::<Vec<_>>()
             .join(" · ");
+        if automatic {
+            self.summary.clear();
+        }
         if missing {
             self.folder_panel = true;
             self.summary.insert_str(0, "请先指定特殊文件夹 · ");

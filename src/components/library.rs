@@ -22,6 +22,7 @@ pub struct Library {
     pub advanced: bool,
     pub tags_open: bool,
     pub files_open: bool,
+    pub contact_files: bool,
     pub editing: Criteria,
     pub return_to: Option<(Option<i64>, (usize, f32))>,
     pub restore: bool,
