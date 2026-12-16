@@ -120,32 +120,69 @@ impl Settings {
             if w < 480.0 || h < 600.0 {
                 return;
             }
-            let visible = ui.monitors().iter().any(|m| {
-                let r = m.work_area;
-                x + w > r.x + 64.0
-                    && x < r.x + r.w - 64.0
-                    && y >= r.y - 16.0
-                    && y < r.y + r.h - 36.0
-            });
-            if !visible && let Some(main) = ui.monitors().iter().find(|m| m.primary) {
-                let r = main.work_area;
-                let size = (w.min(r.w), h.min(r.h));
-                let position = (r.x + (r.w - size.0) / 2.0, r.y + (r.h - size.1) / 2.0);
-                ui.set_window_position(position.0, position.1);
-                ui.set_window_size(size.0, size.1);
-                self.position = Some(position);
-                self.size = size;
-            } else {
-                self.position = Some((x, y));
-                self.size = (w, h);
+            let current = cpui::Rect::new(x, y, w, h);
+            let screens = ui.monitors().iter().map(|m| (m.work_area, m.primary));
+            let bounds = visible_bounds(current, screens);
+            if bounds != current {
+                ui.set_window_position(bounds.x, bounds.y);
+                ui.set_window_size(bounds.w, bounds.h);
             }
+            self.position = Some((bounds.x, bounds.y));
+            self.size = (bounds.w, bounds.h);
         }
     }
+}
+
+fn visible_bounds(
+    window: cpui::Rect,
+    screens: impl Iterator<Item = (cpui::Rect, bool)>,
+) -> cpui::Rect {
+    let mut main = None;
+    for (area, primary) in screens {
+        // Keep a draggable portion of the title bar within reach.
+        if window.x + window.w > area.x + 64.0
+            && window.x < area.x + area.w - 64.0
+            && window.y >= area.y - 16.0
+            && window.y < area.y + area.h - 36.0
+        {
+            return window;
+        }
+        if primary {
+            main = Some(area);
+        }
+    }
+    let Some(area) = main else {
+        return window;
+    };
+    let width = window.w.min(area.w);
+    let height = window.h.min(area.h);
+    cpui::Rect::new(
+        area.x + (area.w - width) / 2.0,
+        area.y + (area.h - height) / 2.0,
+        width,
+        height,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disconnecting_the_left_monitor_centers_the_window_on_the_primary_work_area() {
+        use cpui::Rect;
+        let main = (Rect::new(0., 40., 1920., 1040.), true);
+        let left = (Rect::new(-1600., 0., 1600., 900.), false);
+        let saved = Rect::new(-1400., 25., 1280., 800.);
+        assert_eq!(visible_bounds(saved, [main, left].into_iter()), saved);
+        assert_eq!(
+            visible_bounds(saved, [main].into_iter()),
+            Rect::new(320., 160., 1280., 800.),
+        );
+        let small = (Rect::new(40., 0., 1024., 720.), true);
+        assert_eq!(visible_bounds(saved, [small].into_iter()), small.0);
+        assert_eq!(visible_bounds(saved, std::iter::empty()), saved);
+    }
+
     #[test]
     fn settings_roundtrip_without_message_content() {
         let dir = tempfile::tempdir().unwrap();

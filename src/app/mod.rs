@@ -566,13 +566,15 @@ impl App for Posta {
         if let Some(path) = ui.file_dialog_result("eml").and_then(|v| v.first()) {
             self.load(path.clone());
         }
+        if self.desktop.is_some() {
+            self.settings.track(ui);
+        }
         if self.live_frame(ui) {
             return;
         }
         if self.inbox.is_some() {
             self.layout(ui);
             if self.desktop.is_some() {
-                self.settings.track(ui);
                 self.settings.nav = self.nav;
                 self.settings.list = self.list;
                 self.settings.collapsed = self.collapsed;
