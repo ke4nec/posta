@@ -3,7 +3,9 @@
 mod account;
 mod app;
 mod components;
+mod folders;
 mod mail;
+mod organize;
 mod outbox;
 mod platform;
 mod pop;

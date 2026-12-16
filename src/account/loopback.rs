@@ -169,6 +169,7 @@ fn imap_id_before_login_and_chinese_folder_sync() {
                 "LIST ",
                 "* LIST () \"/\" \"INBOX\"\r\n* LIST () \"/\" \"&U,BTFw-\"\r\n",
             ),
+            ("CAPABILITY", "* CAPABILITY IMAP4rev1 UIDPLUS\r\n"),
             ("EXAMINE ", "* 0 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n"),
             ("LOGOUT", "* BYE closing\r\n"),
         ] {
@@ -238,4 +239,101 @@ fn imap_idle_observes_exists_and_terminates_with_done() {
         .unwrap();
     assert_eq!(result, imap::extensions::idle::WaitOutcome::MailboxChanged);
     worker.join().unwrap();
+}
+
+#[test]
+fn moving_one_message_never_expunges_a_previously_deleted_neighbor() {
+    for mode in ["MOVE UIDPLUS", "UIDPLUS", "IMAP4rev1"] {
+        let (endpoint, server, acceptor) = fixture("localhost", false);
+        let worker = thread::spawn(move || {
+            let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+            stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+            command(
+                &mut stream,
+                "P3 CAPABILITY",
+                "* CAPABILITY IMAP4rev1\r\nP3 OK done\r\n",
+            );
+            let mut steps = vec![
+                ("LOGIN ", String::new(), ""),
+                (
+                    "CAPABILITY",
+                    format!("* CAPABILITY IMAP4rev1 {mode}\r\n"),
+                    "",
+                ),
+                (
+                    "SELECT ",
+                    "* 2 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n* 2 FETCH (UID 13 FLAGS (\\Deleted))\r\n".into(),
+                    "",
+                ),
+                ("UID SEARCH UID 12\r\n", "* SEARCH 12\r\n".into(), ""),
+            ];
+            match mode {
+                "MOVE UIDPLUS" => steps.push((
+                    "UID MOVE 12 \"Archive\"\r\n",
+                    "* 1 EXPUNGE\r\n".into(),
+                    "[COPYUID 7 12 99] ",
+                )),
+                "UIDPLUS" => {
+                    steps.push((
+                        "UID COPY 12 \"Archive\"\r\n",
+                        String::new(),
+                        "[COPYUID 7 12 99] ",
+                    ));
+                    steps.push((
+                        "UID STORE 12 +FLAGS (\\Deleted)\r\n",
+                        "* 1 FETCH (UID 12 FLAGS (\\Deleted))\r\n".into(),
+                        "",
+                    ));
+                    steps.push(("UID EXPUNGE 12\r\n", "* 1 EXPUNGE\r\n".into(), ""));
+                }
+                _ => {}
+            }
+            if mode != "IMAP4rev1" {
+                steps.push(("UID SEARCH UID 12\r\n", "* SEARCH\r\n".into(), ""));
+            }
+            for (expected, response, code) in steps {
+                let mut line = String::new();
+                stream.read_line(&mut line).unwrap();
+                let (tag, cmd) = line.split_once(' ').unwrap();
+                assert!(cmd.starts_with(expected), "expected {expected}");
+                write!(stream.get_mut(), "{response}{tag} OK {code}done\r\n").unwrap();
+            }
+            let mut trailing = String::new();
+            let _ = stream.read_line(&mut trailing);
+            assert!(trailing.is_empty());
+        });
+        let mut account = Account::preset("me@example.org");
+        account.incoming = endpoint;
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        for (folder, generation) in [("INBOX", 9), ("Archive", 7)] {
+            store
+                .0
+                .execute(
+                    "INSERT INTO folders VALUES(?1,?2,?3)",
+                    rusqlite::params![account.id, folder, generation],
+                )
+                .unwrap();
+        }
+        for uid in [12, 13] {
+            store.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+                VALUES(?1,'INBOX',9,?2,100,'A','a@example.org','same','',1,0,0)",rusqlite::params![account.id,uid]).unwrap();
+        }
+        store
+            .change(1, crate::organize::Change::Move("Archive".into()))
+            .unwrap();
+        store.replay(&account, "test").unwrap();
+        worker.join().unwrap();
+        let records = store.index().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records.iter().find(|r| r.key == 2).unwrap().folder, "INBOX");
+        if mode == "IMAP4rev1" {
+            assert_eq!(store.issues().unwrap()[0].2, "copy_only");
+        } else {
+            assert_eq!(
+                records.iter().find(|r| r.key == 1).unwrap().folder,
+                "Archive"
+            );
+        }
+    }
 }

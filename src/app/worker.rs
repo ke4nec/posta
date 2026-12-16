@@ -30,6 +30,7 @@ pub(super) struct Worker {
     pub notification: Option<(i64, usize, String)>,
     pub high_water: Option<(i64, i64)>,
     idle: Option<std::net::TcpStream>,
+    refresh_after_sync: bool,
 }
 
 impl Drop for Worker {
@@ -69,10 +70,15 @@ impl Worker {
             notification: None,
             high_water: None,
             idle: None,
+            refresh_after_sync: false,
         }
     }
 
     pub fn refresh(&mut self) {
+        if self.sync.is_some() && self.idle.is_none() {
+            self.refresh_after_sync = true;
+            return;
+        }
         self.stop();
         self.next_sync = 0;
         self.next_send = 0;
@@ -121,8 +127,12 @@ impl Worker {
                     }
                 }
             }
-            if done {
+            if done || (self.refresh_after_sync && self.idle.is_some()) {
                 self.stop();
+                if self.refresh_after_sync {
+                    self.next_sync = 0;
+                    self.refresh_after_sync = false;
+                }
             }
         }
         if let Some(rx) = &self.sending
@@ -143,7 +153,9 @@ impl Worker {
         }
         if account.paused {
             self.status = "已暂停";
-            self.stop();
+            if self.idle.is_some() {
+                self.stop();
+            }
             return Ok(changed);
         }
         let Some(secret) = self.secret.as_ref() else {
@@ -180,6 +192,10 @@ impl Worker {
 
 fn receive(root: &Path, account: &Account, password: &str, tx: &Sender<Event>) -> Result<()> {
     let mut db = Store::open(root)?;
+    db.replay(account, password)?;
+    if !account.pop {
+        db.process_folders(account, password)?;
+    }
     let update = || tx.send(Event::Index).is_ok();
     if account.pop {
         db.sync_pop(account, password, update)?;

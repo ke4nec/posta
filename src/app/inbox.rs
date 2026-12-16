@@ -185,7 +185,7 @@ impl Inbox {
                 let inside = match self.folder {
                     Folder::Inbox => r.folder == "INBOX",
                     Folder::Account(account) => h.account == account && r.folder == "INBOX",
-                    Folder::Starred => h.starred,
+                    Folder::Starred => h.starred && !r.junk && !r.trash,
                     Folder::Server(i) => self.folders.get(i).is_some_and(|(account, name)| {
                         *account == r.account && *name == crate::sync::decode_folder(&r.folder)
                     }),

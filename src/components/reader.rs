@@ -21,6 +21,7 @@ pub struct Reader {
     jump_to_hit: bool,
     pub zoom: i32,
     remote: RemoteImages,
+    pub block_remote: bool,
     quoted: bool,
     plain: bool,
     destination: Option<Url>,
@@ -526,6 +527,10 @@ impl Reader {
                                         }
                                     }
                                     Image::Remote(url) => {
+                                        if self.block_remote {
+                                            ui.text("垃圾邮件已拦截远程图片").muted();
+                                            continue;
+                                        }
                                         if let Some(bitmap) = self.remote.loaded.get(url) {
                                             let (w, h) = bitmap.size();
                                             let display = ui.available_width().min(w as f32);

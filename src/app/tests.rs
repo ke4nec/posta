@@ -279,6 +279,29 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     assert!(h.app.live.as_ref().unwrap().body.is_some());
     capture(&h, "offline");
+    h.click(Role::Button, "整理");
+    h.settle();
+    capture(&h, "organize");
+    h.app
+        .live
+        .as_ref()
+        .unwrap()
+        .store
+        .0
+        .execute("INSERT INTO capabilities VALUES(?1,1)", [&profile.id])
+        .unwrap();
+    h.settle();
+    h.click(Role::Button, "永久删除");
+    h.settle();
+    capture(&h, "delete-confirm");
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert_eq!(h.app.live.as_ref().unwrap().store.index().unwrap().len(), 1);
+    h.click(Role::Button, "未读");
+    h.settle();
+    assert!(h.app.live.as_ref().unwrap().store.index().unwrap()[0].unread);
+    h.click(Role::Button, "收起整理");
+    h.settle();
     h.click(Role::Button, zh::REPLY);
     h.settle();
     assert_eq!(h.app.editor.as_ref().unwrap().from, profile.email);

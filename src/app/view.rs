@@ -214,6 +214,9 @@ impl Posta {
             if inbox.folder != previous {
                 if let Some(live) = &mut self.live {
                     live.queue = None;
+                    live.actions.keys.clear();
+                    live.actions.selecting = false;
+                    live.actions.anchor = None;
                     if let Some(editor) = &mut self.editor {
                         editor.save(&mut live.store);
                     }
@@ -388,6 +391,7 @@ impl Posta {
                 });
             }
             self.buffers(ui);
+            self.organize(ui);
             if self.queue_view(ui) {
                 return;
             }
@@ -505,7 +509,13 @@ impl Posta {
                         attachment,
                         account: h.account,
                         label: &inbox.labels[h.account],
-                        selected: inbox.selected == Some(id) && self.local.is_none(),
+                        selected: if let Some(live) = &self.live
+                            && live.actions.selecting
+                        {
+                            live.actions.keys.contains(&inbox.records[h.sample].key)
+                        } else {
+                            inbox.selected == Some(id) && self.local.is_none()
+                        },
                         unread: h.unread,
                         starred: h.starred,
                         compact: self.compact,
@@ -527,7 +537,30 @@ impl Posta {
                     if ui.key_pressed_on(&hit, Key::Up) {
                         move_to = Some(row.saturating_sub(1));
                     }
-                    if ui.key_pressed_on(&hit, Key::Space) {
+                    if hit.focused()
+                        && ui.input().preedit.is_empty()
+                        && let Some(live) = &mut self.live
+                    {
+                        if ui.key_pressed_on(&hit, Key::Delete) {
+                            live.actions.keyboard = Some((
+                                inbox.records[h.sample].key,
+                                ui.input().shift || inbox.records[h.sample].trash,
+                            ));
+                            ui.request_repaint();
+                        }
+                        if ui.shortcut_pressed(cpui::Shortcut::command('a')) {
+                            live.actions.selecting = true;
+                            live.actions.expanded = true;
+                            live.actions.keys = inbox
+                                .visible
+                                .iter()
+                                .map(|i| inbox.records[inbox.headers[*i].sample].key)
+                                .collect();
+                        }
+                    }
+                    if ui.key_pressed_on(&hit, Key::Space)
+                        && !self.live.as_ref().is_some_and(|l| l.actions.selecting)
+                    {
                         toggle = Some(id);
                     }
                 });
@@ -546,7 +579,22 @@ impl Posta {
             } else {
                 self.top = ui.top_row(&list);
             }
-            if let Some(id) = toggle {
+            if let Some(id) = toggle
+                && let Some(live) = &mut self.live
+            {
+                let header = &inbox.headers[id];
+                let key = inbox.records[header.sample].key;
+                match live
+                    .store
+                    .change(key, crate::organize::Change::Star(!header.starred))
+                {
+                    Ok(()) => {
+                        live.reload = true;
+                        live.refresh();
+                    }
+                    Err(error) => self.message = Some(error.message()),
+                }
+            } else if let Some(id) = toggle {
                 inbox.headers[id].starred = !inbox.headers[id].starred;
                 if inbox.folder == Folder::Starred {
                     let previous = inbox.selected;
@@ -555,6 +603,47 @@ impl Posta {
                         self.reader = Reader::new(self.settings.zoom);
                     }
                 }
+            }
+            if let Some(id) = select
+                && let Some(live) = &mut self.live
+                && (live.actions.selecting || ui.input().shift || ui.input().command)
+            {
+                let actions = &mut live.actions;
+                let key = inbox.records[inbox.headers[id].sample].key;
+                actions.selecting = true;
+                actions.expanded = true;
+                if ui.input().shift {
+                    let anchor = actions.anchor.or_else(|| inbox.key()).unwrap_or(key);
+                    actions.anchor = Some(anchor);
+                    let position = |key| {
+                        inbox
+                            .visible
+                            .iter()
+                            .position(|i| inbox.records[inbox.headers[*i].sample].key == key)
+                    };
+                    if let (Some(a), Some(b)) = (position(anchor), position(key)) {
+                        if !ui.input().command {
+                            actions.keys.clear();
+                        }
+                        actions.keys.extend(
+                            inbox.visible[a.min(b)..=a.max(b)]
+                                .iter()
+                                .map(|i| inbox.records[inbox.headers[*i].sample].key),
+                        );
+                    }
+                } else {
+                    if ui.input().command
+                        && actions.keys.is_empty()
+                        && let Some(previous) = inbox.key()
+                    {
+                        actions.keys.insert(previous);
+                    }
+                    actions.anchor = Some(key);
+                    if !actions.keys.insert(key) {
+                        actions.keys.remove(&key);
+                    }
+                }
+                return;
             }
             if let Some(id) = select {
                 inbox.selected = Some(id);
@@ -612,6 +701,11 @@ impl Posta {
                 inbox.labels[h.account].as_str(),
             )
         });
+        self.reader.block_remote = self.local.is_none()
+            && inbox
+                .selected
+                .and_then(|i| inbox.records.get(inbox.headers[i].sample))
+                .is_some_and(|r| r.junk);
         let command = ui.column().fill().children(|ui| {
             ui.key((inbox.selected, self.local.is_some()), |ui| {
                 self.reader.show(ui, &self.art, mail, origin, narrow)

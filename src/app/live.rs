@@ -31,6 +31,8 @@ pub(super) struct Live {
     next_check: i64,
     pub status: &'static str,
     pub exit: bool,
+    pub reload: bool,
+    pub actions: crate::components::organizer::Organizer,
     pub loaded: Option<i64>,
     pub body: Option<mail::Letter>,
     pub body_error: Option<Error>,
@@ -60,6 +62,8 @@ impl Live {
             next_check: 0,
             status: "本地邮件",
             exit: false,
+            reload: false,
+            actions: Default::default(),
             loaded: None,
             body: None,
             body_error: None,
@@ -160,13 +164,19 @@ impl Live {
     }
 
     fn poll(&mut self, ui: &mut Ui<'_>, desktop: Option<&mut platform::Desktop>) -> Result<bool> {
-        let mut reload = false;
+        let mut reload = std::mem::take(&mut self.reload);
         let stamp = now();
         ui.request_repaint_after(Duration::from_millis(450));
         if stamp < self.next_check {
-            return Ok(false);
+            return Ok(reload);
         }
         self.next_check = stamp + 1;
+        reload |= self.store.local_trash()?;
+        self.actions.issues = self.store.issues()?;
+        if self.actions.undo_until != 0 && stamp >= self.actions.undo_until {
+            self.actions.undo_until = 0;
+            self.refresh();
+        }
         self.entries = self.store.entries()?;
         let mut desktop = desktop;
         for account in &self.accounts {
@@ -334,6 +344,52 @@ impl Posta {
             );
         }
         false
+    }
+
+    pub(super) fn organize(&mut self, ui: &mut Ui<'_>) {
+        let (Some(live), Some(inbox)) = (&mut self.live, &mut self.inbox) else {
+            return;
+        };
+        if self.local.is_some() || live.queue.is_some() || live.accounts.is_empty() {
+            return;
+        }
+        let selected = inbox
+            .selected
+            .and_then(|i| inbox.headers.get(i))
+            .and_then(|h| inbox.records.get(h.sample));
+        let visible = if live.actions.selecting {
+            inbox
+                .visible
+                .iter()
+                .map(|i| inbox.records[inbox.headers[*i].sample].key)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if live.actions.selecting {
+            let valid: std::collections::HashSet<_> = visible.iter().copied().collect();
+            live.actions.keys.retain(|key| valid.contains(key));
+        }
+        let rendered = self.editor.as_ref().is_none_or(|e| e.collapsed)
+            && live.body.is_some()
+            && live.loaded == inbox.key()
+            && (ui.window_size().0 >= 760. || self.reading);
+        let result = live.actions.show(
+            ui,
+            &mut live.store,
+            selected,
+            &visible,
+            rendered,
+            &mut self.settings.auto_read,
+        );
+        match result {
+            Ok(true) => {
+                live.reload = true;
+                live.refresh();
+            }
+            Err(error) => self.message = Some(error.message()),
+            _ => {}
+        }
     }
 
     pub(super) fn queue_view(&mut self, ui: &mut Ui<'_>) -> bool {

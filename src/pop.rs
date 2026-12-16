@@ -183,9 +183,23 @@ impl Store {
             return Ok(());
         }
         let uid = tx.last_insert_rowid();
+        for (role, name) in [
+            ("archive", "归档"),
+            ("trash", "回收站"),
+            ("junk", "垃圾邮件"),
+        ] {
+            tx.execute(
+                "INSERT OR IGNORE INTO folders VALUES(?1,?2,0)",
+                params![id, name],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO roles VALUES(?1,?2,?3)",
+                params![id, role, name],
+            )?;
+        }
         tx.execute("INSERT OR IGNORE INTO folders VALUES(?1,'INBOX',0)", [id])?;
-        tx.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
-            VALUES(?1,'INBOX',0,?2,?3,?4,?5,?6,?7,1,0,?8,?9)",params![id,uid,stamp,name,address,
+        tx.execute("INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+            VALUES((SELECT value+1 FROM message_sequence),?1,'INBOX',0,?2,?3,?4,?5,?6,?7,1,0,?8,?9)",params![id,uid,stamp,name,address,
             mail.subject().unwrap_or(crate::zh::UNTITLED),preview,mail.attachment_count()!=0,raw])?;
         tx.commit()?;
         Ok(())

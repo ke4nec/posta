@@ -36,6 +36,7 @@ pub struct Settings {
     pub compact: bool,
     pub mode: Mode,
     pub zoom: i32,
+    pub auto_read: u8,
 }
 
 impl Default for Settings {
@@ -50,6 +51,7 @@ impl Default for Settings {
             compact: false,
             mode: Mode::System,
             zoom: 0,
+            auto_read: 2,
         }
     }
 }

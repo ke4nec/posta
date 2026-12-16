@@ -256,8 +256,24 @@ impl Store {
                 subject TEXT NOT NULL, preview TEXT NOT NULL, unread INTEGER NOT NULL, starred INTEGER NOT NULL,
                 attachment INTEGER NOT NULL, body BLOB, UNIQUE(account,folder,validity,uid)
             );
+            CREATE TABLE IF NOT EXISTS message_sequence(value INTEGER NOT NULL);
+            INSERT INTO message_sequence SELECT coalesce((SELECT max(key) FROM messages),0) WHERE NOT EXISTS(SELECT 1 FROM message_sequence);
+            CREATE TRIGGER IF NOT EXISTS advance_message_key AFTER INSERT ON messages BEGIN
+                UPDATE message_sequence SET value=max(value,NEW.key);
+            END;
             CREATE INDEX IF NOT EXISTS recent ON messages(account,folder,stamp DESC);
             CREATE TABLE IF NOT EXISTS folders(account TEXT, name TEXT, validity INTEGER, PRIMARY KEY(account,name));
+            CREATE TABLE IF NOT EXISTS capabilities(account TEXT PRIMARY KEY,precise INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS folder_ops(account TEXT PRIMARY KEY,folder TEXT,validity INTEGER,operation TEXT,target TEXT,state TEXT);
+            CREATE TABLE IF NOT EXISTS rights(account TEXT,folder TEXT,validity INTEGER,kind TEXT, PRIMARY KEY(account,folder,validity,kind));
+            CREATE TABLE IF NOT EXISTS roles(account TEXT,role TEXT,name TEXT,PRIMARY KEY(account,role));
+            CREATE TABLE IF NOT EXISTS actions(
+                id INTEGER PRIMARY KEY, message INTEGER NOT NULL, account TEXT NOT NULL, folder TEXT NOT NULL,
+                validity INTEGER NOT NULL, uid INTEGER NOT NULL, subject TEXT NOT NULL, kind TEXT NOT NULL,
+                target TEXT NOT NULL, phase TEXT NOT NULL, due INTEGER NOT NULL, dest_validity INTEGER, dest_uid INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS by_message ON actions(message,kind);
+            CREATE INDEX IF NOT EXISTS pending_actions ON actions(account,phase,due);
             CREATE TABLE IF NOT EXISTS pop_ids(
                 id INTEGER PRIMARY KEY, account TEXT NOT NULL, uidl TEXT NOT NULL, UNIQUE(account,uidl)
             );
@@ -285,6 +301,10 @@ impl Store {
         self.0.execute_batch(
             "
             BEGIN IMMEDIATE;
+            UPDATE actions SET phase='conflict' WHERE phase='transferring';
+            UPDATE folder_ops SET state='failed' WHERE state='running';
+            DELETE FROM actions WHERE phase='preview';
+            DELETE FROM folder_ops WHERE state IN ('preview','scan');
             UPDATE recipients SET state='unknown' WHERE state='finishing';
             UPDATE recipients SET state='queued' WHERE state='sending';
             UPDATE letters SET hold_until=-1 WHERE hold_until IS NOT NULL;

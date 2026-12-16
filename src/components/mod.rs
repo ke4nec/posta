@@ -1,4 +1,5 @@
 pub mod editor;
+pub mod organizer;
 pub mod queue;
 pub mod reader;
 mod recipients;

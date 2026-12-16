@@ -1,0 +1,566 @@
+use crate::{
+    organize::{Change, Location},
+    outbox::{Error, Result, Store, now},
+    sync::{Record, decode_folder},
+};
+use cpui::{Shortcut, Ui};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub struct Organizer {
+    pub selecting: bool,
+    pub keys: HashSet<i64>,
+    pub undo_until: i64,
+    pub issues: Vec<(i64, String, String)>,
+    pub expanded: bool,
+    pub anchor: Option<i64>,
+    pub keyboard: Option<(i64, bool)>,
+    folder_panel: bool,
+    account: String,
+    folder: String,
+    name: String,
+    conflicts: bool,
+    confirm: Vec<(i64, Location)>,
+    viewing: Option<i64>,
+    since: Option<Instant>,
+    pub summary: String,
+}
+
+impl Organizer {
+    fn folders(&mut self, ui: &mut Ui<'_>, store: &mut Store) -> Result<bool> {
+        let profiles = crate::account::Account::load(store)?;
+        let folders = store.folders()?;
+        let mut request = None;
+        let mut confirmation = None;
+        let mut map = None;
+        if self.account.is_empty()
+            && let Some(first) = profiles.first()
+        {
+            self.account = first.id.clone();
+        }
+        ui.row().w_fill().px(12).gap(5).children(|ui| {
+            for p in &profiles {
+                if ui.button(&p.label).ghost().small().clicked() {
+                    self.account = p.id.clone();
+                    self.folder.clear();
+                    self.name.clear();
+                }
+            }
+        });
+        let Some(profile) = profiles.iter().find(|p| p.id == self.account) else {
+            return Ok(false);
+        };
+        let account = &self.account;
+        let precise = store.precise(account)?;
+        if let Some(task) = store.folder_task(account)? {
+            ui.row()
+                .w_fill()
+                .px(12)
+                .gap(6)
+                .items_center()
+                .children(|ui| {
+                    ui.text(format!(
+                        "{} · {}",
+                        profile.label,
+                        decode_folder(&task.folder)
+                    ))
+                    .truncate();
+                    match task.state.as_str() {
+                        "preview" => {
+                            let suffix = if task.operation == "remove" {
+                                " 并移除文件夹"
+                            } else {
+                                ""
+                            };
+                            ui.text(format!("永久删除 {} 封{suffix}？", task.count))
+                                .text_sm();
+                            if ui.button("取消").small().clicked() {
+                                confirmation = Some(false);
+                            }
+                            if ui.button("核对并删除").small().danger().clicked() {
+                                ui.open_dialog("clear-folder");
+                            }
+                            if ui
+                                .alert_dialog(
+                                    "clear-folder",
+                                    format!("永久删除 {} 封{suffix}？", task.count),
+                                )
+                                .description(format!(
+                                    "{} · {}",
+                                    profile.label,
+                                    decode_folder(&task.folder)
+                                ))
+                                .cancel("取消")
+                                .confirm("永久删除")
+                                .danger()
+                                .confirmed()
+                            {
+                                confirmation = Some(true);
+                            }
+                        }
+                        "failed" => {
+                            ui.text("操作中断，请同步后核对").text_sm();
+                            if ui.button("知道了").small().clicked() {
+                                confirmation = Some(false);
+                            }
+                        }
+                        _ => {
+                            ui.text("正在核对文件夹…").text_sm();
+                        }
+                    }
+                });
+            if let Some(accept) = confirmation {
+                store.confirm_folder(account, accept)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        ui.scroll().w_fill().max_h(86).px(12).children(|ui| {
+            for (a, name) in &folders {
+                if a == account && ui.button(decode_folder(name)).small().ghost().clicked() {
+                    self.folder = name.clone();
+                }
+            }
+        });
+        let folder = &self.folder;
+        let selected = !folder.is_empty() && folder != "INBOX";
+        let custom = selected && !store.special(account, folder)?;
+        let clearable = ["junk", "trash"]
+            .iter()
+            .any(|r| store.role(account, r).is_ok_and(|n| n == *folder));
+        ui.row()
+            .w_fill()
+            .px(12)
+            .gap(6)
+            .items_center()
+            .children(|ui| {
+                ui.text(format!("{} · {}", profile.label, decode_folder(folder)))
+                    .truncate()
+                    .text_sm();
+                if !profile.pop {
+                    ui.text_input(&mut self.name)
+                        .placeholder("文件夹名称")
+                        .w_fill();
+                    if ui.button("新建").small().clicked() {
+                        request = Some("create");
+                    }
+                    if custom {
+                        if ui.button("重命名").small().clicked() {
+                            request = Some("rename");
+                        }
+                        if ui.button("删除文件夹").small().disabled(!precise).clicked() {
+                            request = Some("remove");
+                        }
+                    }
+                }
+                if clearable && ui.button("清空").small().disabled(!precise).clicked() {
+                    request = Some("clear");
+                }
+            });
+        if !precise {
+            ui.text("服务器缺少精确清除能力，已停用永久删除和清空")
+                .text_sm()
+                .muted();
+        }
+        if custom {
+            ui.row().w_fill().px(12).gap(6).children(|ui| {
+                for (role, label) in [
+                    ("trash", "回收站"),
+                    ("archive", "归档"),
+                    ("junk", "垃圾邮件"),
+                    ("drafts", "草稿"),
+                    ("sent", "已发送"),
+                ] {
+                    if store.role(account, role).is_err()
+                        && ui.button(format!("设为{label}")).small().clicked()
+                    {
+                        map = Some(role);
+                    }
+                }
+            });
+        }
+        if let Some(role) = map {
+            store.map_role(account, folder, role)?;
+            return Ok(true);
+        }
+        if let Some(operation) = request {
+            store.request_folder(account, folder, operation, &self.name)?;
+            self.name.clear();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        store: &mut Store,
+        record: Option<&Record>,
+        visible: &[i64],
+        rendered: bool,
+        auto: &mut u8,
+    ) -> Result<bool> {
+        let mut changed = false;
+        let mut change = None;
+        let mut role = None;
+        let keyboard = self.keyboard.take();
+        let mut delete = keyboard.is_some_and(|(_, permanent)| permanent);
+        if matches!(keyboard, Some((_, false))) {
+            change = Some(Change::Trash);
+        }
+        let mut undo = false;
+        let mut resolve = None;
+        let mut redo = None;
+        let key = record.map(|r| r.key);
+        if self.viewing != key || !rendered || self.selecting {
+            self.viewing = if rendered && !self.selecting {
+                key
+            } else {
+                None
+            };
+            self.since = self.viewing.map(|_| Instant::now());
+        }
+        if !delete
+            && change.is_none()
+            && self.confirm.is_empty()
+            && let Some(since) = self.since
+            && *auto != 255
+            && record.is_some_and(|r| r.unread)
+        {
+            let delay = Duration::from_secs(u64::from(*auto));
+            if since.elapsed() >= delay {
+                change = Some(Change::Read(true));
+                self.since = None;
+            } else {
+                ui.request_repaint_after(delay.saturating_sub(since.elapsed()));
+            }
+        }
+        if ui.input().preedit.is_empty() && self.confirm.is_empty() {
+            if ui.shortcut_pressed(Shortcut::command('q')) {
+                change = Some(Change::Read(true));
+            }
+            if ui.shortcut_pressed(Shortcut::command('u')) {
+                change = Some(Change::Read(false));
+            }
+        }
+        ui.row()
+            .w_fill()
+            .items_center()
+            .px(12)
+            .gap(6)
+            .children(|ui| {
+                if ui
+                    .button(if self.expanded {
+                        "收起整理"
+                    } else {
+                        "整理"
+                    })
+                    .ghost()
+                    .small()
+                    .clicked()
+                {
+                    self.expanded = !self.expanded;
+                }
+                if ui.button("文件夹").small().ghost().clicked() {
+                    self.folder_panel = !self.folder_panel;
+                    if let Some(r) = record {
+                        self.account = r.account.clone();
+                        self.folder = r.folder.clone();
+                    }
+                }
+                if record.is_some_and(|r| r.pending) {
+                    ui.text("待同步").text_sm().muted();
+                }
+                if self.selecting {
+                    ui.text(format!("已选 {} 封", self.keys.len())).text_sm();
+                }
+                if self.undo_until > now() && ui.button("撤销移至回收站").small().clicked() {
+                    undo = true;
+                }
+                if !self.issues.is_empty()
+                    && ui
+                        .button(format!("同步冲突 {}", self.issues.len()))
+                        .small()
+                        .clicked()
+                {
+                    self.conflicts = !self.conflicts;
+                }
+                ui.text(&self.summary).w_fill().truncate().text_sm().muted();
+            });
+        if self.folder_panel {
+            changed |= self.folders(ui, store)?;
+        }
+        if self.conflicts {
+            ui.scroll().w_fill().max_h(126).px(12).children(|ui| {
+                for (id, subject, phase) in &self.issues {
+                    ui.row().w_fill().gap(5).items_center().children(|ui| {
+                        ui.text(subject).w_fill().truncate();
+                        ui.text(match phase.as_str() {
+                            "copy_only" => "服务器仅支持复制",
+                            "unsupported" => "服务器无法精确删除",
+                            "unmapped" => "已移动，目标位置待核对",
+                            "copied" => "已复制，原件待处理",
+                            _ => "原信或操作结果待核对",
+                        })
+                        .text_sm();
+                        if phase == "copy_only" && ui.button("仅复制，保留原件").small().clicked()
+                        {
+                            resolve = Some((*id, true));
+                        }
+                        if phase == "conflict"
+                            && let Some(key) = key
+                            && ui.button("对选中邮件重做标记").small().clicked()
+                        {
+                            redo = Some((*id, key));
+                        }
+                        if phase != "copied" && ui.button("忽略").small().clicked() {
+                            resolve = Some((*id, false));
+                        }
+                    });
+                }
+            });
+        }
+        if self.expanded {
+            let mut accounts = HashSet::new();
+            if self.selecting {
+                for key in &self.keys {
+                    accounts.insert(store.locate(*key)?.account);
+                }
+            } else if let Some(r) = record {
+                accounts.insert(r.account.clone());
+            }
+            let mut precise = !accounts.is_empty();
+            for account in &accounts {
+                precise &= store.precise(account)?;
+            }
+            ui.column().w_fill().px(12).pb(6).gap(4).children(|ui| {
+                if accounts.len() > 1 {
+                    ui.text("跨账户选择仅支持移入各自的系统文件夹")
+                        .text_sm()
+                        .muted();
+                }
+                if !accounts.is_empty() && !precise {
+                    ui.text("服务器未提供精确清除能力，无法永久删除")
+                        .text_sm()
+                        .muted();
+                }
+                ui.row().w_fill().gap(5).children(|ui| {
+                    if ui
+                        .button(if self.selecting {
+                            "退出多选"
+                        } else {
+                            "多选"
+                        })
+                        .small()
+                        .clicked()
+                    {
+                        self.selecting = !self.selecting;
+                        self.keys.clear();
+                    }
+                    if self.selecting && ui.button("全选").small().clicked() {
+                        self.keys.extend(visible);
+                    }
+                    for (label, action) in [
+                        ("已读", Change::Read(true)),
+                        ("未读", Change::Read(false)),
+                        ("加星", Change::Star(true)),
+                        ("取消星标", Change::Star(false)),
+                    ] {
+                        if ui.button(label).small().clicked() {
+                            change = Some(action);
+                        }
+                    }
+                });
+                ui.row().w_fill().gap(5).children(|ui| {
+                    if ui.button("归档").small().clicked() {
+                        role = Some("archive");
+                    }
+                    if record.is_some_and(|r| r.junk || r.trash) {
+                        if ui.button("移回收件箱").small().clicked() {
+                            change = Some(Change::Move("INBOX".into()));
+                        }
+                    } else if ui.button("垃圾邮件").small().clicked() {
+                        role = Some("junk");
+                    }
+                    if !record.is_some_and(|r| r.trash) && ui.button("移至回收站").small().clicked()
+                    {
+                        change = Some(Change::Trash);
+                    }
+                    if ui
+                        .button("永久删除")
+                        .small()
+                        .danger()
+                        .disabled(!precise)
+                        .clicked()
+                    {
+                        delete = true;
+                    }
+                });
+                ui.row().w_fill().gap(6).items_center().children(|ui| {
+                    ui.text("自动已读").text_sm();
+                    ui.segmented(auto).small().children(|s| {
+                        s.item(255, "关闭");
+                        s.item(0, "立即");
+                        s.item(2, "2 秒");
+                    });
+                });
+            });
+            if let Some(r) = record
+                && accounts.len() == 1
+                && accounts.contains(&r.account)
+            {
+                let folders = store.folders()?;
+                ui.scroll().w_fill().px(12).max_h(76).children(|ui| {
+                    for (account, folder) in folders {
+                        if account == r.account
+                            && folder != r.folder
+                            && ui
+                                .button(format!("移至 {}", decode_folder(&folder)))
+                                .small()
+                                .ghost()
+                                .clicked()
+                        {
+                            change = Some(Change::Move(folder));
+                        }
+                    }
+                });
+            }
+        }
+        if let Some((id, key)) = redo {
+            store.reapply(id, key)?;
+            changed = true;
+        }
+        if let Some((id, copy)) = resolve {
+            store.resolve(id, copy)?;
+            changed = true;
+        }
+        if undo {
+            store.undo_trash()?;
+            self.undo_until = 0;
+            changed = true;
+        }
+        if change.is_none() && role.is_none() && !delete && self.confirm.is_empty() {
+            return Ok(changed);
+        }
+        let mut targets = Vec::new();
+        if self.confirm.is_empty() {
+            let keys = if self.selecting {
+                self.keys.iter().copied().collect()
+            } else {
+                keyboard
+                    .map(|(key, _)| key)
+                    .or(key)
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            };
+            for key in keys {
+                let location = store.locate(key)?;
+                if delete && !store.precise(&location.account)? {
+                    self.summary = "服务器不支持精确清除".into();
+                    return Ok(changed);
+                }
+                targets.push((key, location));
+            }
+            if delete {
+                self.confirm = std::mem::take(&mut targets);
+                if !self.confirm.is_empty() {
+                    ui.open_dialog("delete-mail");
+                }
+            }
+        }
+        if !self.confirm.is_empty() {
+            let mut names = Vec::new();
+            for profile in crate::account::Account::load(store)? {
+                let count = self
+                    .confirm
+                    .iter()
+                    .filter(|(_, a)| a.account == profile.id)
+                    .count();
+                if count > 0 {
+                    names.push(format!("{} {count} 封", profile.label));
+                }
+            }
+            if ui
+                .alert_dialog("delete-mail", "永久删除所选邮件？")
+                .description(names.join("、"))
+                .cancel("取消")
+                .confirm("永久删除")
+                .danger()
+                .confirmed()
+            {
+                targets = std::mem::take(&mut self.confirm);
+                delete = true;
+            } else if !ui.is_dialog_open("delete-mail") {
+                self.confirm.clear();
+            }
+        }
+        if targets.is_empty() {
+            return Ok(changed);
+        }
+        if matches!(change, Some(Change::Move(_)))
+            && targets.iter().any(|t| t.1.account != targets[0].1.account)
+        {
+            return Err(Error::Invalid);
+        }
+        if matches!(change, Some(Change::Read(_))) {
+            self.since = None;
+        }
+        if matches!(change, Some(Change::Trash)) {
+            self.undo_until = now() + 8;
+        }
+        let mut counts = std::collections::BTreeMap::<String, (usize, usize)>::new();
+        let profiles = crate::account::Account::load(store)?;
+        let mut missing = false;
+        for (key, location) in targets {
+            let account = &location.account;
+            let label = profiles
+                .iter()
+                .find(|p| p.id == *account)
+                .map(|p| p.label.clone())
+                .unwrap_or_else(|| account.clone());
+            let count = counts.entry(label).or_default();
+            let action = if delete {
+                Change::Delete(location)
+            } else if let Some(role) = role {
+                match store.role(account, role) {
+                    Ok(name) => Change::Move(name),
+                    Err(_) => {
+                        missing = true;
+                        count.1 += 1;
+                        continue;
+                    }
+                }
+            } else {
+                change.clone().ok_or(Error::Invalid)?
+            };
+            if matches!(action, Change::Trash)
+                && store.role(&store.locate(key)?.account, "trash").is_err()
+            {
+                missing = true;
+                count.1 += 1;
+                continue;
+            }
+            if store.change(key, action).is_ok() {
+                count.0 += 1;
+            } else {
+                count.1 += 1;
+            }
+        }
+        self.summary = counts
+            .iter()
+            .map(|(name, (ok, failed))| format!("{name} 已受理 {ok} 封，失败 {failed} 封"))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        if missing {
+            self.folder_panel = true;
+            self.summary.insert_str(0, "请先指定特殊文件夹 · ");
+        }
+        self.keys.clear();
+        self.selecting = false;
+        self.anchor = None;
+        Ok(true)
+    }
+}

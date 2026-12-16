@@ -19,6 +19,9 @@ pub struct Record {
     pub unread: bool,
     pub starred: bool,
     pub attachment: bool,
+    pub pending: bool,
+    pub junk: bool,
+    pub trash: bool,
 }
 
 pub fn decode_folder(name: &str) -> String {
@@ -84,8 +87,11 @@ pub fn encode_folder(name: &str) -> String {
 impl Store {
     pub fn index(&self) -> Result<Vec<Record>> {
         let mut query=self.0.prepare("SELECT m.key,m.account,m.folder,m.sender,m.address,m.subject,m.preview,
-            strftime('%m-%d %H:%M',m.stamp,'unixepoch','localtime'),m.unread,m.starred,m.attachment
-            FROM messages m JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity ORDER BY stamp DESC,key DESC")?;
+            strftime('%m-%d %H:%M',m.stamp,'unixepoch','localtime'),m.unread,m.starred,m.attachment,
+            EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND phase NOT IN ('conflict','preview')),
+            EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='junk' AND r.name=m.folder),
+            EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='trash' AND r.name=m.folder)
+            FROM messages m JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity WHERE NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped') ORDER BY stamp DESC,key DESC")?;
         Ok(query
             .query_map([], |row| {
                 Ok(Record {
@@ -100,6 +106,9 @@ impl Store {
                     unread: row.get(8)?,
                     starred: row.get(9)?,
                     attachment: row.get(10)?,
+                    pending: row.get(11)?,
+                    junk: row.get(12)?,
+                    trash: row.get(13)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -162,6 +171,14 @@ impl Store {
         let mut session = profile.incoming.imap(secret)?;
         self.sync_folder(&mut session, profile, "INBOX", &mut changed)?;
         let list = session.list(None, Some("*")).map_err(|_| Error::Network)?;
+        let caps = session.capabilities().map_err(|_| Error::Network)?;
+        self.0.execute(
+            "INSERT OR REPLACE INTO capabilities VALUES(?1,?2)",
+            params![
+                profile.id,
+                caps.has_str("UIDPLUS") || caps.has_str("IMAP4REV2")
+            ],
+        )?;
         for entry in list.iter() {
             if entry.name().eq_ignore_ascii_case("INBOX")
                 || entry
@@ -170,6 +187,7 @@ impl Store {
             {
                 continue;
             }
+            self.classify(&profile.id, entry.name(), entry.attributes())?;
             self.sync_folder(&mut session, profile, entry.name(), &mut changed)?;
         }
         let _ = session.logout();
@@ -196,8 +214,14 @@ impl Store {
             .is_none();
         self.0.execute("INSERT INTO folders VALUES(?1,?2,?3) ON CONFLICT(account,name) DO UPDATE SET validity=excluded.validity",
             params![profile.id,folder,validity])?;
+        self.reconcile_generation(&profile.id, folder, validity)?;
         if selected.exists == 0 {
+            self.prune(&profile.id, folder, validity, &Default::default())?;
             return Ok(());
+        }
+        if !first {
+            let present = session.uid_search("ALL").map_err(|_| Error::Network)?;
+            self.prune(&profile.id, folder, validity, &present)?;
         }
         let mut initial = std::collections::HashSet::new();
         if first && folder == "INBOX" {
@@ -269,9 +293,10 @@ impl Store {
             let mixed = String::from_utf8_lossy(header)
                 .to_ascii_lowercase()
                 .contains("multipart/mixed");
-            tx.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'',?9,?10,?11) ON CONFLICT(account,folder,validity,uid) DO UPDATE SET
-                unread=excluded.unread,starred=excluded.starred",params![profile.id,folder,validity,uid,stamp,name,address,
+            tx.execute("INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+                VALUES((SELECT value+1 FROM message_sequence),?1,?2,?3,?4,?5,?6,?7,?8,'',?9,?10,?11) ON CONFLICT(account,folder,validity,uid) DO UPDATE SET
+                unread=CASE WHEN EXISTS(SELECT 1 FROM actions WHERE message=messages.key AND kind='read' AND phase!='conflict') THEN messages.unread ELSE excluded.unread END,
+                starred=CASE WHEN EXISTS(SELECT 1 FROM actions WHERE message=messages.key AND kind='star' AND phase!='conflict') THEN messages.starred ELSE excluded.starred END",params![profile.id,folder,validity,uid,stamp,name,address,
                     mail.subject().unwrap_or(crate::zh::UNTITLED),unread,starred,mixed])?;
         }
         tx.commit()?;
