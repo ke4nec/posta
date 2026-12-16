@@ -1,0 +1,305 @@
+use super::{smtp::Smtp, *};
+use std::io::{BufReader, Cursor, Read, Write};
+
+struct Server {
+    responses: Cursor<Vec<u8>>,
+    wire: Vec<u8>,
+}
+
+impl Read for Server {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.responses.read(buf)
+    }
+}
+
+impl Write for Server {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.wire.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn smtp(responses: &[u16]) -> Smtp<Server> {
+    let replies: String = responses
+        .iter()
+        .map(|status| format!("{status} test\r\n"))
+        .collect();
+    Smtp(BufReader::new(Server {
+        responses: Cursor::new(replies.into_bytes()),
+        wire: Vec::new(),
+    }))
+}
+
+fn draft() -> Draft {
+    Draft {
+        content: Content {
+            account: "work".into(),
+            from: "me@example.com".into(),
+            to: "A <a@example.com>; b@example.com".into(),
+            bcc: "c@example.com".into(),
+            body: "hello\r\n.test".into(),
+            subject: "发票".into(),
+            ..Content::default()
+        },
+        ..Draft::default()
+    }
+}
+
+#[test]
+fn mixed_results_survive_restart_and_only_retry_definite_failures() {
+    for (last, expected) in [
+        (Some(250), "submitted"),
+        (Some(451), "queued"),
+        (Some(550), "failed"),
+        (None, "unknown"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = draft();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.save(&draft, Some(0)).unwrap();
+        assert_eq!(store.save(&draft, Some(0)), Err(Error::Conflict));
+        let mut codes = vec![250, 250, 451, 550, 354];
+        codes.extend(last);
+        let mut server = smtp(&codes);
+        store
+            .submit(&mut server, &draft.id, "work", 100, None)
+            .unwrap();
+        let data = String::from_utf8_lossy(&server.0.get_ref().wire);
+        assert!(data.contains("RCPT TO:<c@example.com>"));
+        assert!(
+            !data
+                .split("DATA\r\n")
+                .nth(1)
+                .unwrap()
+                .contains("c@example.com")
+        );
+        drop(store);
+        let mut store = Store::open(dir.path()).unwrap();
+        store.recover().unwrap();
+        let states = store
+            .0
+            .prepare("SELECT state FROM recipients ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(states, [expected, "queued", "failed"]);
+        assert!(store.ready("work", 102).unwrap().is_none());
+        assert!(store.ready("personal", 200).unwrap().is_none());
+        let mut server = smtp(&[250, 550, 550]);
+        store
+            .submit(&mut server, &draft.id, "work", 200, None)
+            .unwrap();
+        let sent = String::from_utf8_lossy(&server.0.get_ref().wire);
+        assert_eq!(
+            sent.contains("RCPT TO:<a@example.com>"),
+            expected == "queued"
+        );
+        assert!(sent.contains("RCPT TO:<b@example.com>"));
+        assert!(!sent.contains("RCPT TO:<c@example.com>"));
+        assert!(!sent.contains("DATA"));
+    }
+}
+
+#[test]
+fn attachments_reopen_after_source_removal_and_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut d = draft();
+    let path = dir.path().join("a.txt");
+    std::fs::write(&path, b"report").unwrap();
+    d.files
+        .push(Attachment::new("a.txt", std::fs::read(&path).unwrap()));
+    let mut store = Store::open(dir.path()).unwrap();
+    store.save(&d, None).unwrap();
+    std::fs::remove_file(path).unwrap();
+    drop(store);
+    let mut store = Store::open(dir.path()).unwrap();
+    let restored = store.draft(&d.id).unwrap();
+    assert_eq!(&*restored.files[0].data, b"report");
+    store.save(&restored, Some(10)).unwrap();
+    assert!(store.ready("work", now()).unwrap().is_none());
+    store.recover().unwrap();
+    assert!(store.ready("work", now() + 60).unwrap().is_none());
+    let undone = store.undo(&d.id).unwrap();
+    assert_eq!(&*undone.files[0].data, b"report");
+    store.discard(&d.id).unwrap();
+    assert!(store.draft(&d.id).is_err());
+}
+
+#[test]
+fn retry_budget_survives_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = draft();
+    Store::open(dir.path()).unwrap().save(&d, Some(0)).unwrap();
+    for i in 0..4 {
+        let mut store = Store::open(dir.path()).unwrap();
+        store.recover().unwrap();
+        let at = i * 100;
+        assert!(store.ready("work", at).unwrap().is_some());
+        store
+            .submit(&mut smtp(&[250, 451, 451, 451]), &d.id, "work", at, None)
+            .unwrap();
+    }
+    let mut store = Store::open(dir.path()).unwrap();
+    store.recover().unwrap();
+    assert!(store.ready("work", 10000).unwrap().is_none());
+}
+
+#[test]
+fn invalid_mail_response_never_starts_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let draft = draft();
+    store.save(&draft, Some(0)).unwrap();
+    let mut server = smtp(&[354]);
+    assert_eq!(
+        store.submit(&mut server, &draft.id, "work", 100, None),
+        Err(Error::Rejected)
+    );
+    assert!(!String::from_utf8_lossy(&server.0.get_ref().wire).contains("Subject:"));
+    assert!(store.ready("work", 200).unwrap().is_some());
+}
+
+#[test]
+fn partial_undo_and_copy_failure_never_requeue_confirmed_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let draft = draft();
+    store.save(&draft, Some(0)).unwrap();
+    store
+        .submit(
+            &mut smtp(&[250, 250, 451, 550, 354]),
+            &draft.id,
+            "work",
+            100,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        store.decide(&draft.id, "a@example.com", Decision::Retry),
+        Err(Error::Conflict)
+    );
+    let returned = store.undo(&draft.id).unwrap();
+    assert_ne!(returned.id, draft.id);
+    assert_eq!(returned.content.to, "b@example.com");
+    assert_eq!(returned.content.bcc, "c@example.com");
+    store
+        .decide(&draft.id, "a@example.com", Decision::Confirm)
+        .unwrap();
+    assert_eq!(
+        store.save_copy("work", |wire| {
+            assert!(!wire.is_empty());
+            Err(Error::Network)
+        }),
+        Err(Error::Network)
+    );
+    store.recover().unwrap();
+    assert!(store.ready("work", i64::MAX).unwrap().is_none());
+    store
+        .0
+        .execute("UPDATE letters SET retry_copy=0", [])
+        .unwrap();
+    assert!(store.save_copy("work", |_| Ok(())).unwrap());
+    assert!(!store.save_copy("work", |_| panic!()).unwrap());
+}
+
+#[test]
+fn crash_before_and_after_data_boundary_only_holds_accepted_addresses() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = draft();
+    {
+        let mut store = Store::open(dir.path()).unwrap();
+        store.save(&d, Some(0)).unwrap();
+        store.0.execute("UPDATE recipients SET state=CASE address WHEN 'a@example.com' THEN 'finishing' WHEN 'b@example.com' THEN 'sending' ELSE 'failed' END",[]).unwrap();
+    }
+    let mut store = Store::open(dir.path()).unwrap();
+    store.recover().unwrap();
+    let entry = store.entries().unwrap().pop().unwrap();
+    assert_eq!(
+        entry
+            .recipients
+            .iter()
+            .map(|r| r.1.as_str())
+            .collect::<Vec<_>>(),
+        ["unknown", "queued", "failed"]
+    );
+    let mut server = smtp(&[250, 250, 354, 250]);
+    store.submit(&mut server, &d.id, "work", 100, None).unwrap();
+    let commands = String::from_utf8_lossy(&server.0.get_ref().wire);
+    assert_eq!(commands.matches("RCPT TO").count(), 1);
+    assert!(commands.contains("RCPT TO:<b@example.com>"));
+}
+
+#[test]
+fn buffer_deadline_uses_configured_milliseconds_and_manual_release() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = Store::open(root.path()).unwrap();
+    for length in [1, 60] {
+        let d = draft();
+        let before = millis();
+        store.save(&d, Some(length)).unwrap();
+        let expiry = store.holds().unwrap()[0].1;
+        let start = expiry - i64::from(length) * 1000;
+        assert!(start >= before && start <= millis());
+        assert!(store.ready("work", now()).unwrap().is_none());
+        store.release(&d.id).unwrap();
+        assert_eq!(store.ready("work", now()).unwrap(), Some(d.id.clone()));
+        store.undo(&d.id).unwrap();
+    }
+    assert_eq!(store.save(&draft(), Some(61)), Err(Error::Invalid));
+}
+
+#[test]
+fn process_termination_keeps_last_committed_draft_and_isolates_final_delivery() {
+    const CHILD: &str = "POSTA_TEST_CRASH_ROOT";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let mut store = Store::open(Path::new(&root)).unwrap();
+        let mut draft = draft();
+        draft.content.subject = "saved".into();
+        store.save(&draft, None).unwrap();
+        draft.id = Uuid::new_v4().to_string();
+        store.save(&draft, Some(0)).unwrap();
+        store
+            .0
+            .execute_batch(
+                "
+            UPDATE recipients SET state=CASE address
+              WHEN 'a@example.com' THEN 'finishing'
+              WHEN 'b@example.com' THEN 'queued' ELSE 'failed' END;
+            BEGIN IMMEDIATE;
+            UPDATE letters SET content='{}' WHERE wire IS NULL;
+            UPDATE recipients SET state='submitted' WHERE state='finishing';
+        ",
+            )
+            .unwrap();
+        // Exit with a live connection and an uncommitted WAL transaction.
+        std::process::exit(42);
+    }
+    let root = tempfile::tempdir().unwrap();
+    let status=std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact","outbox::tests::process_termination_keeps_last_committed_draft_and_isolates_final_delivery"])
+        .env(CHILD,root.path()).status().unwrap();
+    assert_eq!(status.code(), Some(42));
+    let mut store = Store::open(root.path()).unwrap();
+    store.recover().unwrap();
+    let entries = store.entries().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.iter().find(|e| e.draft).unwrap().subject, "saved");
+    let task = entries.iter().find(|e| !e.draft).unwrap();
+    assert_eq!(
+        task.recipients
+            .iter()
+            .map(|r| r.1.as_str())
+            .collect::<Vec<_>>(),
+        ["unknown", "queued", "failed"]
+    );
+    let mut smtp = smtp(&[250, 250, 354, 250]);
+    store.submit(&mut smtp, &task.id, "work", 0, None).unwrap();
+    let wire = String::from_utf8_lossy(&smtp.0.get_ref().wire);
+    assert_eq!(wire.matches("RCPT TO:").count(), 1);
+    assert!(wire.contains("RCPT TO:<b@example.com>"));
+}

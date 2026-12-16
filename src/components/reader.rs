@@ -29,6 +29,7 @@ pub struct Reader {
 pub enum Command {
     Back,
     Reply,
+    ReplyAll,
     Forward,
     Visit(Url),
     Save(Vec<Attachment>),
@@ -195,7 +196,7 @@ impl Reader {
         ui: &mut Ui<'_>,
         art: &Artwork,
         mail: &Letter,
-        origin: Option<(usize, usize)>,
+        origin: Option<(Option<usize>, usize, &str)>,
         narrow: bool,
     ) -> Option<Command> {
         self.remote.update(ui);
@@ -217,6 +218,11 @@ impl Reader {
                 }
                 if ui.button(zh::REPLY).ghost().icon(IconName::Undo).clicked() {
                     command = Some(Command::Reply);
+                }
+                if (!mail.cc.is_empty() || mail.recipient.contains(','))
+                    && ui.button("全部回复").ghost().clicked()
+                {
+                    command = Some(Command::ReplyAll);
                 }
                 if ui
                     .button(zh::FORWARD)
@@ -324,15 +330,15 @@ impl Reader {
                         .gap(11)
                         .items_start()
                         .children(|ui| {
-                            art.portrait(ui, origin.map(|o| o.0), &mail.name, 38);
+                            art.portrait(ui, origin.and_then(|o| o.0), &mail.name, 38);
                             ui.column().w_fill().gap(2).children(|ui| {
                                 ui.row().w_fill().items_center().gap(8).children(|ui| {
                                     ui.text(&mail.name)
                                         .font_semibold()
                                         .text_size(14.5)
                                         .truncate();
-                                    if let Some((_, index)) = origin {
-                                        account(ui, index);
+                                    if let Some((_, index, label)) = origin {
+                                        account(ui, index, label);
                                     }
                                     if !tight {
                                         ui.text(&mail.address)

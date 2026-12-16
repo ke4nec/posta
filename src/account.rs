@@ -1,0 +1,418 @@
+use crate::outbox::{Error, Result, smtp::Smtp};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use native_tls::{Protocol, TlsConnector, TlsStream};
+use serde::{Deserialize, Serialize};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
+};
+use zeroize::Zeroizing;
+
+pub type Secure = TlsStream<TcpStream>;
+pub type Session = imap::Session<Secure>;
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub struct Endpoint {
+    pub host: String,
+    pub port: u16,
+    pub starttls: bool,
+    pub user: String,
+    pub proxy: String,
+    #[cfg(test)]
+    #[serde(skip)]
+    test_root: Option<Vec<u8>>,
+}
+
+fn imap_line(stream: &mut BufReader<impl Read>) -> Result<String> {
+    let mut line = String::new();
+    stream.take(16384).read_line(&mut line)?;
+    if !line.ends_with("\r\n") {
+        return Err(Error::Network);
+    }
+    Ok(line.to_ascii_uppercase())
+}
+
+fn greeting(stream: &mut BufReader<impl Read>) -> Result<()> {
+    if !imap_line(stream)?.starts_with("* OK ") {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
+// Only these fixed commands run before login. Consume exactly the tagged reply
+// before upgrading the stream or transferring ownership to the IMAP client.
+fn negotiate<S: Read + Write>(
+    stream: &mut BufReader<S>,
+    tag: &str,
+    command: &str,
+) -> Result<Vec<String>> {
+    let out = stream.get_mut();
+    write!(out, "{tag} {command}\r\n")?;
+    out.flush()?;
+    let mut capabilities = Vec::new();
+    for _ in 0..64 {
+        let line = imap_line(stream)?;
+        if let Some(list) = line.strip_prefix("* CAPABILITY ") {
+            capabilities.extend(list.split_ascii_whitespace().map(str::to_owned));
+        } else if !line.starts_with("* ") {
+            let mut parts = line.split_ascii_whitespace();
+            if parts.next() != Some(tag) || parts.next() != Some("OK") {
+                return Err(Error::Rejected);
+            }
+            return Ok(capabilities);
+        } else if line.starts_with("* BYE ") {
+            return Err(Error::Rejected);
+        }
+    }
+    Err(Error::Rejected)
+}
+
+fn upgrade(socket: TcpStream) -> Result<TcpStream> {
+    let mut plain = BufReader::new(socket);
+    greeting(&mut plain)?;
+    let caps = negotiate(&mut plain, "P1", "CAPABILITY")?;
+    if !caps.iter().any(|s| s == "STARTTLS") {
+        return Err(Error::Tls);
+    }
+    negotiate(&mut plain, "P2", "STARTTLS").map_err(|_| Error::Tls)?;
+    if !plain.buffer().is_empty() {
+        return Err(Error::Tls);
+    }
+    Ok(plain.into_inner())
+}
+
+struct Plain<'a>(&'a str, &'a str);
+
+impl imap::Authenticator for Plain<'_> {
+    type Response = Vec<u8>;
+    fn process(&self, _: &[u8]) -> Self::Response {
+        format!("\0{}\0{}", self.0, self.1).into_bytes()
+    }
+}
+
+impl Endpoint {
+    pub fn new(host: &str, port: u16, user: &str) -> Self {
+        Self {
+            host: host.into(),
+            port,
+            user: user.into(),
+            proxy: "system".into(),
+            #[cfg(test)]
+            test_root: None,
+            starttls: matches!(port, 143 | 587 | 110),
+        }
+    }
+
+    fn connect(&self) -> Result<TcpStream> {
+        crate::platform::transport::connect(&self.host, self.port, &self.proxy)
+    }
+
+    fn tls(&self, socket: TcpStream) -> Result<Secure> {
+        let mut builder = TlsConnector::builder();
+        builder.min_protocol_version(Some(Protocol::Tlsv12));
+        #[cfg(test)]
+        if let Some(root) = &self.test_root {
+            builder.add_root_certificate(
+                native_tls::Certificate::from_der(root).map_err(|_| Error::Tls)?,
+            );
+        }
+        builder
+            .build()
+            .map_err(|_| Error::Tls)?
+            .connect(&self.host, socket)
+            .map_err(|_| Error::Tls)
+    }
+
+    pub fn imap(&self, secret: &str) -> Result<Session> {
+        let socket = self.connect()?;
+        let socket = if self.starttls {
+            upgrade(socket)?
+        } else {
+            socket
+        };
+        let mut stream = BufReader::new(self.tls(socket)?);
+        if !self.starttls {
+            greeting(&mut stream)?;
+        }
+        let caps = negotiate(&mut stream, "P3", "CAPABILITY")?;
+        let has = |name: &str| caps.iter().any(|s| s == name);
+        if has("ID") {
+            negotiate(
+                &mut stream,
+                "P4",
+                r#"ID ("name" "Posta" "version" "0.1.0")"#,
+            )?;
+        }
+        if !stream.buffer().is_empty() {
+            return Err(Error::Rejected);
+        }
+        let mut client = imap::Client::new(stream.into_inner());
+        client.greeting_read = true;
+        let login = if has("AUTH=PLAIN") {
+            client.authenticate("PLAIN", &Plain(&self.user, secret))
+        } else if has("LOGINDISABLED") {
+            return Err(if has("AUTH=XOAUTH2") {
+                Error::OAuth
+            } else {
+                Error::Rejected
+            });
+        } else {
+            client.login(&self.user, secret)
+        };
+        login.map_err(|(err, _)| {
+            if err.to_string().to_ascii_uppercase().contains("XOAUTH2") {
+                Error::OAuth
+            } else {
+                Error::Auth
+            }
+        })
+    }
+
+    pub fn smtp(&self, secret: &str) -> Result<(Smtp<Secure>, Option<usize>)> {
+        let socket = self.connect()?;
+        let mut session = if self.starttls {
+            let mut plain = Smtp(BufReader::new(socket));
+            let hello = plain.hello(true)?;
+            if !hello
+                .lines()
+                .any(|line| line.trim().eq_ignore_ascii_case("STARTTLS"))
+                || plain.command("STARTTLS")?.0 != 220
+                || !plain.0.buffer().is_empty()
+            {
+                return Err(Error::Tls);
+            }
+            Smtp(BufReader::new(self.tls(plain.0.into_inner())?))
+        } else {
+            Smtp(BufReader::new(self.tls(socket)?))
+        };
+        let caps = session.hello(!self.starttls)?;
+        let mut max = None;
+        let mut mechanisms = Vec::new();
+        for line in caps.lines() {
+            let mut parts = line.split_whitespace();
+            match parts.next() {
+                Some("SIZE") => {
+                    max = parts
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .filter(|n| *n != 0)
+                }
+                Some("AUTH") => mechanisms.extend(parts),
+                _ => {}
+            }
+        }
+        let status = if mechanisms.contains(&"PLAIN") {
+            let token = Zeroizing::new(
+                STANDARD.encode(Zeroizing::new(format!("\0{}\0{}", self.user, secret)).as_bytes()),
+            );
+            let code = session
+                .command(&Zeroizing::new(format!("AUTH PLAIN {}", token.as_str())))?
+                .0;
+            if code == 334 {
+                session.command(&token)?.0
+            } else {
+                code
+            }
+        } else if mechanisms.contains(&"LOGIN") {
+            if session.command("AUTH LOGIN")?.0 != 334
+                || session.command(&STANDARD.encode(&self.user))?.0 != 334
+            {
+                return Err(Error::Auth);
+            }
+            session.command(&Zeroizing::new(STANDARD.encode(secret)))?.0
+        } else if mechanisms.contains(&"XOAUTH2") {
+            return Err(Error::OAuth);
+        } else {
+            return Err(Error::Rejected);
+        };
+        if status != 235 {
+            return Err(if (400..500).contains(&status) {
+                Error::Network
+            } else {
+                Error::Auth
+            });
+        }
+        Ok((session, max))
+    }
+}
+
+impl<S: std::io::Read + std::io::Write> Smtp<S> {
+    fn hello(&mut self, greeting: bool) -> Result<String> {
+        if greeting && self.reply()?.0 != 220 {
+            return Err(Error::Rejected);
+        }
+        let (code, capabilities) = self.command("EHLO [127.0.0.1]")?;
+        if code != 250 {
+            return Err(Error::Rejected);
+        }
+        Ok(capabilities.to_ascii_uppercase())
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub struct Account {
+    pub id: String,
+    pub email: String,
+    pub label: String,
+    pub incoming: Endpoint,
+    pub outgoing: Endpoint,
+    pub can_send: bool,
+    pub size: Option<usize>,
+    pub signature: String,
+    pub vault: Option<String>,
+    pub days: u32,
+    pub sent: String,
+    pub auto_sent: bool,
+    pub undo: u8,
+}
+
+impl Account {
+    pub fn save(
+        &mut self,
+        store: &crate::outbox::Store,
+        secret: &str,
+        remember: bool,
+    ) -> Result<()> {
+        let old = self.vault.take();
+        if remember {
+            let key = uuid::Uuid::new_v4().to_string();
+            if !crate::platform::vault::save(&key, secret) {
+                self.vault = old;
+                return Err(Error::Vault);
+            }
+            self.vault = Some(key);
+        }
+        let json = serde_json::to_string(self).map_err(|_| Error::Storage)?;
+        if store.0.execute("INSERT INTO profiles VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET config=excluded.config",rusqlite::params![self.id,json]).is_err(){
+            if let Some(key)=self.vault.take(){crate::platform::vault::remove(&key);}
+            self.vault=old;
+            return Err(Error::Storage);
+        }
+        if let Some(key) = old {
+            crate::platform::vault::remove(&key);
+        }
+        Ok(())
+    }
+
+    pub fn load(store: &crate::outbox::Store) -> Result<Vec<Self>> {
+        let mut stmt = store
+            .0
+            .prepare("SELECT config FROM profiles ORDER BY rowid")?;
+        stmt.query_map([], |r| r.get::<_, String>(0))?
+            .map(|value| serde_json::from_str(&value?).map_err(|_| Error::Storage))
+            .collect()
+    }
+
+    pub fn preset(email: &str) -> Self {
+        let domain = email
+            .split_once('@')
+            .map(|(_, d)| d)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let (imap, smtp) = match domain.as_str() {
+            "qq.com" | "foxmail.com" => ("imap.qq.com", "smtp.qq.com"),
+            "163.com" => ("imap.163.com", "smtp.163.com"),
+            "126.com" => ("imap.126.com", "smtp.126.com"),
+            "yeah.net" => ("imap.yeah.net", "smtp.yeah.net"),
+            "aliyun.com" => ("imap.aliyun.com", "smtp.aliyun.com"),
+            "icloud.com" | "me.com" => ("imap.mail.me.com", "smtp.mail.me.com"),
+            "gmail.com" => ("imap.gmail.com", "smtp.gmail.com"),
+            "fastmail.com" => ("imap.fastmail.com", "smtp.fastmail.com"),
+            _ => ("", ""),
+        };
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            email: email.into(),
+            label: domain.clone(),
+            incoming: Endpoint::new(imap, 993, email),
+            outgoing: Endpoint::new(
+                smtp,
+                if smtp == "smtp.mail.me.com" { 587 } else { 465 },
+                email,
+            ),
+            can_send: false,
+            size: None,
+            signature: String::new(),
+            vault: None,
+            days: 90,
+            sent: "Sent".into(),
+            auto_sent: matches!(
+                domain.as_str(),
+                "gmail.com" | "qq.com" | "163.com" | "126.com" | "yeah.net"
+            ),
+            undo: 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    #[test]
+    fn imap_requires_the_matching_tag_and_an_empty_upgrade_buffer() {
+        for response in [
+            "P2 NO rejected\r\n",
+            "P3 OK invalid\r\n",
+            "P2 OK begin\r\n* OK extra\r\n",
+        ] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let socket = TcpStream::connect(server.local_addr().unwrap()).unwrap();
+            let join = std::thread::spawn(move || {
+                let (client, _) = server.accept().unwrap();
+                let mut read = BufReader::new(client);
+                read.get_mut().write_all(b"* OK ready\r\n").unwrap();
+                for (command, reply) in [
+                    (
+                        "P1 CAPABILITY\r\n",
+                        "* CAPABILITY IMAP4rev1 STARTTLS\r\nP1 OK done\r\n",
+                    ),
+                    ("P2 STARTTLS\r\n", response),
+                ] {
+                    let mut request = String::new();
+                    read.read_line(&mut request).unwrap();
+                    assert_eq!(request, command);
+                    read.get_mut().write_all(reply.as_bytes()).unwrap();
+                }
+            });
+            assert!(matches!(upgrade(socket), Err(Error::Tls)));
+            join.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn smtp_does_not_authenticate_when_starttls_is_unavailable() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = Endpoint {
+            starttls: true,
+            proxy: String::new(),
+            ..Endpoint::new(
+                "127.0.0.1",
+                server.local_addr().unwrap().port(),
+                "test@example.org",
+            )
+        };
+        let join = std::thread::spawn(move || {
+            let (mut client, _) = server.accept().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            client.write_all(b"220 ready\r\n").unwrap();
+            let mut read = BufReader::new(client);
+            let mut request = String::new();
+            read.read_line(&mut request).unwrap();
+            assert!(request.starts_with("EHLO "));
+            read.get_mut()
+                .write_all(b"250-local\r\n250 AUTH PLAIN LOGIN\r\n")
+                .unwrap();
+            assert_eq!(read.read_line(&mut request).unwrap(), 0);
+        });
+        assert!(matches!(endpoint.smtp("synthetic"), Err(Error::Tls)));
+        join.join().unwrap();
+    }
+}
+#[cfg(test)]
+mod loopback;

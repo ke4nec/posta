@@ -1,0 +1,491 @@
+use super::{Artwork, Palette, action, rule};
+use crate::{
+    account::{Account, Endpoint},
+    outbox::{Error, Result, Store},
+    platform::vault,
+};
+use cpui::{FileDialog, IconName, Ui};
+use std::{
+    sync::mpsc::{self, Receiver},
+    thread,
+    time::Duration,
+};
+use zeroize::Zeroizing;
+
+const PROVIDERS: [(&str, &str); 9] = [
+    ("QQ 邮箱", "qq.com"),
+    ("网易 163", "163.com"),
+    ("网易 126", "126.com"),
+    ("网易 yeah", "yeah.net"),
+    ("阿里邮箱", "aliyun.com"),
+    ("腾讯企业邮", ""),
+    ("iCloud", "icloud.com"),
+    ("Fastmail", "fastmail.com"),
+    ("Gmail", "gmail.com"),
+];
+
+#[derive(PartialEq, Clone, Copy)]
+enum Stage {
+    Welcome,
+    Setup,
+    Testing,
+    Results,
+}
+
+type Report = (Result<()>, Result<Option<usize>>);
+
+pub struct Wizard {
+    profile: Account,
+    password: Zeroizing<String>,
+    remember: bool,
+    existing: bool,
+    stage: Stage,
+    ports: [String; 2],
+    seconds: String,
+    undo: bool,
+    manual: bool,
+    enterprise: bool,
+    proxy: usize,
+    address: String,
+    results: Option<Report>,
+    testing: Option<Receiver<Report>>,
+    details: bool,
+    error: Option<Error>,
+}
+
+pub enum Outcome {
+    Close,
+    Ready(Zeroizing<String>),
+}
+
+fn field(ui: &mut Ui<'_>, label: &str, value: &mut String) {
+    ui.column().w_fill().gap(4).children(|ui| {
+        ui.text(label).muted().text_sm();
+        ui.text_input(value).aria_label(label).w_fill();
+    });
+}
+
+fn server(ui: &mut Ui<'_>, name: &str, endpoint: &mut Endpoint, port: &mut String) {
+    ui.column().w_fill().gap(5).children(|ui| {
+        ui.text(name).font_semibold();
+        ui.row().w_fill().gap(8).children(|ui| {
+            ui.text_input(&mut endpoint.host)
+                .aria_label(format!("{name} 主机"))
+                .placeholder("服务器地址")
+                .w_fill();
+            ui.text_input(port).aria_label(format!("{name} 端口")).w(76);
+        });
+        ui.row().w_fill().gap(8).children(|ui| {
+            ui.text_input(&mut endpoint.user)
+                .aria_label(format!("{name} 用户名"))
+                .placeholder("登录用户名")
+                .w_fill();
+            if ui
+                .segmented(&mut endpoint.starttls)
+                .small()
+                .children(|tabs| {
+                    tabs.item(false, "TLS");
+                    tabs.item(true, "STARTTLS");
+                })
+            {
+                *port = match (name, endpoint.starttls) {
+                    ("SMTP", true) => "587",
+                    ("SMTP", false) => "465",
+                    (_, true) => "143",
+                    _ => "993",
+                }
+                .into();
+            }
+        });
+    });
+}
+
+fn provider(ui: &mut Ui<'_>, name: &str, index: usize) -> bool {
+    use cpui::{Color, Key, Sizing, accesskit::Role};
+    let theme = ui.theme();
+    let initials = ["Q", "163", "126", "Y", "A", "企", "☁", "F", "G"];
+    let colors = [
+        0x1964a7, 0xb82d36, 0xb63d34, 0xb7333e, 0xa34f0b, 0x246696, 0x1d6998, 0x196893, 0xb6392d,
+    ];
+    let palette = Palette::new(theme.is_dark());
+    ui.stack().w_fill().h(62).children(|ui| {
+        let hit = ui
+            .canvas(Sizing::Grow(1.), Sizing::Grow(1.))
+            .aria_role(Role::Button)
+            .aria_label(name)
+            .keys(&[Key::Enter, Key::Space])
+            .paint(|_| {});
+        let progress = ui.animate_with(
+            "hover",
+            if hit.hovered() { 1. } else { 0. },
+            super::transition(),
+        );
+        let color = if theme.is_dark() {
+            palette.accent
+        } else {
+            Color::hex(colors[index])
+        };
+        ui.column()
+            .fill()
+            .rounded(9)
+            .border(
+                1,
+                if hit.focused() {
+                    palette.accent
+                } else {
+                    theme.border
+                },
+            )
+            .bg(theme.surface.mix(palette.tint, progress))
+            .center()
+            .gap(3)
+            .children(|ui| {
+                ui.text(initials[index])
+                    .text_size(17)
+                    .font_bold()
+                    .text_color(color);
+                ui.text(name).text_size(13.5);
+            });
+        hit.clicked() || ui.key_pressed_on(&hit, Key::Enter) || ui.key_pressed_on(&hit, Key::Space)
+    })
+}
+
+impl Wizard {
+    pub fn new(existing: Option<&Account>) -> Self {
+        let profile = existing.cloned().unwrap_or_else(|| Account::preset(""));
+        let password = profile
+            .vault
+            .as_deref()
+            .and_then(vault::read)
+            .unwrap_or_default();
+        let proxy = match profile.incoming.proxy.as_str() {
+            "system" => 0,
+            "" => 1,
+            _ => 2,
+        };
+        Self {
+            password,
+            existing: existing.is_some(),
+            remember: existing.is_none() || profile.vault.is_some(),
+            stage: if existing.is_some() {
+                Stage::Setup
+            } else {
+                Stage::Welcome
+            },
+            ports: [
+                profile.incoming.port.to_string(),
+                profile.outgoing.port.to_string(),
+            ],
+            seconds: if profile.undo == 0 {
+                "5".into()
+            } else {
+                profile.undo.to_string()
+            },
+            undo: profile.undo > 0,
+            manual: existing.is_some(),
+            enterprise: false,
+            proxy,
+            address: if proxy == 2 {
+                profile.incoming.proxy.clone()
+            } else {
+                String::new()
+            },
+            profile,
+            testing: None,
+            results: None,
+            error: None,
+            details: false,
+        }
+    }
+
+    fn configure(&mut self, manual: bool) {
+        let email = self.profile.email.trim();
+        if email.parse::<lettre::Address>().is_err() && !manual {
+            self.error = Some(Error::Invalid);
+            return;
+        }
+        self.profile = Account::preset(email);
+        if self.enterprise {
+            self.profile.incoming.host = "imap.exmail.qq.com".into();
+            self.profile.outgoing.host = "smtp.exmail.qq.com".into();
+        }
+        self.error = if matches!(
+            self.profile.label.as_str(),
+            "outlook.com" | "hotmail.com" | "live.com"
+        ) {
+            Some(Error::OAuth)
+        } else {
+            None
+        };
+        self.ports = [
+            self.profile.incoming.port.to_string(),
+            self.profile.outgoing.port.to_string(),
+        ];
+        self.manual = manual || self.profile.incoming.host.is_empty();
+        self.stage = Stage::Setup;
+    }
+
+    fn test(&mut self) -> Result<()> {
+        let profile = &mut self.profile;
+        if profile.email.parse::<lettre::Address>().is_err()
+            || self.password.is_empty()
+            || self.password.contains(['\r', '\n', '\0'])
+        {
+            return Err(Error::Invalid);
+        }
+        if profile.label.trim().is_empty() {
+            profile.label = profile.email.clone();
+        }
+        for (endpoint, port) in [
+            (&mut profile.incoming, &self.ports[0]),
+            (&mut profile.outgoing, &self.ports[1]),
+        ] {
+            endpoint.port = port
+                .parse::<u16>()
+                .ok()
+                .filter(|n| *n != 0)
+                .ok_or(Error::Invalid)?;
+            if endpoint.user.trim().is_empty() {
+                endpoint.user = profile.email.clone();
+            }
+            if endpoint.user.contains(['\r', '\n', '\0']) {
+                return Err(Error::Invalid);
+            }
+            endpoint.proxy = match self.proxy {
+                0 => "system".into(),
+                1 => String::new(),
+                _ if self.address.trim().is_empty() => return Err(Error::Proxy),
+                _ => self.address.trim().to_string(),
+            };
+        }
+        profile.undo = if self.undo {
+            self.seconds
+                .parse::<u8>()
+                .ok()
+                .filter(|s| (1..=60).contains(s))
+                .ok_or(Error::Invalid)?
+        } else {
+            0
+        };
+        let config = profile.clone();
+        let secret = self.password.clone();
+        let (tx, rx) = mpsc::channel();
+        self.testing = Some(rx);
+        self.stage = Stage::Testing;
+        self.results = None;
+        self.error = None;
+        thread::spawn(move || {
+            let receive = config.incoming.imap(&secret).map(|mut session| {
+                let _ = session.logout();
+            });
+            let send = config.outgoing.smtp(&secret).map(|(mut smtp, limit)| {
+                let _ = smtp.command("QUIT");
+                limit
+            });
+            let _ = tx.send((receive, send));
+        });
+        Ok(())
+    }
+
+    fn setup(&mut self, ui: &mut Ui<'_>) {
+        let profile = &mut self.profile;
+        ui.text(if self.manual {
+            "手动配置"
+        } else {
+            "连接邮箱"
+        })
+        .text_size(23)
+        .font_semibold();
+        if self.existing {
+            ui.text(&profile.email).font_semibold();
+        } else if self.manual {
+            field(ui, "邮箱地址", &mut profile.email);
+        } else {
+            ui.text(&profile.email);
+        }
+        field(ui, "账户短名", &mut profile.label);
+        ui.text("授权码或应用专用密码").muted().text_sm();
+        ui.text_input(&mut self.password)
+            .password()
+            .aria_label("授权码或应用专用密码")
+            .w_fill();
+        if self.manual {
+            server(ui, "IMAP", &mut profile.incoming, &mut self.ports[0]);
+            server(ui, "SMTP", &mut profile.outgoing, &mut self.ports[1]);
+        } else {
+            ui.text("请先在邮箱网页端开启 IMAP 和 SMTP 服务，再生成授权码或应用专用密码。")
+                .muted();
+            if ui.button("手动配置").ghost().clicked() {
+                self.manual = true;
+            }
+        }
+        ui.checkbox(&mut self.remember, "保存到 Windows 凭据管理器");
+        if !self.remember {
+            ui.text("仅本次使用，下次启动需要重新输入。")
+                .muted()
+                .text_sm();
+        }
+        rule(ui);
+        ui.text("网络代理").font_semibold();
+        ui.segmented(&mut self.proxy).small().children(|s| {
+            s.item(0, "跟随系统");
+            s.item(1, "直连");
+            s.item(2, "手动指定");
+        });
+        if self.proxy == 2 {
+            field(
+                ui,
+                "HTTP 或 SOCKS5 代理地址（含协议及端口）",
+                &mut self.address,
+            );
+        }
+        field(ui, "签名", &mut profile.signature);
+        ui.checkbox(&mut profile.auto_sent, "服务器自动保存已发送副本");
+        if !profile.auto_sent {
+            field(ui, "已发送文件夹", &mut profile.sent);
+        }
+        ui.checkbox(&mut self.undo, "启用发送前撤销缓冲");
+        if self.undo {
+            field(ui, "缓冲秒数（1–60）", &mut self.seconds);
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui<'_>, art: &Artwork, store: &Store) -> Option<Outcome> {
+        if let Some(rx) = &self.testing {
+            match rx.try_recv() {
+                Ok(report) => {
+                    self.results = Some(report);
+                    self.stage = Stage::Results;
+                    self.testing = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    ui.request_repaint_after(Duration::from_millis(100))
+                }
+                Err(_) => {
+                    self.testing = None;
+                    self.stage = Stage::Setup;
+                    self.error = Some(Error::Network);
+                }
+            }
+        }
+        let mut outcome = None;
+        let (w, h) = ui.window_size();
+        let theme = ui.theme();
+        let palette = Palette::new(theme.is_dark());
+        let height = match self.stage {
+            Stage::Welcome => 482.,
+            Stage::Setup => 710.,
+            _ => 452.,
+        };
+        ui.column().fill().bg(palette.side).children(|ui|{
+            ui.row().w_fill().h(42).px(10).drag_window().items_center().children(|ui|{
+                ui.spacer();
+                if action(ui,IconName::Minus,"最小化"){ui.minimize_window();}
+                if action(ui,IconName::Close,"关闭"){ui.request_close();}
+            });
+            ui.column().fill().pb(28).center().children(|ui|{
+                ui.column().w((w-40.).min(600.)).h((h-80.).min(height)).rounded(13).bg(theme.surface).bordered().shadow_lg().children(|ui|{
+                    ui.row().w_fill().px(26).pt(18).items_center().gap(9).children(|ui|{
+                        ui.image(&art.logo).size(26,26);
+                        ui.text("Posta").text_size(19).font_semibold();
+                        ui.spacer();
+                        if self.stage!=Stage::Welcome{ui.text(if self.stage==Stage::Setup{"1 / 2"}else{"2 / 2"}).muted();}
+                    });
+                    ui.key(self.stage as u8,|ui|{
+                        ui.scroll().fill().px(26).pt(16).pb(14).gap(10).children(|ui|{
+                            match self.stage{
+                                Stage::Welcome=>{
+                                    ui.text("添加邮箱").text_size(24).font_semibold();
+                                    ui.text("选择你的邮箱服务商，或直接输入邮箱地址。").muted();
+                                    ui.text("邮箱地址").font_semibold();
+                                    ui.text_input(&mut self.profile.email).aria_label("邮箱地址").placeholder("name@example.com").w_fill();
+                                    let columns=if w<560.{2}else{3};
+                                    for (row_index,row) in PROVIDERS.chunks(columns).enumerate(){
+                                        ui.row().w_fill().gap(8).children(|ui|{
+                                            for (col,&(name,domain)) in row.iter().enumerate(){
+                                                let index=row_index*columns+col;
+                                                if ui.key(index,|ui|provider(ui,name,index)){
+                                                    self.enterprise=domain.is_empty();
+                                                    let input=&self.profile.email;
+                                                    let local=input.split('@').next().unwrap_or_default().to_owned();
+                                                    if self.enterprise{self.configure(true);}
+                                                    else{
+                                                        self.profile.email=format!("{local}@{domain}");
+                                                        if !local.is_empty(){self.configure(false);}
+                                                    }
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
+                                Stage::Setup=>self.setup(ui),
+                                Stage::Testing=>{
+                                    ui.text("正在测试连接").text_size(23).font_semibold();
+                                    ui.text("正在验证收信和发信身份，仅测试连接与认证。").muted();
+                                    ui.text(&self.profile.email);
+                                }
+                                Stage::Results=>{
+                                    if let Some((receive,send))=self.results{
+                                        ui.text(if receive.is_err(){"收信连接失败"}else if send.is_err(){"收信已连接"}else{"邮箱已就绪"}).text_size(23).font_semibold();
+                                        for (name,endpoint,result) in [("收信 · IMAP",&self.profile.incoming,receive),("发信 · SMTP",&self.profile.outgoing,send.map(|_|()))]{
+                                            ui.text(name).font_semibold();
+                                            ui.text(result.err().map(Error::message).unwrap_or("加密连接与认证通过"));
+                                            if self.details{ui.text(format!("{} · {} · {:?}",endpoint.host,endpoint.port,result)).text_sm().muted();}
+                                        }
+                                        if ui.button("脱敏技术详情").ghost().clicked(){self.details = !self.details;}
+                                        if receive.is_ok(){
+                                            ui.text("同步范围").muted();
+                                            ui.segmented(&mut self.profile.days).small().children(|s|{s.item(30,"近 30 天");s.item(90,"近 90 天");s.item(365,"近 1 年");s.item(0,"全部");});
+                                            if send.is_err(){ui.text("可先保存收信，之后从账户设置补全发信配置。").muted();}
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    });
+                    if let Some(error)=self.error{ui.text(error.message()).text_sm();}
+                    rule(ui);
+                    ui.row().w_fill().px(18).h(58).gap(8).items_center().children(|ui|{
+                        match self.stage{
+                            Stage::Welcome=>{
+                                if ui.button("打开本地邮件").ghost().clicked(){
+                                    ui.show_file_dialog("eml",FileDialog::open_file().filter("EML",&["eml"]));
+                                }
+                                ui.spacer();
+                                if ui.button("手动配置").outline().clicked(){self.configure(true);}
+                                if ui.button("继续").primary().clicked(){self.configure(false);}
+                            }
+                            Stage::Setup=>{
+                                ui.spacer();
+                                if ui.button(if self.existing{"取消"}else{"上一步"}).clicked(){
+                                    if self.existing{outcome=Some(Outcome::Close);}else{self.stage=Stage::Welcome;self.error=None;self.enterprise=false;}
+                                }
+                                if ui.button("测试连接").primary().clicked(){self.error=self.test().err();}
+                            }
+                            Stage::Testing=>{
+                                ui.spacer();
+                                if ui.button("取消测试").clicked(){self.testing=None;self.stage=Stage::Setup;}
+                            }
+                            Stage::Results=>{
+                                ui.spacer();
+                                if ui.button("返回修改").clicked(){self.stage=Stage::Setup;self.error=None;}
+                                if let Some((Ok(()),send))=self.results{
+                                    let session=self.error==Some(Error::Vault);
+                                    if ui.button(if session{"仅本次使用"}else if send.is_ok(){"保存并同步"}else{"仅保存收信"}).primary().clicked(){
+                                        self.profile.can_send=send.is_ok();
+                                        self.profile.size=send.ok().flatten();
+                                        match self.profile.save(store,&self.password,self.remember && !session){
+                                            Ok(())=>outcome=Some(Outcome::Ready(self.password.clone())),
+                                            Err(e)=>self.error=Some(e)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                });
+            });
+        });
+        outcome
+    }
+}

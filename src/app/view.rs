@@ -2,6 +2,10 @@ use super::{
     Posta,
     inbox::{Filter, Folder},
 };
+use crate::components::{
+    queue::{Folder as LocalFolder, Queue},
+    wizard::Wizard,
+};
 use crate::settings::Mode;
 use crate::{
     components::{
@@ -96,7 +100,31 @@ impl Posta {
                         .badge(inbox.unread.iter().sum::<usize>());
                     ui.sidebar_item(&mut inbox.folder, Folder::Starred, zh::STARS)
                         .icon(I::Star);
-                    if let Some(editor) = &mut self.editor
+                    if let Some(live) = &mut self.live {
+                        for (folder, icon) in [
+                            (LocalFolder::Drafts, I::FileText),
+                            (LocalFolder::Outbox, I::Send),
+                            (LocalFolder::Sent, I::Mail),
+                        ] {
+                            if ui
+                                .button(folder.label())
+                                .ghost()
+                                .icon(icon)
+                                .w_fill()
+                                .clicked()
+                            {
+                                if let Some(editor) = &mut self.editor
+                                    && !editor.save(&mut live.store)
+                                {
+                                    return;
+                                }
+                                self.editor = None;
+                                live.queue = Some(Queue::new(folder));
+                                live.refresh_entries();
+                                ui.close_dialog("nav");
+                            }
+                        }
+                    } else if let Some(editor) = &mut self.editor
                         && ui
                             .button(zh::DRAFT)
                             .ghost()
@@ -109,12 +137,38 @@ impl Posta {
                         ui.close_dialog("nav");
                     }
                     ui.sidebar_label(zh::ACCOUNTS);
-                    for (i, name) in zh::ACCOUNT_NAMES.iter().enumerate() {
+                    for (i, name) in inbox.labels.iter().enumerate() {
                         ui.sidebar_item(&mut inbox.folder, Folder::Account(i), name)
                             .icon(I::Mail)
                             .badge(inbox.unread[i]);
                     }
-                    ui.sidebar_label(zh::DEMO);
+                    if let Some(live) = &mut self.live {
+                        for (i, (_, name)) in inbox.folders.iter().enumerate() {
+                            ui.sidebar_item(&mut inbox.folder, Folder::Server(i), name)
+                                .icon(I::FolderOpen);
+                        }
+                        if ui
+                            .button(if live.accounts.first().is_some_and(|p| !p.can_send) {
+                                "发信待配置"
+                            } else {
+                                "账户设置"
+                            })
+                            .ghost()
+                            .w_fill()
+                            .clicked()
+                        {
+                            if let Some(editor) = &mut self.editor
+                                && !editor.save(&mut live.store)
+                            {
+                                return;
+                            }
+                            self.local = None;
+                            live.wizard = Some(Wizard::new(live.accounts.first()));
+                            ui.close_dialog("nav");
+                        }
+                    } else {
+                        ui.sidebar_label(zh::DEMO);
+                    }
                     if ui
                         .button(zh::FILES)
                         .icon(I::FolderOpen)
@@ -128,6 +182,12 @@ impl Posta {
                 });
             });
             if inbox.folder != previous {
+                if let Some(live) = &mut self.live {
+                    live.queue = None;
+                    if let Some(editor) = &mut self.editor {
+                        editor.save(&mut live.store);
+                    }
+                }
                 inbox.refresh();
                 self.back();
                 self.jump = Some(0);
@@ -236,7 +296,11 @@ impl Posta {
                         });
                     ui.spacer();
                     if width > 820.0 {
-                        ui.text(zh::DEMO).text_sm().muted();
+                        ui.text(self.live.as_ref().map(|l| l.status).unwrap_or(zh::DEMO))
+                            .w_fill()
+                            .truncate()
+                            .text_sm()
+                            .muted();
                     }
                     if action(
                         ui,
@@ -293,6 +357,10 @@ impl Posta {
                     }
                 });
             }
+            self.buffers(ui);
+            if self.queue_view(ui) {
+                return;
+            }
             if narrow {
                 if self.reading {
                     self.read(ui, true);
@@ -325,7 +393,7 @@ impl Posta {
                 .pr(14)
                 .items_center()
                 .children(|ui| {
-                    ui.text(inbox.folder.title()).font_semibold().text_size(17);
+                    ui.text(inbox.title()).font_semibold().text_size(17);
                     ui.spacer();
                     if action(ui, I::List, zh::COMPACT) {
                         self.compact = !self.compact;
@@ -377,15 +445,36 @@ impl Posta {
                 .show(|ui, row| {
                     let id = inbox.visible[row];
                     let h = &inbox.headers[id];
-                    let letter = &inbox.samples[h.sample];
+                    let (name, subject, preview, time, portrait, attachment) =
+                        if let Some(r) = inbox.records.get(h.sample) {
+                            (
+                                &r.name,
+                                &r.subject,
+                                r.preview.as_str(),
+                                r.time.as_str(),
+                                None,
+                                r.attachment,
+                            )
+                        } else {
+                            let letter = &inbox.samples[h.sample];
+                            (
+                                &letter.name,
+                                &letter.subject,
+                                zh::SAMPLE_PREVIEW[h.sample],
+                                h.time,
+                                Some(h.sample),
+                                !letter.attachments.is_empty(),
+                            )
+                        };
                     let row_view = MailRow {
-                        name: &letter.name,
-                        subject: &letter.subject,
-                        preview: zh::SAMPLE_PREVIEW[h.sample],
-                        time: h.time,
+                        name,
+                        subject,
+                        preview,
+                        time,
+                        portrait,
+                        attachment,
                         account: h.account,
-                        portrait: Some(h.sample),
-                        attachment: !letter.attachments.is_empty(),
+                        label: &inbox.labels[h.account],
                         selected: inbox.selected == Some(id) && self.local.is_none(),
                         unread: h.unread,
                         starred: h.starred,
@@ -459,12 +548,39 @@ impl Posta {
             });
             return;
         }
-        let Some(mail) = self.local.as_ref().or_else(|| inbox.current()) else {
+        let live_body = self
+            .live
+            .as_ref()
+            .filter(|l| l.loaded == inbox.key())
+            .and_then(|l| l.body.as_ref());
+        let Some(mail) = self
+            .local
+            .as_ref()
+            .or(live_body)
+            .or_else(|| inbox.current())
+        else {
+            let empty = inbox.selected.is_none();
+            let error = self.live.as_ref().and_then(|l| l.body_error);
+            ui.column().fill().center().children(|ui| {
+                ui.text(error.map(|e| e.message()).unwrap_or(if empty {
+                    zh::EMPTY
+                } else {
+                    zh::OPENING
+                }))
+                .muted();
+                if narrow && ui.button(zh::BACK).clicked() {
+                    self.back();
+                }
+            });
             return;
         };
         let origin = inbox.selected.filter(|_| self.local.is_none()).map(|id| {
             let h = &inbox.headers[id];
-            (h.sample, h.account)
+            (
+                self.live.is_none().then_some(h.sample),
+                h.account,
+                inbox.labels[h.account].as_str(),
+            )
         });
         let command = ui.column().fill().children(|ui| {
             ui.key((inbox.selected, self.local.is_some()), |ui| {
@@ -473,28 +589,16 @@ impl Posta {
         });
         match command {
             Some(Command::Back) => self.back(),
-            Some(Command::Reply | Command::Forward) => {
-                let reply = matches!(command, Some(Command::Reply));
-                let prefix = if reply {
-                    zh::REPLY_PREFIX
-                } else {
-                    zh::FWD_PREFIX
-                };
-                self.compose(Editor {
-                    account: origin.map(|o| o.1).unwrap_or_default(),
-                    to: if reply {
-                        if mail.reply_to.is_empty() {
-                            mail.address.clone()
-                        } else {
-                            mail.reply_to.clone()
-                        }
-                    } else {
-                        String::new()
-                    },
-                    subject: format!("{prefix}{}", mail.subject),
-                    body: format!("\n\n> {}", mail.plain.replace('\n', "\n> ")),
-                    ..Editor::default()
-                });
+            Some(Command::Reply | Command::ReplyAll | Command::Forward) => {
+                let profile = self.live.as_ref().and_then(|l| l.accounts.first());
+                let mut editor = Editor::reply(
+                    mail,
+                    profile,
+                    !matches!(command, Some(Command::Forward)),
+                    matches!(command, Some(Command::ReplyAll)),
+                );
+                editor.account = origin.map(|o| o.1).unwrap_or_default();
+                self.compose(editor);
             }
             Some(Command::Save(files)) => self.transfers.choose(ui, files),
             Some(Command::Open(file)) => self.transfers.open(file),

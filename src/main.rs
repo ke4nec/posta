@@ -1,10 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod app;
 mod components;
 mod mail;
+mod outbox;
 mod platform;
 mod settings;
+mod sync;
 mod zh;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

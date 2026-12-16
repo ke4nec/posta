@@ -1,3 +1,31 @@
+pub fn clipboard_files() -> Vec<std::path::PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows_sys::Win32::{System::DataExchange::*, UI::Shell::DragQueryFileW};
+    const CF_HDROP: u32 = 15;
+    // GetClipboardData owns the handle until CloseClipboard. Copy paths before closing it.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Vec::new();
+        }
+        let files = GetClipboardData(CF_HDROP);
+        let mut paths = Vec::new();
+        if !files.is_null() {
+            let count = DragQueryFileW(files, u32::MAX, std::ptr::null_mut(), 0);
+            for i in 0..count {
+                let length = DragQueryFileW(files, i, std::ptr::null_mut(), 0);
+                let mut path = vec![0; length as usize + 1];
+                if DragQueryFileW(files, i, path.as_mut_ptr(), length + 1) == length {
+                    paths.push(OsString::from_wide(&path[..length as usize]).into());
+                }
+            }
+        }
+        CloseClipboard();
+        paths
+    }
+}
+
+pub mod transport;
+pub mod vault;
 use crate::zh;
 use cpui::{AppControl, Bitmap, Waker, Window};
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};

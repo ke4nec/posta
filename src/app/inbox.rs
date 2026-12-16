@@ -20,6 +20,7 @@ pub enum Folder {
     Inbox,
     Starred,
     Account(usize),
+    Server(usize),
 }
 
 impl Folder {
@@ -27,7 +28,7 @@ impl Folder {
         match self {
             Self::Inbox => zh::INBOX,
             Self::Starred => zh::STARS,
-            Self::Account(id) => zh::ACCOUNT_NAMES[id],
+            Self::Account(_) | Self::Server(_) => "邮箱",
         }
     }
 }
@@ -50,10 +51,13 @@ pub struct Header {
 
 pub struct Inbox {
     pub samples: Vec<Letter>,
+    pub records: Vec<crate::sync::Record>,
+    pub labels: Vec<String>,
+    pub folders: Vec<(String, String)>,
     pub headers: Vec<Header>,
     pub visible: Vec<usize>,
     pub selected: Option<usize>,
-    pub unread: [usize; 3],
+    pub unread: Vec<usize>,
     pub folder: Folder,
     pub filter: Filter,
     pub query: String,
@@ -61,6 +65,60 @@ pub struct Inbox {
 }
 
 impl Inbox {
+    pub fn live(
+        accounts: &[crate::account::Account],
+        records: Vec<crate::sync::Record>,
+        folders: Vec<(String, String)>,
+    ) -> Self {
+        let labels = accounts.iter().map(|a| a.label.clone()).collect();
+        let mut unread = vec![0; accounts.len()];
+        let mut headers = Vec::new();
+        for (index, record) in records.iter().enumerate() {
+            if let Some(account) = accounts.iter().position(|a| a.id == record.account) {
+                if record.unread && record.folder == "INBOX" {
+                    unread[account] += 1;
+                }
+                headers.push(Header {
+                    sample: index,
+                    account,
+                    time: "",
+                    unread: record.unread,
+                    starred: record.starred,
+                });
+            }
+        }
+        let mut inbox = Self {
+            records,
+            labels,
+            folders,
+            samples: Vec::new(),
+            headers,
+            unread,
+            visible: Vec::new(),
+            selected: None,
+            folder: Folder::Inbox,
+            filter: Filter::All,
+            query: String::new(),
+            pending: 0,
+        };
+        inbox.refresh();
+        inbox
+    }
+
+    pub fn title(&self) -> &str {
+        match self.folder {
+            Folder::Account(i) => &self.labels[i],
+            Folder::Server(i) => &self.folders[i].1,
+            other => other.title(),
+        }
+    }
+
+    pub fn key(&self) -> Option<i64> {
+        self.selected
+            .and_then(|i| self.records.get(self.headers[i].sample))
+            .map(|r| r.key)
+    }
+
     pub fn sample() -> Self {
         let samples: Vec<_> = SAMPLES
             .iter()
@@ -73,10 +131,13 @@ impl Inbox {
         }
         Self {
             samples,
+            records: Vec::new(),
+            labels: zh::ACCOUNT_NAMES.iter().map(|s| s.to_string()).collect(),
+            folders: Vec::new(),
             visible: (0..headers.len()).collect(),
             headers,
             selected: Some(0),
-            unread,
+            unread: unread.to_vec(),
             folder: Folder::Inbox,
             filter: Filter::All,
             query: String::new(),
@@ -117,6 +178,34 @@ impl Inbox {
 
     pub fn refresh(&mut self) {
         let needle = self.query.trim().to_lowercase();
+        if self.samples.is_empty() {
+            self.visible.clear();
+            for (id, h) in self.headers.iter().enumerate() {
+                let r = &self.records[h.sample];
+                let inside = match self.folder {
+                    Folder::Inbox => r.folder == "INBOX",
+                    Folder::Account(account) => h.account == account && r.folder == "INBOX",
+                    Folder::Starred => h.starred,
+                    Folder::Server(i) => self.folders.get(i).is_some_and(|(account, name)| {
+                        *account == r.account && *name == crate::sync::decode_folder(&r.folder)
+                    }),
+                };
+                if inside
+                    && (self.filter != Filter::Unread || h.unread)
+                    && (self.filter != Filter::Attachment || r.attachment)
+                    && (needle.is_empty()
+                        || [&r.name, &r.address, &r.subject, &r.preview]
+                            .iter()
+                            .any(|s| s.to_lowercase().contains(&needle)))
+                {
+                    self.visible.push(id);
+                }
+            }
+            if !self.selected.is_some_and(|i| self.visible.contains(&i)) {
+                self.selected = self.visible.first().copied();
+            }
+            return;
+        }
         let matched: Vec<_> = self
             .samples
             .iter()
@@ -140,6 +229,7 @@ impl Inbox {
                     Folder::Inbox => true,
                     Folder::Starred => h.starred,
                     Folder::Account(i) => h.account == i,
+                    Folder::Server(_) => false,
                 };
                 in_folder && matched[h.sample] && (self.filter != Filter::Unread || h.unread)
             }));
@@ -150,7 +240,7 @@ impl Inbox {
 
     pub fn current(&self) -> Option<&Letter> {
         self.selected
-            .map(|id| &self.samples[self.headers[id].sample])
+            .and_then(|id| self.samples.get(self.headers[id].sample))
     }
 }
 

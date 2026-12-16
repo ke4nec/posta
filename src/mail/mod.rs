@@ -24,6 +24,8 @@ pub struct Letter {
     pub raw: Arc<[u8]>,
     pub cc: String,
     pub reply_to: String,
+    pub message_id: Option<String>,
+    pub references: Vec<String>,
     pub suspicious_sender: bool,
 }
 
@@ -123,6 +125,14 @@ fn parse_owned(raw: Arc<[u8]>) -> Result<Letter, &'static str> {
         cc: addresses(message.cc()),
         raw: raw.clone(),
         reply_to: addresses(message.reply_to()),
+        message_id: message.message_id().map(str::to_owned),
+        references: message
+            .references()
+            .as_text_list()
+            .unwrap_or_default()
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         suspicious_sender: (name.contains('@') && !name.eq_ignore_ascii_case(address))
             || message.reply_to().is_some_and(|r| {
                 r.iter().filter_map(|a| a.address()).any(|reply| {

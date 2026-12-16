@@ -1,10 +1,13 @@
 pub mod editor;
+pub mod queue;
 pub mod reader;
+mod recipients;
 mod remote;
 pub mod row;
 pub mod transfer;
+pub mod wizard;
 
-use crate::{platform, zh};
+use crate::platform;
 use cpui::{Bitmap, Color, IconName, Motion, Theme, Ui};
 
 pub struct Palette {
@@ -115,10 +118,10 @@ impl Artwork {
     }
 }
 
-pub fn account(ui: &mut Ui<'_>, index: usize) {
-    let color = Palette::new(ui.theme().is_dark()).accounts[index];
+pub fn account(ui: &mut Ui<'_>, index: usize, name: &str) {
+    let color = Palette::new(ui.theme().is_dark()).accounts[index % 3];
     ui.row().items_center().gap(4).children(|ui| {
         ui.row().size(6, 6).rounded_full().bg(color);
-        ui.text(zh::ACCOUNT_NAMES[index]).text_size(11).muted();
+        ui.text(name).text_size(11).muted();
     });
 }

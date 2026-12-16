@@ -1,23 +1,168 @@
 use super::{action, rule};
 use crate::zh;
+use crate::{
+    account::Account,
+    mail::{Letter, attachment::Attachment},
+    outbox::{Content, Draft, Error, Store},
+};
 use cpui::{FileDialog, IconName, Key, Place, Ui};
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
 pub struct Editor {
-    pub to: String,
-    pub subject: String,
-    pub body: String,
+    pub draft: Draft,
     pub account: usize,
-    pub files: Vec<PathBuf>,
     pub collapsed: bool,
+    dirty: Option<Instant>,
+    saved: bool,
+    warning: Option<&'static str>,
+    confirm: bool,
+    pub recipients: super::recipients::Recipients,
     pub discard: bool,
     pub restore: bool,
     pub selection: Option<std::ops::Range<usize>>,
 }
 
+impl std::ops::Deref for Editor {
+    type Target = Content;
+    fn deref(&self) -> &Content {
+        &self.draft.content
+    }
+}
+
+impl std::ops::DerefMut for Editor {
+    fn deref_mut(&mut self) -> &mut Content {
+        &mut self.draft.content
+    }
+}
+
 impl Editor {
-    pub fn show(&mut self, ui: &mut Ui<'_>) -> bool {
+    pub fn resume(draft: Draft) -> Self {
+        Self {
+            draft,
+            saved: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn mailto(to: String, subject: String, body: String) -> Self {
+        Self {
+            draft: Draft {
+                content: Content {
+                    to,
+                    subject,
+                    body,
+                    ..Content::default()
+                },
+                ..Draft::default()
+            },
+            ..Self::default()
+        }
+    }
+
+    pub fn reply(mail: &Letter, profile: Option<&Account>, reply: bool, all: bool) -> Self {
+        let own = profile.map(|p| p.email.as_str()).unwrap_or_default();
+        let mut draft = Draft::default();
+        if reply {
+            let target = if mail.address.eq_ignore_ascii_case(own) {
+                &mail.recipient
+            } else if mail.reply_to.is_empty() {
+                &mail.address
+            } else {
+                &mail.reply_to
+            };
+            let mut seen = std::collections::HashSet::from([own.to_ascii_lowercase()]);
+            let mut clean = |values: &str| {
+                values
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && seen.insert(s.to_ascii_lowercase()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            draft.content.to = clean(target);
+            if all {
+                draft.content.cc = clean(&format!("{},{}", mail.recipient, mail.cc));
+            }
+            draft.content.reply_to = mail.message_id.clone();
+            draft.content.references = mail.references.clone();
+        } else {
+            draft.files = mail.attachments.clone();
+        }
+        draft.content.original_account = profile.map(|p| p.id.clone());
+        let prefix = if reply {
+            zh::REPLY_PREFIX
+        } else {
+            zh::FWD_PREFIX
+        };
+        draft.content.subject = format!("{prefix}{}", mail.subject);
+        draft.content.body = format!("\n\n> {}", mail.plain.replace('\n', "\n> "));
+        Self {
+            draft,
+            ..Self::default()
+        }
+    }
+
+    pub fn bind(&mut self, profile: &Account) {
+        self.draft.content.account = profile.id.clone();
+        self.from = profile.email.clone();
+        self.signature = profile.signature.clone();
+    }
+
+    fn changed(&mut self) {
+        self.saved = false;
+        self.dirty = Some(Instant::now());
+        self.confirm = false;
+    }
+
+    pub fn save(&mut self, store: &mut Store) -> bool {
+        if self.saved {
+            return true;
+        }
+        match store.save(&self.draft, None) {
+            Ok(()) => {
+                self.dirty = None;
+                self.saved = true;
+                self.warning = None;
+                true
+            }
+            Err(error) => {
+                self.warning = Some(error.message());
+                self.dirty = None;
+                self.collapsed = false;
+                false
+            }
+        }
+    }
+
+    fn attach(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            match std::fs::read(path) {
+                Ok(bytes) => {
+                    self.draft.files.push(Attachment::new(
+                        &path.file_name().unwrap_or_default().to_string_lossy(),
+                        bytes,
+                    ));
+                    self.changed();
+                }
+                Err(_) => self.warning = Some("附件无法读取，请重新选择文件"),
+            }
+        }
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        mut store: Option<&mut Store>,
+        profile: Option<&Account>,
+    ) -> bool {
+        let initial = self.draft.content.clone();
+        let was_collapsed = self.collapsed;
+        let mut save_close = false;
+        let mut send = false;
         let theme = ui.theme();
         let (width, height) = ui.window_size();
         let full = width < 760.0;
@@ -46,10 +191,31 @@ impl Editor {
             }
         }
         if let Some(paths) = ui.file_dialog_result("attach") {
-            self.files.extend_from_slice(paths);
+            self.attach(paths);
         }
         if !self.collapsed {
-            self.files.extend_from_slice(ui.dropped_files());
+            self.attach(ui.dropped_files());
+            if !composing && ui.shortcut_pressed(cpui::Shortcut::command('v')) {
+                let paths = crate::platform::clipboard_files();
+                if !paths.is_empty() {
+                    self.attach(&paths);
+                } else if let Some(image) = ui.clipboard_image() {
+                    self.draft
+                        .files
+                        .push(Attachment::new("截图.png", image.into_png()));
+                    self.changed();
+                }
+            }
+            if let Some(path) = ui
+                .file_dialog_result("save-draft")
+                .and_then(|paths| paths.first())
+            {
+                self.warning = Some(if self.draft.export(path).is_ok() {
+                    "已另存草稿和附件"
+                } else {
+                    "另存失败，请检查磁盘空间和权限"
+                });
+            }
         }
         ui.overlay(Place::At(width - w - right, height - h))
             .size(w, h)
@@ -82,6 +248,12 @@ impl Editor {
                         } else if action(ui, IconName::Minus, zh::MINIMIZE) {
                             self.collapsed = true;
                         }
+                        if !self.collapsed
+                            && store.is_some()
+                            && action(ui, IconName::Close, "保存并关闭")
+                        {
+                            save_close = true;
+                        }
                         if action(ui, IconName::Trash, zh::DISCARD) {
                             self.discard = true;
                             self.collapsed = false;
@@ -92,6 +264,30 @@ impl Editor {
                 }
                 rule(ui);
                 ui.column().fill().px(18).pb(14).gap(4).children(|ui| {
+                    if let Some(text) = self.warning {
+                        ui.row().w_fill().items_center().gap(5).children(|ui| {
+                            ui.text(text).w_fill().text_sm();
+                            if ui.button("另存本地").ghost().clicked(){
+                                ui.show_file_dialog("save-draft",FileDialog::open_folder());
+                            }
+                            if ui.button("重试保存").clicked()
+                                && let Some(db) = store.as_deref_mut()
+                            {
+                                self.save(db);
+                            }
+                        });
+                    }
+                    if self.confirm {
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.text("主题为空，仍要发送吗？").w_fill();
+                            if ui.button("取消").clicked() {
+                                self.confirm = false;
+                            }
+                            if ui.button("确认发送").primary().clicked() {
+                                send = true;
+                            }
+                        });
+                    }
                     if self.discard {
                         ui.row().w_fill().items_center().gap(5).children(|ui| {
                             ui.text(zh::DISCARD_CONFIRM).w_fill();
@@ -99,13 +295,24 @@ impl Editor {
                                 self.discard = false;
                             }
                             if ui.button(zh::DISCARD).danger().clicked() {
-                                remove = true;
+                                if let Some(db) = store.as_deref_mut()
+                                    && let Err(e) = db.discard(&self.draft.id)
+                                {
+                                    self.warning = Some(e.message());
+                                } else {
+                                    remove = true;
+                                }
                             }
                         });
                     }
                     ui.row().h(32).w_fill().items_center().children(|ui| {
                         ui.text(zh::FROM).w(64).muted();
-                        if ui
+                        if let Some(account) = profile {
+                            ui.row().size(7,7).rounded_full().bg(super::Palette::new(theme.is_dark()).accounts[self.account%3]);
+                            ui.text(&account.email).w_fill().truncate();
+                        } else if store.is_some() {
+                            ui.text(zh::NO_ACCOUNT).muted();
+                        } else if ui
                             .button(zh::ADDRESSES[self.account])
                             .ghost()
                             .icon_end(IconName::ChevronDown)
@@ -117,17 +324,16 @@ impl Editor {
                         }
                     });
                     rule(ui);
-                    ui.row().w_fill().items_center().children(|ui| {
-                        ui.text(zh::TO).w(64).muted();
-                        ui.textarea(&mut self.to)
-                            .aria_label(zh::TO)
-                            .placeholder(zh::PASTE)
-                            .multiline(1)
-                            .max_rows(3)
-                            .unframed()
-                            .w_fill();
-                    });
-                    rule(ui);
+                    if store.is_some(){
+                        self.recipients.show(ui,&mut self.draft.content);
+                    }else{
+                        ui.row().w_fill().items_center().children(|ui|{
+                            ui.text(zh::TO).w(64).muted();
+                            ui.textarea(&mut self.to).aria_label(zh::TO).placeholder(zh::PASTE)
+                                .multiline(1).max_rows(3).unframed().w_fill();
+                        });
+                        rule(ui);
+                    }
                     ui.row().w_fill().items_center().children(|ui| {
                         ui.text(zh::SUBJECT).w(64).muted();
                         ui.text_input(&mut self.subject)
@@ -153,15 +359,28 @@ impl Editor {
                     } else if let Some(selection) = ui.text_selection(&edit) {
                         self.selection = Some(selection.range());
                     }
-                    if !self.files.is_empty() {
+                    if store.is_some() {
+                        ui.row().w_fill().items_center().children(|ui| {
+                            ui.text("签名").w(64).muted();
+                            ui.text_input(&mut self.signature)
+                                .aria_label("签名")
+                                .unframed()
+                                .w_fill();
+                        });
+                    }
+                    if !self.draft.files.is_empty() {
                         let mut delete = None;
                         ui.scroll().w_fill().max_h(74).children(|ui| {
-                            for (i, file) in self.files.iter().enumerate() {
+                            for (i, file) in self.draft.files.iter().enumerate() {
                                 ui.row().w_fill().gap(6).items_center().children(|ui| {
                                     ui.icon(IconName::Paperclip).size(14);
-                                    ui.text(file.file_name().unwrap_or_default().to_string_lossy())
-                                        .w_fill()
-                                        .truncate();
+                                    ui.text(format!(
+                                        "{}  ·  {} KB",
+                                        file.name,
+                                        file.data.len().div_ceil(1024)
+                                    ))
+                                    .w_fill()
+                                    .truncate();
                                     if action(ui, IconName::Close, zh::REMOVE) {
                                         delete = Some(i);
                                     }
@@ -169,24 +388,98 @@ impl Editor {
                             }
                         });
                         if let Some(index) = delete {
-                            self.files.remove(index);
+                            self.draft.files.remove(index);
+                            self.changed();
                         }
                     }
                     rule(ui);
                     ui.row().w_fill().gap(8).items_center().children(|ui| {
-                        ui.button(zh::SEND)
+                        let size = self.draft.files.iter().map(|f| f.data.len()).sum::<usize>();
+                        let large = profile
+                            .and_then(|a| a.size)
+                            .is_some_and(|max| size.div_ceil(3) * 4 > max);
+                        if ui
+                            .button(zh::SEND)
                             .primary()
                             .icon(IconName::Send)
-                            .disabled(true)
-                            .tooltip(zh::NO_ACCOUNT);
+                            .disabled(
+                                composing
+                                    || large
+                                    || profile.is_none_or(|p| {
+                                        !p.can_send || p.id != self.draft.content.account
+                                    }),
+                            )
+                            .clicked()
+                        {
+                            if self.subject.trim().is_empty() {
+                                self.confirm = true;
+                            } else {
+                                send = true;
+                            }
+                        }
                         if action(ui, IconName::Paperclip, zh::ATTACH) {
                             ui.show_file_dialog("attach", FileDialog::open_files());
                         }
                         ui.spacer();
-                        ui.text(zh::TEMP).text_sm().muted();
+                        if let Some(db) = store.as_deref_mut() {
+                            if large {
+                                ui.text(Error::TooLarge.message()).text_sm();
+                            } else if size > 0 {
+                                ui.text(format!("{} KB", size.div_ceil(1024)))
+                                    .text_sm()
+                                    .muted();
+                            }
+                            if ui
+                                .button(if self.saved { "已保存" } else { "存草稿" })
+                                .ghost()
+                                .clicked()
+                            {
+                                self.save(db);
+                            }
+                        } else {
+                            ui.text(zh::TEMP).text_sm().muted();
+                        }
                     });
                 });
             });
+        if self.draft.content != initial {
+            self.changed();
+        }
+        if !remove && let Some(db) = store {
+            if send
+                && !composing
+                && let Some(account) = profile
+            {
+                let result = self.draft.prepare().and_then(|(_, wire)| {
+                    if self.draft.content.account != account.id
+                        || self.from != account.email
+                        || !account.can_send
+                    {
+                        return Err(Error::Auth);
+                    }
+                    if account.size.is_some_and(|max| wire.len() > max) {
+                        return Err(Error::TooLarge);
+                    }
+                    db.save(&self.draft, Some(account.undo))
+                });
+                match result {
+                    Ok(()) => return true,
+                    Err(error) => {
+                        self.warning = Some(error.message());
+                        self.confirm = false;
+                    }
+                }
+            }
+            let delay = Duration::from_secs(2);
+            if save_close
+                || (!was_collapsed && self.collapsed)
+                || self.dirty.is_some_and(|since| since.elapsed() >= delay)
+            {
+                remove = self.save(db) && save_close;
+            } else if let Some(since) = self.dirty {
+                ui.request_repaint_after(delay.saturating_sub(since.elapsed()));
+            }
+        }
         remove
     }
 }

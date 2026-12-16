@@ -1,0 +1,373 @@
+pub mod smtp;
+#[cfg(test)]
+mod tests;
+
+use crate::mail::attachment::Attachment;
+use lettre::message::{Mailbox, Mailboxes, Message, MultiPart, SinglePart, header::ContentType};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Error {
+    Storage,
+    Invalid,
+    Network,
+    Auth,
+    Tls,
+    OAuth,
+    Vault,
+    Proxy,
+    Rejected,
+    TooLarge,
+    Conflict,
+}
+
+impl Error {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Auth => "认证失败，请核对用户名和授权码，确认已开启邮箱服务",
+            Self::Tls => "无法建立安全连接，请核对加密方式、主机名和证书",
+            Self::Network => "无法连接，请检查网络、服务器地址和端口",
+            Self::Proxy => "代理连接失败，请检查代理地址和端口",
+            Self::OAuth => "当前版本暂不支持 OAuth 2.0 登录，可尝试应用专用密码或授权码",
+            Self::Vault => "Windows 凭据管理器不可用，可以选择仅本次使用",
+            Self::Rejected => "服务端拒绝操作，请检查协议、服务开关或文件夹映射",
+            Self::Storage => "本地保存或读取失败，请检查磁盘空间和权限",
+            Self::Invalid => "请检查邮箱地址、必填信息和端口",
+            Self::TooLarge => "邮件超过服务器大小限制，请移除部分附件",
+            Self::Conflict => "状态已变化，请核对当前邮件后再试",
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Storage
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(_: std::io::Error) -> Self {
+        Self::Network
+    }
+}
+
+pub fn millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
+pub struct Content {
+    pub account: String,
+    pub from: String,
+    pub to: String,
+    pub cc: String,
+    pub bcc: String,
+    pub subject: String,
+    pub body: String,
+    pub signature: String,
+    pub original_account: Option<String>,
+    pub reply_to: Option<String>,
+    pub references: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct Draft {
+    pub id: String,
+    pub content: Content,
+    pub files: Vec<Attachment>,
+}
+
+impl Default for Draft {
+    fn default() -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            content: Content::default(),
+            files: Vec::new(),
+        }
+    }
+}
+
+pub fn addresses(value: &str) -> Result<Vec<Mailbox>> {
+    if value.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut normalized = String::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    for ch in value.chars() {
+        match ch {
+            '"' if !escaped => {
+                quoted = !quoted;
+                normalized.push(ch);
+            }
+            '\r' | '\n' if quoted => return Err(Error::Invalid),
+            '\r' | '\n' | ',' | ';' | '，' | '；' if !quoted => {
+                if !normalized.trim_end().ends_with(',') && !normalized.trim().is_empty() {
+                    normalized.push(',');
+                }
+            }
+            _ => normalized.push(ch),
+        }
+        escaped = ch == '\\' && !escaped;
+    }
+    if quoted {
+        return Err(Error::Invalid);
+    }
+    let list = normalized
+        .trim()
+        .trim_end_matches(',')
+        .parse::<Mailboxes>()
+        .map_err(|_| Error::Invalid)?;
+    if list.iter().next().is_none() {
+        return Err(Error::Invalid);
+    }
+    Ok(list.into_iter().collect())
+}
+
+impl Draft {
+    pub fn export(&self, folder: &Path) -> std::io::Result<()> {
+        let staging = tempfile::Builder::new()
+            .prefix("Posta-")
+            .tempdir_in(folder)?;
+        let draft = &self.content;
+        let text = format!(
+            "发件人：{}\r\n收件人：{}\r\n抄送：{}\r\n密送：{}\r\n主题：{}\r\n\r\n{}\r\n\r\n{}",
+            draft.from, draft.to, draft.cc, draft.bcc, draft.subject, draft.body, draft.signature
+        );
+        std::fs::write(staging.path().join("草稿.txt"), text)?;
+        for file in &self.files {
+            file.save(staging.path(), &std::sync::atomic::AtomicBool::new(false))?;
+        }
+        std::fs::rename(
+            staging.path(),
+            folder.join(format!("草稿-{}", Uuid::new_v4())),
+        )?;
+        Ok(())
+    }
+
+    pub fn prepare(&self) -> Result<(Vec<String>, Vec<u8>)> {
+        let c = &self.content;
+        if c.subject.contains(['\r', '\n']) || c.account.is_empty() {
+            return Err(Error::Invalid);
+        }
+        let sender: Mailbox = c.from.parse().map_err(|_| Error::Invalid)?;
+        let mut builder = Message::builder()
+            .from(sender)
+            .subject(&c.subject)
+            .message_id(Some(format!("<{}@posta.local>", self.id)));
+        let mut seen = HashSet::new();
+        let mut envelope = Vec::new();
+        for (index, values) in [&c.to, &c.cc, &c.bcc].iter().enumerate() {
+            for mailbox in addresses(values)? {
+                let address = mailbox.email.to_string();
+                if !seen.insert(address.to_ascii_lowercase()) {
+                    continue;
+                }
+                envelope.push(address);
+                builder = match index {
+                    0 => builder.to(mailbox),
+                    1 => builder.cc(mailbox),
+                    _ => builder.bcc(mailbox),
+                };
+            }
+        }
+        if envelope.is_empty() {
+            return Err(Error::Invalid);
+        }
+        if let Some(parent) = &c.reply_to {
+            let safe = |id: &str| id.contains('@') && !id.contains(['\r', '\n', '<', '>', ' ']);
+            if safe(parent) {
+                let mut refs = c
+                    .references
+                    .iter()
+                    .filter(|s| safe(s))
+                    .map(|s| format!("<{s}>"))
+                    .collect::<Vec<_>>();
+                let id = format!("<{parent}>");
+                if refs.last() != Some(&id) {
+                    refs.push(id.clone());
+                }
+                builder = builder.in_reply_to(id).references(refs.join(" "));
+            }
+        }
+        let text = if c.signature.is_empty() {
+            c.body.clone()
+        } else {
+            format!("{}\n\n-- \n{}", c.body, c.signature)
+        };
+        let body = SinglePart::plain(text);
+        let message = if self.files.is_empty() {
+            builder.singlepart(body)
+        } else {
+            let mut all = MultiPart::mixed().singlepart(body);
+            for file in &self.files {
+                let mime =
+                    ContentType::parse("application/octet-stream").map_err(|_| Error::Invalid)?;
+                let part = lettre::message::Attachment::new(file.name.clone())
+                    .body(file.data.to_vec(), mime);
+                all = all.singlepart(part);
+            }
+            builder.multipart(all)
+        }
+        .map_err(|_| Error::Invalid)?;
+        Ok((envelope, message.formatted()))
+    }
+}
+
+pub struct Store(pub(crate) Connection);
+mod management;
+pub use management::{Decision, Entry};
+
+impl Store {
+    pub fn open(root: &Path) -> Result<Self> {
+        let directory = root.join("protected");
+        std::fs::create_dir_all(&directory).map_err(|_| Error::Storage)?;
+        let conn = Connection::open(directory.join("mail.sqlite3"))?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.execute_batch("
+            PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=FULL;
+            PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, config TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS messages(
+                key INTEGER PRIMARY KEY, account TEXT NOT NULL, folder TEXT NOT NULL, validity INTEGER NOT NULL,
+                uid INTEGER NOT NULL, stamp INTEGER NOT NULL, sender TEXT NOT NULL, address TEXT NOT NULL,
+                subject TEXT NOT NULL, preview TEXT NOT NULL, unread INTEGER NOT NULL, starred INTEGER NOT NULL,
+                attachment INTEGER NOT NULL, body BLOB, UNIQUE(account,folder,validity,uid)
+            );
+            CREATE INDEX IF NOT EXISTS recent ON messages(account,folder,stamp DESC);
+            CREATE TABLE IF NOT EXISTS folders(account TEXT, name TEXT, validity INTEGER, PRIMARY KEY(account,name));
+            CREATE TABLE IF NOT EXISTS letters(
+                id TEXT PRIMARY KEY, account TEXT NOT NULL, content TEXT NOT NULL,
+                wire BLOB, updated INTEGER NOT NULL, hold_until INTEGER,
+                copy TEXT NOT NULL DEFAULT 'none', retry_copy INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS files(
+                letter TEXT REFERENCES letters ON DELETE CASCADE, ordinal INTEGER,
+                name TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(letter,ordinal)
+            );
+            CREATE TABLE IF NOT EXISTS recipients(
+                letter TEXT REFERENCES letters ON DELETE CASCADE, address TEXT NOT NULL,
+                state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL DEFAULT 0,
+                code INTEGER, PRIMARY KEY(letter,address)
+            );
+            CREATE INDEX IF NOT EXISTS ready ON recipients(state,due);
+        ")?;
+        Ok(Self(conn))
+    }
+
+    // Only called once on process startup before any workers can claim an envelope.
+    pub fn recover(&mut self) -> Result<()> {
+        self.0.execute_batch(
+            "
+            BEGIN IMMEDIATE;
+            UPDATE recipients SET state='unknown' WHERE state='finishing';
+            UPDATE recipients SET state='queued' WHERE state='sending';
+            UPDATE letters SET hold_until=-1 WHERE hold_until IS NOT NULL;
+            UPDATE letters SET copy='uncertain' WHERE copy='appending';
+            COMMIT;
+        ",
+        )?;
+        Ok(())
+    }
+
+    pub fn save(&mut self, draft: &Draft, enqueue: Option<u8>) -> Result<()> {
+        let prepared = enqueue.map(|_| draft.prepare()).transpose()?;
+        let c = &draft.content;
+        let json = serde_json::to_string(c).map_err(|_| Error::Storage)?;
+        let stamp = now();
+        let until = match enqueue {
+            Some(seconds @ 1..=60) => Some(millis() + i64::from(seconds) * 1000),
+            Some(0) | None => None,
+            _ => return Err(Error::Invalid),
+        };
+        let tx = self.0.transaction()?;
+        let changed=tx.execute("INSERT INTO letters(id,account,content,wire,updated,hold_until) VALUES(?1,?2,?3,?4,?5,?6)
+            ON CONFLICT(id) DO UPDATE SET account=excluded.account,content=excluded.content,
+            wire=excluded.wire,updated=excluded.updated,hold_until=excluded.hold_until WHERE letters.wire IS NULL",
+            params![draft.id,c.account,json,prepared.as_ref().map(|(_,w)|w),stamp,until])?;
+        if changed != 1 {
+            return Err(Error::Conflict);
+        }
+        tx.execute("DELETE FROM files WHERE letter=?1", [&draft.id])?;
+        for (i, file) in draft.files.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO files VALUES(?1,?2,?3,?4)",
+                params![draft.id, i as i64, file.name, file.data.as_ref()],
+            )?;
+        }
+        if let Some((recipients, _)) = prepared {
+            for address in recipients {
+                tx.execute(
+                    "INSERT INTO recipients(letter,address,state) VALUES(?1,?2,'queued')",
+                    params![draft.id, address],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn draft(&self, id: &str) -> Result<Draft> {
+        let json: String = self.0.query_row(
+            "SELECT content FROM letters WHERE id=?1 AND wire IS NULL",
+            [id],
+            |row| row.get(0),
+        )?;
+        let content = serde_json::from_str(&json).map_err(|_| Error::Storage)?;
+        let mut q = self
+            .0
+            .prepare("SELECT name,data FROM files WHERE letter=?1 ORDER BY ordinal")?;
+        let files = q
+            .query_map([id], |r| {
+                Ok(Attachment::new(
+                    &r.get::<_, String>(0)?,
+                    r.get::<_, Vec<u8>>(1)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Draft {
+            id: id.to_owned(),
+            content,
+            files,
+        })
+    }
+
+    pub fn discard(&self, id: &str) -> Result<()> {
+        self.0
+            .execute("DELETE FROM letters WHERE id=?1 AND wire IS NULL", [id])?;
+        Ok(())
+    }
+
+    pub fn ready(&self, account: &str, at: i64) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT l.id FROM letters l JOIN recipients r ON l.id=r.letter
+            WHERE l.account=?1 AND (l.hold_until IS NULL OR l.hold_until BETWEEN 0 AND ?3)
+            AND r.state='queued' AND r.due<=?2 ORDER BY updated LIMIT 1",
+                params![account, at, millis()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+}

@@ -1,4 +1,5 @@
 mod inbox;
+mod live;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -40,6 +41,7 @@ pub fn options() -> Options {
 
 pub struct Posta {
     desktop: Option<Desktop>,
+    live: Option<live::Live>,
     settings: crate::settings::Settings,
     save_settings: bool,
     art: Artwork,
@@ -68,6 +70,7 @@ impl Default for Posta {
     fn default() -> Self {
         Self {
             desktop: None,
+            live: None,
             settings: Default::default(),
             save_settings: false,
             art: Artwork::default(),
@@ -98,7 +101,7 @@ impl Posta {
     pub fn new(desktop: Desktop, settings: std::io::Result<crate::settings::Settings>) -> Self {
         let available = settings.is_ok();
         let settings = settings.unwrap_or_default();
-        Self {
+        let mut app = Self {
             desktop: Some(desktop),
             nav: settings.nav,
             list: settings.list,
@@ -109,7 +112,9 @@ impl Posta {
             message: (!available).then_some(zh::SETTINGS_FAILED),
             save_settings: available,
             ..Self::default()
-        }
+        };
+        app.setup();
+        app
     }
 
     fn load(&mut self, path: PathBuf) {
@@ -132,17 +137,51 @@ impl Posta {
         self.reading = false;
     }
 
-    fn compose(&mut self, editor: Editor) {
-        if let Some(current) = self.editor.as_mut() {
+    fn compose(&mut self, mut editor: Editor) {
+        if let Some(live) = &mut self.live {
+            if let Some(current) = &mut self.editor
+                && !current.save(&mut live.store)
+            {
+                return;
+            }
+            if editor.draft.content.account.is_empty()
+                && let Some(profile) = live.accounts.first()
+            {
+                editor.bind(profile);
+            }
+            for entry in live
+                .entries
+                .iter()
+                .filter(|e| e.account == editor.draft.content.account)
+            {
+                for (address, state, _, _) in &entry.recipients {
+                    if state == "submitted"
+                        && !editor.recipients.recent.contains(address)
+                        && editor.recipients.recent.len() < 100
+                    {
+                        editor.recipients.recent.push(address.clone());
+                    }
+                }
+            }
+            live.queue = None;
+            live.refresh_entries();
+        } else if let Some(current) = &mut self.editor {
             current.collapsed = false;
             current.restore = true;
             self.message = Some(zh::CONFLICT);
-        } else {
-            self.editor = Some(editor);
+            return;
         }
+        self.editor = Some(editor);
     }
 
     fn toggle_sync(&mut self, ui: &Ui<'_>) {
+        if let Some(live) = &mut self.live {
+            live.refresh();
+            return;
+        }
+        if self.desktop.is_some() {
+            return;
+        }
         if self.incoming.take().is_some() {
             return;
         }
@@ -257,19 +296,35 @@ impl App for Posta {
                 match event {
                     Activation::Open(path) => self.load(path),
                     Activation::Inbox => self.back(),
-                    Activation::Compose { to, subject, body } => self.compose(Editor {
-                        to,
-                        subject,
-                        body,
-                        ..Editor::default()
-                    }),
+                    Activation::Compose { to, subject, body } => {
+                        self.compose(Editor::mailto(to, subject, body))
+                    }
                 }
             }
         }
     }
 
     fn close_requested(&mut self, _: Window) -> bool {
-        if let Some(editor) = &mut self.editor {
+        if let Some(live) = &mut self.live {
+            if let Some(editor) = &mut self.editor
+                && !editor.save(&mut live.store)
+            {
+                return false;
+            }
+            match live.store.holds() {
+                Ok(holds) if !holds.is_empty() => {
+                    live.exit = true;
+                    live.refresh_entries();
+                    live.wizard = None;
+                    return false;
+                }
+                Err(e) => {
+                    self.message = Some(e.message());
+                    return false;
+                }
+                _ => {}
+            }
+        } else if let Some(editor) = &mut self.editor {
             editor.collapsed = false;
             editor.discard = true;
             return false;
@@ -294,7 +349,13 @@ impl App for Posta {
             self.message = Some(result);
         }
         self.receive(ui);
-        self.shortcuts(ui);
+        if self
+            .live
+            .as_ref()
+            .is_none_or(|l| l.wizard.is_none() || self.local.is_some())
+        {
+            self.shortcuts(ui);
+        }
         if self.editor.as_ref().is_none_or(|e| e.collapsed)
             && let Some(path) = ui.dropped_files().first()
         {
@@ -302,6 +363,9 @@ impl App for Posta {
         }
         if let Some(path) = ui.file_dialog_result("eml").and_then(|v| v.first()) {
             self.load(path.clone());
+        }
+        if self.live_frame(ui) {
+            return;
         }
         if self.inbox.is_some() {
             self.layout(ui);
@@ -318,10 +382,23 @@ impl App for Posta {
                 ui.text(zh::OPENING);
             });
         }
-        if let Some(editor) = &mut self.editor
-            && editor.show(ui)
-        {
-            self.editor = None;
+        if let Some(editor) = &mut self.editor {
+            let close = if let Some(live) = &mut self.live {
+                let profile = live
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == editor.draft.content.account);
+                let result = editor.show(ui, Some(&mut live.store), profile);
+                if result {
+                    live.refresh_entries();
+                }
+                result
+            } else {
+                editor.show(ui, None, None)
+            };
+            if close {
+                self.editor = None;
+            }
         }
     }
 }

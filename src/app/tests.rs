@@ -74,7 +74,7 @@ fn typing_and_attachment_survive_collapse_and_theme_change() {
     h.settle();
     h.type_text("见");
     let editor = h.app.editor.as_ref().unwrap();
-    assert_eq!(editor.files.len(), 1);
+    assert_eq!(editor.draft.files.len(), 1);
     assert_eq!(editor.body, "周六会见面");
 }
 
@@ -239,4 +239,54 @@ fn capture(h: &Harness<Posta>, name: &str) {
         .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8])
         .collect();
     writer.write_image_data(&pixels).unwrap();
+}
+
+#[test]
+fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
+    h.app.live = Some(live);
+    h.settle();
+    capture(&h, "welcome");
+    h.click(Role::Button, "手动配置");
+    h.settle();
+    capture(&h, "setup");
+    let live = h.app.live.as_mut().unwrap();
+    let mut profile = crate::account::Account::preset("mail@example.org");
+    profile.can_send = true;
+    profile.save(&live.store, "synthetic", false).unwrap();
+    live.store
+        .0
+        .execute("INSERT INTO folders VALUES(?1,'INBOX',1)", [&profile.id])
+        .unwrap();
+    live.store.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+        VALUES(?1,'INBOX',1,1,100,'林夏','test@example.org','周六的骑行路线','东门',1,0,1,?2)",
+        rusqlite::params![profile.id,include_bytes!("../../assets/mail/ride.eml").as_slice()]).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    assert!(live.wizard.is_none());
+    let index = live.store.index().unwrap();
+    h.app.inbox = Some(Inbox::live(&live.accounts, index, vec![]));
+    h.app.live = Some(live);
+    for _ in 0..50 {
+        h.frame();
+        if h.app.live.as_ref().unwrap().body.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.settle();
+    assert!(h.app.live.as_ref().unwrap().body.is_some());
+    capture(&h, "offline");
+    h.click(Role::Button, zh::REPLY);
+    h.settle();
+    assert_eq!(h.app.editor.as_ref().unwrap().from, profile.email);
+    capture(&h, "reply");
+    h.click(Role::Button, "保存并关闭");
+    h.settle();
+    assert!(h.app.editor.is_none());
+    let db = crate::outbox::Store::open(dir.path()).unwrap();
+    let entry = db.entries().unwrap().pop().unwrap();
+    assert_eq!(db.draft(&entry.id).unwrap().content.account, profile.id);
 }

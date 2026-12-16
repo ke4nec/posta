@@ -1,0 +1,199 @@
+use super::*;
+use crate::outbox::{Draft, Store};
+use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivatePkcs8KeyDer};
+
+struct TlsAcceptor(std::sync::Arc<ServerConfig>);
+
+impl TlsAcceptor {
+    fn accept(
+        self,
+        mut socket: TcpStream,
+    ) -> std::io::Result<StreamOwned<ServerConnection, TcpStream>> {
+        let mut session = ServerConnection::new(self.0).unwrap();
+        session.complete_io(&mut socket)?;
+        Ok(StreamOwned::new(session, socket))
+    }
+}
+use std::{net::TcpListener, thread, time::Duration};
+
+fn fixture(domain: &str, starttls: bool) -> (Endpoint, TcpListener, TlsAcceptor) {
+    let cert = rcgen::generate_simple_self_signed(vec![domain.into()]).unwrap();
+    let key = PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
+    // This loopback-only peer must negotiate the same algorithms as Windows 10 Schannel.
+    #[allow(deprecated)]
+    let config =
+        ServerConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], key.into())
+            .unwrap();
+    let acceptor = TlsAcceptor(std::sync::Arc::new(config));
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut endpoint = Endpoint::new(
+        "localhost",
+        server.local_addr().unwrap().port(),
+        "me@example.org",
+    );
+    endpoint.starttls = starttls;
+    endpoint.proxy.clear();
+    endpoint.test_root = Some(cert.cert.der().to_vec());
+    (endpoint, server, acceptor)
+}
+
+fn accept(server: TcpListener) -> TcpStream {
+    let socket = server.accept().unwrap().0;
+    socket
+        .set_read_timeout(Some(Duration::from_secs(6)))
+        .unwrap();
+    socket
+}
+
+fn command<S: Read + Write>(stream: &mut BufReader<S>, prefix: &str, reply: &str) {
+    let mut line = String::new();
+    stream.read_line(&mut line).unwrap();
+    assert!(line.starts_with(prefix), "expected {prefix}");
+    stream.get_mut().write_all(reply.as_bytes()).unwrap();
+    stream.get_mut().flush().unwrap();
+}
+
+#[test]
+fn encrypted_submission_recovers_attachment_and_checks_final_reply() {
+    for upgrade in [true, false] {
+        let (endpoint, server, acceptor) = fixture("localhost", upgrade);
+        let worker = thread::spawn(move || {
+            let mut socket = accept(server);
+            if upgrade {
+                socket.write_all(b"220 hello\r\n").unwrap();
+                let mut plain = BufReader::new(socket);
+                command(&mut plain, "EHLO ", "250-local\r\n250 STARTTLS\r\n");
+                command(&mut plain, "STARTTLS", "220 go\r\n");
+                socket = plain.into_inner();
+            }
+            let mut stream = BufReader::new(acceptor.accept(socket).unwrap());
+            if !upgrade {
+                stream.get_mut().write_all(b"220 ready\r\n").unwrap();
+            }
+            command(
+                &mut stream,
+                "EHLO ",
+                "250-local\r\n250-SIZE 3000000\r\n250 AUTH PLAIN\r\n",
+            );
+            command(&mut stream, "AUTH PLAIN ", "235 ready\r\n");
+            command(&mut stream, "MAIL FROM:<me@example.org>", "250 sender\r\n");
+            command(
+                &mut stream,
+                "RCPT TO:<recipient@example.org>",
+                "250 accepted\r\n",
+            );
+            command(&mut stream, "DATA", "354 continue\r\n");
+            let mut wire = Vec::new();
+            loop {
+                let mut line = Vec::new();
+                assert!(stream.read_until(b'\n', &mut line).unwrap() > 0);
+                if line == b".\r\n" {
+                    break;
+                }
+                if line.starts_with(b"..") {
+                    line.remove(0);
+                }
+                wire.extend_from_slice(&line);
+            }
+            stream.get_mut().write_all(b"250 accepted\r\n").unwrap();
+            let message = crate::mail::parse(&wire).unwrap();
+            assert_eq!(&*message.attachments[0].data, b"hello");
+            assert!(message.plain.contains(".line"));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut draft = Draft::default();
+        draft.content.account = "work".into();
+        draft.content.from = "me@example.org".into();
+        draft.content.to = "recipient@example.org".into();
+        draft.content.body = ".line".into();
+        draft.files.push(crate::mail::attachment::Attachment::new(
+            "a.txt",
+            b"hello".as_slice(),
+        ));
+        Store::open(dir.path())
+            .unwrap()
+            .save(&draft, Some(0))
+            .unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.recover().unwrap();
+        let (mut smtp, limit) = endpoint.smtp("test").unwrap();
+        assert_eq!(limit, Some(3000000));
+        store
+            .submit(&mut smtp, &draft.id, "work", 0, limit)
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(store.entries().unwrap()[0].recipients[0].1, "submitted");
+    }
+}
+
+#[test]
+fn certificate_name_mismatch_aborts_before_authentication() {
+    let (endpoint, server, acceptor) = fixture("mismatch.invalid", false);
+    let worker = thread::spawn(move || {
+        if let Ok(mut secure) = acceptor.accept(accept(server)) {
+            let mut buf = [0u8; 256];
+            assert_eq!(secure.read(&mut buf).unwrap_or_default(), 0);
+        }
+    });
+    assert!(matches!(endpoint.smtp("test"), Err(Error::Tls)));
+    worker.join().unwrap();
+}
+
+#[test]
+fn imap_id_before_login_and_chinese_folder_sync() {
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let worker = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        command(
+            &mut stream,
+            "P3 CAPABILITY",
+            "* CAPABILITY IMAP4rev1 ID\r\nP3 OK done\r\n",
+        );
+        command(&mut stream, "P4 ID ", "* ID NIL\r\nP4 OK done\r\n");
+        let raw = "From: Lin <lin@example.org>\r\nSubject: hello\r\n\r\n";
+        let headers = format!(
+            "* 1 FETCH (UID 12 FLAGS () BODY[HEADER] {{{}}}\r\n{raw})\r\n",
+            raw.len()
+        );
+        for (expected, response) in [
+            ("LOGIN ", ""),
+            ("EXAMINE ", "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n"),
+            ("FETCH 1:*", headers.as_str()),
+            ("UID SEARCH SINCE ", "* SEARCH 12\r\n"),
+            (
+                "LIST ",
+                "* LIST () \"/\" \"INBOX\"\r\n* LIST () \"/\" \"&U,BTFw-\"\r\n",
+            ),
+            ("EXAMINE ", "* 0 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n"),
+            ("LOGOUT", "* BYE closing\r\n"),
+        ] {
+            let mut request = String::new();
+            stream.read_line(&mut request).unwrap();
+            let (tag, command) = request.split_once(' ').unwrap();
+            assert!(command.starts_with(expected), "expected {expected}");
+            write!(stream.get_mut(), "{response}{tag} OK done\r\n").unwrap();
+        }
+    });
+    let mut profile = Account::preset("me@example.org");
+    profile.incoming = endpoint;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let started = std::time::Instant::now();
+    store
+        .sync(&profile, "test", || {
+            println!("first batch {:?}", started.elapsed());
+            true
+        })
+        .unwrap();
+    worker.join().unwrap();
+    assert_eq!(store.index().unwrap()[0].subject, "hello");
+    assert_eq!(
+        crate::sync::decode_folder(&store.folders().unwrap()[0].1),
+        "台北"
+    );
+}
