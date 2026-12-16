@@ -250,11 +250,7 @@ fn imap_id_before_login_and_chinese_folder_sync() {
             ("EXAMINE ", "* 0 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n"),
             ("LOGOUT", "* BYE closing\r\n"),
         ] {
-            let mut request = String::new();
-            stream.read_line(&mut request).unwrap();
-            let (tag, command) = request.split_once(' ').unwrap();
-            assert!(command.starts_with(expected), "expected {expected}");
-            write!(stream.get_mut(), "{response}{tag} OK done\r\n").unwrap();
+            imap_reply(&mut stream, expected, response);
         }
     });
     let mut profile = Account::preset("me@example.org");
@@ -274,6 +270,210 @@ fn imap_id_before_login_and_chinese_folder_sync() {
         crate::sync::decode_folder(&store.folders().unwrap()[0].1),
         "台北"
     );
+}
+
+fn imap_request<S: Read + Write>(stream: &mut BufReader<S>, expected: &str) -> (String, String) {
+    let mut request = String::new();
+    stream.read_line(&mut request).unwrap();
+    let (tag, command) = request.trim_end().split_once(' ').unwrap();
+    assert!(command.starts_with(expected), "expected {expected}");
+    (tag.into(), command.into())
+}
+
+fn imap_reply<S: Read + Write>(stream: &mut BufReader<S>, expected: &str, response: &str) {
+    let (tag, _) = imap_request(stream, expected);
+    write!(stream.get_mut(), "{response}{tag} OK done\r\n").unwrap();
+}
+
+fn headers(ids: impl IntoIterator<Item = u32>) -> String {
+    let mut text = String::new();
+    for uid in ids {
+        let raw = format!("From: Lin <lin@example.org>\r\nSubject: message {uid}\r\n\r\n");
+        text.push_str(&format!(
+            "* {uid} FETCH (UID {uid} FLAGS () BODY[HEADER] {{{}}}\r\n{raw})\r\n",
+            raw.len()
+        ));
+    }
+    text
+}
+
+// Interrupt between two commits to exercise the same cursor a foreground poll observes.
+fn serve_inbox(total: u32, first: bool, disconnect: bool) -> (Endpoint, thread::JoinHandle<()>) {
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let worker = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        command(
+            &mut stream,
+            "P3 CAPABILITY",
+            "* CAPABILITY IMAP4rev1\r\nP3 OK done\r\n",
+        );
+        imap_reply(&mut stream, "LOGIN ", "");
+        imap_reply(
+            &mut stream,
+            "EXAMINE ",
+            &format!("* {total} EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n"),
+        );
+        let search = format!(
+            "* SEARCH {}\r\n",
+            (1..=total)
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        if first {
+            let start = total - 49;
+            if disconnect {
+                imap_request(&mut stream, &format!("FETCH {start}:* "));
+                return;
+            }
+            imap_reply(
+                &mut stream,
+                &format!("FETCH {start}:* "),
+                &headers(start..=total),
+            );
+        } else {
+            imap_reply(&mut stream, "UID SEARCH ALL", &search);
+        }
+        let (tag, query) = imap_request(&mut stream, "UID SEARCH SINCE ");
+        let cutoff = chrono::DateTime::from_timestamp(crate::outbox::now(), 0).unwrap()
+            - chrono::Duration::days(90);
+        let since = chrono::NaiveDate::parse_from_str(
+            query.trim_start_matches("UID SEARCH SINCE "),
+            "%d-%b-%Y",
+        )
+        .unwrap();
+        assert!((since - cutoff.date_naive()).num_days().abs() <= 1);
+        write!(stream.get_mut(), "{search}{tag} OK done\r\n").unwrap();
+        let mut expected: std::collections::HashSet<_> =
+            (1..=if first { total - 50 } else { total }).collect();
+        let mut batches = 0;
+        while !expected.is_empty() {
+            let (tag, cmd) = imap_request(&mut stream, "UID FETCH ");
+            if disconnect && batches == 1 {
+                return;
+            }
+            let ids: Vec<_> = cmd
+                .split_whitespace()
+                .nth(2)
+                .unwrap()
+                .split(',')
+                .map(|s| s.parse::<u32>().unwrap())
+                .collect();
+            assert!(ids.len() <= 100);
+            for id in &ids {
+                assert!(expected.remove(id), "unexpected or duplicate UID {id}");
+            }
+            assert!(cmd.contains("BODY.PEEK[HEADER]"));
+            write!(stream.get_mut(), "{}{tag} OK done\r\n", headers(ids)).unwrap();
+            batches += 1;
+        }
+        imap_reply(&mut stream, "LIST ", "* LIST () \"/\" \"INBOX\"\r\n");
+        imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+        imap_reply(&mut stream, "LOGOUT", "* BYE closing\r\n");
+    });
+    (endpoint, worker)
+}
+
+#[test]
+fn imap_first_fifty_and_interrupted_incremental_sync_count_each_arrival_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let reader = Store::open(dir.path()).unwrap();
+    let mut profile = Account::preset("me@example.org");
+    assert_eq!(profile.days, 90);
+    let (endpoint, worker) = serve_inbox(157, true, true);
+    profile.incoming = endpoint;
+    let failed = db.sync(&profile, "test", || panic!("incomplete batch published"));
+    worker.join().unwrap();
+    assert!(matches!(failed, Err(crate::outbox::Error::Network)));
+    assert!(reader.folders().unwrap().is_empty());
+
+    let (endpoint, worker) = serve_inbox(157, true, false);
+    profile.incoming = endpoint;
+    let start = std::time::Instant::now();
+    profile.save(&db, "test", false).unwrap();
+    let mut sizes = Vec::new();
+    db.sync(&profile, "test", || {
+        let rows = reader.index().unwrap();
+        if sizes.is_empty() {
+            assert_eq!(rows.len(), 50);
+            assert!(
+                rows.iter()
+                    .all(|r| !r.cached && reader.locate(r.key).unwrap().uid >= 108)
+            );
+            println!(
+                "first 50 headers readable after {}ms",
+                start.elapsed().as_millis()
+            );
+        }
+        sizes.push(rows.len());
+        true
+    })
+    .unwrap();
+    worker.join().unwrap();
+    assert_eq!(sizes, [50, 150, 157]);
+    let mut previous: i64 = 157;
+    let mut received = Vec::new();
+    for disconnect in [true, false] {
+        let (endpoint, worker) = serve_inbox(389, false, disconnect);
+        profile.incoming = endpoint;
+        let result = db.sync(&profile, "test", || {
+            let latest: i64 = reader
+                .0
+                .query_row("SELECT MAX(uid) FROM messages", [], |row| row.get(0))
+                .unwrap();
+            received.extend(
+                reader
+                    .arrivals(&profile.id, Some((9, previous)), 9, latest)
+                    .unwrap(),
+            );
+            previous = latest;
+            true
+        });
+        worker.join().unwrap();
+        if disconnect {
+            assert!(matches!(result, Err(crate::outbox::Error::Network)));
+        } else {
+            result.unwrap();
+        }
+    }
+    assert_eq!(reader.index().unwrap().len(), 389);
+    assert_eq!(received.len(), 232);
+    received.sort_unstable();
+    received.dedup();
+    assert_eq!(received.len(), 232);
+}
+
+#[test]
+fn empty_inbox_receives_a_large_burst_as_new_mail() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let reader = Store::open(dir.path()).unwrap();
+    let mut profile = Account::preset("new@example.org");
+    db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',9)", [&profile.id])
+        .unwrap();
+    let (endpoint, worker) = serve_inbox(120, false, false);
+    profile.incoming = endpoint;
+    let mut previous = 0;
+    let mut counts = Vec::new();
+    db.sync(&profile, "test", || {
+        let latest: i64 = reader
+            .0
+            .query_row("SELECT MAX(uid) FROM messages", [], |row| row.get(0))
+            .unwrap();
+        counts.push(
+            reader
+                .arrivals(&profile.id, Some((9, previous)), 9, latest)
+                .unwrap()
+                .len(),
+        );
+        previous = latest;
+        true
+    })
+    .unwrap();
+    worker.join().unwrap();
+    assert_eq!(counts, [100, 20]);
 }
 
 #[test]

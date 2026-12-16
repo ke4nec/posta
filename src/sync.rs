@@ -5,7 +5,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use chrono::{DateTime, Utc};
 use mail_parser::MessageParser;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 pub struct Record {
     pub tags: Vec<i64>,
@@ -274,31 +274,36 @@ impl Store {
     ) -> Result<()> {
         let selected = session.examine(folder).map_err(|_| Error::Rejected)?;
         let validity = selected.uid_validity.ok_or(Error::Rejected)?;
-        let first = self
-            .0
-            .query_row(
-                "SELECT key FROM messages WHERE account=?1 AND folder=?2 AND validity=?3 LIMIT 1",
-                params![profile.id, folder, validity],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-            .is_none();
-        self.0.execute("INSERT INTO folders VALUES(?1,?2,?3) ON CONFLICT(account,name) DO UPDATE SET validity=excluded.validity",
-            params![profile.id,folder,validity])?;
+        let (known, latest): (bool, u32) = self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM folders WHERE account=?1 AND name=?2 AND validity=?3),
+                    coalesce(max(uid),0) FROM messages WHERE account=?1 AND folder=?2 AND validity=?3",
+            params![profile.id, folder, validity],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        // A failed initial fetch must leave the newest 50 eligible for the next attempt.
+        let initial = if !known && folder == "INBOX" && selected.exists > 0 {
+            let seq = format!("{}:*", selected.exists.saturating_sub(49).max(1));
+            Some(session.fetch(seq, HEADERS).map_err(|_| Error::Network)?)
+        } else {
+            None
+        };
+        self.0.execute(
+            "INSERT INTO folders VALUES(?1,?2,?3)
+             ON CONFLICT(account,name) DO UPDATE SET validity=excluded.validity",
+            params![profile.id, folder, validity],
+        )?;
         self.reconcile_generation(&profile.id, folder, validity)?;
         if selected.exists == 0 {
             self.prune(&profile.id, folder, validity, &Default::default())?;
             return Ok(());
         }
-        if !first {
+        if known {
             let present = session.uid_search("ALL").map_err(|_| Error::Network)?;
             self.prune(&profile.id, folder, validity, &present)?;
         }
-        let mut initial = std::collections::HashSet::new();
-        if first && folder == "INBOX" {
-            let seq = format!("{}:*", selected.exists.saturating_sub(49).max(1));
-            let messages = session.fetch(seq, HEADERS).map_err(|_| Error::Network)?;
-            initial.extend(messages.iter().filter_map(|m| m.uid));
+        let mut first_uids = std::collections::HashSet::new();
+        if let Some(messages) = initial {
+            first_uids.extend(messages.iter().filter_map(|m| m.uid));
             self.insert_headers(profile, folder, validity, &messages)?;
             if !changed() {
                 return Err(Error::Conflict);
@@ -316,9 +321,15 @@ impl Store {
             .uid_search(query)
             .map_err(|_| Error::Network)?
             .into_iter()
-            .filter(|uid| !initial.contains(uid))
+            .filter(|uid| !first_uids.contains(uid))
             .collect();
         ids.sort_unstable_by(|a, b| b.cmp(a));
+        if folder == "INBOX" && known {
+            // The UI advances its notification cursor after each committed batch.
+            // Fetch all newer UIDs in ascending order before refreshing older flags.
+            let incoming = ids.partition_point(|uid| *uid > latest);
+            ids[..incoming].reverse();
+        }
         for batch in ids.chunks(100) {
             let uids = batch
                 .iter()
