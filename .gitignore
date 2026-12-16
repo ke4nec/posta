@@ -1,0 +1,33 @@
+# Rust / Cargo 构建产物
+/target/
+**/*.rs.bk
+
+# 本地环境变量与敏感配置
+.env
+.env.*
+!.env.example
+
+# 测试与覆盖率产物
+/coverage/
+*.profraw
+*.profdata
+*.lcov
+
+# 编辑器与 IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Windows 与系统文件
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
+
+# 评审报告（不纳入版本库）
+/docs/review-reports/
