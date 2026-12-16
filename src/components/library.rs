@@ -4,7 +4,7 @@ use crate::{
     outbox::{Error, Result, Store},
     sync::Record,
 };
-use cpui::{Key, Ui};
+use cpui::Ui;
 use std::{
     collections::HashSet,
     path::Path,
@@ -706,11 +706,6 @@ impl Library {
             }
         }
         Ok(())
-    }
-    pub fn schedule_unread(&mut self, ui: &mut Ui<'_>) {
-        if ui.input().preedit.is_empty() && ui.key_pressed(Key::F8) {
-            self.next_unread = true;
-        }
     }
 
     pub fn files(

@@ -11,6 +11,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+enum Confirmation {
+    EmptySubject,
+    Switch(String),
+    Discard,
+}
+
 #[derive(Default)]
 pub struct Editor {
     pub draft: Draft,
@@ -18,11 +24,10 @@ pub struct Editor {
     pub collapsed: bool,
     dirty: Option<Instant>,
     saved: bool,
+    editing: bool,
     warning: Option<&'static str>,
-    confirm: bool,
-    switch: Option<usize>,
+    confirmation: Option<Confirmation>,
     pub recipients: super::recipients::Recipients,
-    pub discard: bool,
     pub restore: bool,
     pub selection: Option<std::ops::Range<usize>>,
 }
@@ -131,19 +136,26 @@ impl Editor {
             .find(|a| a.id == self.draft.content.account)
             .is_some_and(|a| self.signature != Self::signature_for(a, original.is_some()));
         if !confirmed && (edited || original.is_some_and(|id| id != next.id)) {
-            self.switch = Some(index);
+            self.confirmation = Some(Confirmation::Switch(next.id.clone()));
             return;
         }
         self.account = index;
         self.bind(next);
         self.changed();
-        self.switch = None;
+        self.confirmation = None;
+    }
+
+    pub fn request_discard(&mut self) {
+        self.collapsed = false;
+        self.confirmation = Some(Confirmation::Discard);
     }
 
     fn changed(&mut self) {
         self.saved = false;
         self.dirty = Some(Instant::now());
-        self.confirm = false;
+        if matches!(self.confirmation, Some(Confirmation::EmptySubject)) {
+            self.confirmation = None;
+        }
     }
 
     pub fn save(&mut self, store: &mut Store) -> bool {
@@ -212,12 +224,22 @@ impl Editor {
         let right = if full { 0.0 } else { 18.0 };
         let mut remove = false;
         let composing = !ui.input().preedit.is_empty();
-        if !composing && ui.key_pressed(Key::Escape) {
-            if self.discard {
-                self.discard = false;
-            } else {
-                self.collapsed = true;
-            }
+        let active = self.editing && !self.collapsed && !composing && self.confirmation.is_none();
+        let mut save_requested = active && ui.shortcut_pressed(cpui::Shortcut::command('s'));
+        // Consume Ctrl+Enter before a multiline field interprets it as a line break.
+        let command_enter = ui
+            .input()
+            .shortcuts
+            .contains(&cpui::Shortcut::command(Key::Enter));
+        let enter = self.editing && (composing || command_enter) && ui.take_key(Key::Enter);
+        let send_key = active && command_enter && enter;
+        self.editing = false;
+        if !composing
+            && !self.collapsed
+            && ui.key_pressed(Key::Escape)
+            && self.confirmation.take().is_none()
+        {
+            self.collapsed = true;
         }
         if let Some(paths) = ui.file_dialog_result("attach") {
             self.attach(paths);
@@ -284,8 +306,7 @@ impl Editor {
                             save_close = true;
                         }
                         if action(ui, IconName::Trash, zh::DISCARD) {
-                            self.discard = true;
-                            self.collapsed = false;
+                            self.request_discard();
                         }
                     });
                 if self.collapsed {
@@ -306,19 +327,23 @@ impl Editor {
                             }
                         });
                     }
-                    if let Some(index) = self.switch
-                        && let Some(next) = accounts.get(index)
-                    {
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text(format!("改用 {} 发送并替换签名？", next.email))
-                                .w_fill();
-                            if ui.button("取消").clicked() {
-                                self.switch = None;
-                            }
-                            if ui.button("确认切换").clicked() {
-                                self.switch_sender(accounts, index, true);
-                            }
-                        });
+                    if let Some(Confirmation::Switch(id)) = &self.confirmation {
+                        if let Some((index, next)) =
+                            accounts.iter().enumerate().find(|(_, p)| p.id == *id)
+                        {
+                            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                ui.text(format!("改用 {} 发送并替换签名？", next.email))
+                                    .w_fill();
+                                if ui.button("取消").clicked() {
+                                    self.confirmation = None;
+                                }
+                                if ui.button("确认切换").clicked() {
+                                    self.switch_sender(accounts, index, true);
+                                }
+                            });
+                        } else {
+                            self.confirmation = None;
+                        }
                     }
                     if let Some(p) = profile
                         && (p.paused || !p.can_send)
@@ -326,22 +351,27 @@ impl Editor {
                         ui.text("账户已暂停或发信待配置，草稿可保存在本机")
                             .text_sm();
                     }
-                    if self.confirm {
+                    if matches!(self.confirmation, Some(Confirmation::EmptySubject)) {
                         ui.row().w_fill().items_center().gap(6).children(|ui| {
                             ui.text("主题为空，仍要发送吗？").w_fill();
                             if ui.button("取消").clicked() {
-                                self.confirm = false;
+                                self.confirmation = None;
                             }
-                            if ui.button("确认发送").primary().clicked() {
+                            if ui
+                                .button("确认发送")
+                                .primary()
+                                .disabled(composing)
+                                .clicked()
+                            {
                                 send = true;
                             }
                         });
                     }
-                    if self.discard {
+                    if matches!(self.confirmation, Some(Confirmation::Discard)) {
                         ui.row().w_fill().items_center().gap(5).children(|ui| {
                             ui.text(zh::DISCARD_CONFIRM).w_fill();
                             if ui.button(zh::KEEP).clicked() {
-                                self.discard = false;
+                                self.confirmation = None;
                             }
                             if ui.button(zh::DISCARD).danger().clicked() {
                                 if let Some(db) = store.as_deref_mut()
@@ -397,7 +427,7 @@ impl Editor {
                     });
                     rule(ui);
                     if store.is_some() {
-                        self.recipients.show(ui, &mut self.draft.content);
+                        self.editing |= self.recipients.show(ui, &mut self.draft.content);
                     } else {
                         ui.row().w_fill().items_center().children(|ui| {
                             ui.text(zh::TO).w(64).muted();
@@ -413,11 +443,14 @@ impl Editor {
                     }
                     ui.row().w_fill().items_center().children(|ui| {
                         ui.text(zh::SUBJECT).w(64).muted();
-                        ui.text_input(&mut self.subject)
+                        self.editing |= ui
+                            .text_input(&mut self.subject)
                             .aria_label(zh::SUBJECT)
                             .placeholder(zh::SUBJECT)
                             .unframed()
-                            .w_fill();
+                            .w_fill()
+                            .response()
+                            .focused();
                     });
                     rule(ui);
                     let edit = ui
@@ -427,6 +460,7 @@ impl Editor {
                         .h_fill()
                         .w_fill()
                         .response();
+                    self.editing |= edit.focused();
                     if self.restore {
                         ui.focus(&edit);
                         if let Some(range) = &self.selection {
@@ -439,10 +473,13 @@ impl Editor {
                     if store.is_some() {
                         ui.row().w_fill().items_center().children(|ui| {
                             ui.text("签名").w(64).muted();
-                            ui.text_input(&mut self.signature)
+                            self.editing |= ui
+                                .text_input(&mut self.signature)
                                 .aria_label("签名")
                                 .unframed()
-                                .w_fill();
+                                .w_fill()
+                                .response()
+                                .focused();
                         });
                     }
                     if !self.draft.files.is_empty() {
@@ -475,23 +512,22 @@ impl Editor {
                         let large = profile
                             .and_then(|a| a.size)
                             .is_some_and(|max| size.div_ceil(3) * 4 > max);
+                        let can_send = !composing
+                            && !large
+                            && self.confirmation.is_none()
+                            && profile.is_some_and(|p| {
+                                !p.paused && p.can_send && p.id == self.draft.content.account
+                            });
                         if ui
                             .button(zh::SEND)
                             .primary()
                             .icon(IconName::Send)
-                            .disabled(
-                                composing
-                                    || large
-                                    || profile.is_none_or(|p| {
-                                        p.paused
-                                            || !p.can_send
-                                            || p.id != self.draft.content.account
-                                    }),
-                            )
+                            .disabled(!can_send)
                             .clicked()
+                            || (send_key && can_send)
                         {
                             if self.subject.trim().is_empty() {
-                                self.confirm = true;
+                                self.confirmation = Some(Confirmation::EmptySubject);
                             } else {
                                 send = true;
                             }
@@ -500,7 +536,7 @@ impl Editor {
                             ui.show_file_dialog("attach", FileDialog::open_files());
                         }
                         ui.spacer();
-                        if let Some(db) = store.as_deref_mut() {
+                        if store.is_some() {
                             if large {
                                 ui.text(Error::TooLarge.message()).text_sm();
                             } else if size > 0 {
@@ -513,7 +549,7 @@ impl Editor {
                                 .ghost()
                                 .clicked()
                             {
-                                self.save(db);
+                                save_requested = true;
                             }
                         } else {
                             ui.text(zh::TEMP).text_sm().muted();
@@ -526,6 +562,10 @@ impl Editor {
         }
         if !remove && let Some(db) = store {
             if send
+                && !matches!(
+                    self.confirmation,
+                    Some(Confirmation::Switch(_) | Confirmation::Discard)
+                )
                 && !composing
                 && let Some(account) = profile
             {
@@ -546,12 +586,13 @@ impl Editor {
                     Ok(()) => return true,
                     Err(error) => {
                         self.warning = Some(error.message());
-                        self.confirm = false;
+                        self.confirmation = None;
                     }
                 }
             }
             let delay = Duration::from_secs(2);
             if save_close
+                || save_requested
                 || (!was_collapsed && self.collapsed)
                 || self.dirty.is_some_and(|since| since.elapsed() >= delay)
             {

@@ -440,6 +440,7 @@ impl Posta {
                                 .clearable()
                                 .w_fill()
                                 .response();
+                            self.search_editing = input.focused();
                             if self.focus_search {
                                 ui.focus(&input);
                                 self.focus_search = false;
@@ -768,6 +769,9 @@ impl Posta {
                         ui.focus(&hit);
                         self.focus_row = None;
                     }
+                    if !ui.input().preedit.is_empty() {
+                        return;
+                    }
                     if !starred && (hit.clicked() || ui.key_pressed_on(&hit, Key::Enter)) {
                         ui.focus(&hit);
                         select = Some(id);
@@ -779,10 +783,15 @@ impl Posta {
                         move_to = Some(row.saturating_sub(1));
                     }
                     if hit.focused()
-                        && ui.input().preedit.is_empty()
                         && let Some(live) = &mut self.live
                     {
-                        if ui.key_pressed_on(&hit, Key::Delete) {
+                        if ui.key_pressed_on(&hit, Key::F8) {
+                            inbox.library.next_unread = true;
+                            ui.request_repaint();
+                        }
+                        if ui.key_pressed_on(&hit, Key::Delete)
+                            || ui.shortcut_pressed(cpui::Shortcut::new(Key::Delete).shift())
+                        {
                             let record = &inbox.records[h.sample];
                             live.actions.request = Some((
                                 record.key,
@@ -1020,7 +1029,7 @@ impl Posta {
                 _ => command,
             };
         }
-        if self.editor.as_ref().is_none_or(|e| e.collapsed) && ui.input().preedit.is_empty() {
+        if self.mail_shortcuts_enabled(ui) {
             if ui.shortcut_pressed(cpui::Shortcut::command('r').shift()) {
                 command = Some(Command::ReplyAll);
             } else if ui.shortcut_pressed(cpui::Shortcut::command('r')) {

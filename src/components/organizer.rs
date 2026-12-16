@@ -4,7 +4,7 @@ use crate::{
     outbox::{Error, Result, Store, now},
     sync::{Record, decode_folder},
 };
-use cpui::{Shortcut, Ui};
+use cpui::Ui;
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
@@ -20,6 +20,7 @@ pub struct Organizer {
     pub anchor: Option<i64>,
     pub request: Option<(i64, MailAction)>,
     folder_panel: bool,
+    pub editing_folder: bool,
     account: String,
     folder: String,
     name: String,
@@ -194,9 +195,12 @@ impl Organizer {
                 .truncate()
                 .text_sm();
                 if !profile.pop {
-                    ui.text_input(&mut self.name)
+                    self.editing_folder = ui
+                        .text_input(&mut self.name)
                         .placeholder("文件夹名称")
-                        .w_fill();
+                        .w_fill()
+                        .response()
+                        .focused();
                     if ui.button("新建").small().clicked() {
                         request = Some("create");
                     }
@@ -301,14 +305,7 @@ impl Organizer {
                 ui.request_repaint_after(delay.saturating_sub(since.elapsed()));
             }
         }
-        if request.is_none() && ui.input().preedit.is_empty() && self.confirm.is_empty() {
-            if ui.shortcut_pressed(Shortcut::command('q')) {
-                change = Some(Change::Read(true));
-            }
-            if ui.shortcut_pressed(Shortcut::command('u')) {
-                change = Some(Change::Read(false));
-            }
-        }
+        self.editing_folder = false;
         if self.expanded
             || self.folder_panel
             || self.selecting

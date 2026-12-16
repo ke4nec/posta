@@ -63,6 +63,7 @@ pub struct Posta {
     collapsed: bool,
     reading: bool,
     focus_search: bool,
+    search_editing: bool,
     jump: Option<usize>,
     focus_row: Option<usize>,
     top: (usize, f32),
@@ -100,6 +101,7 @@ impl Default for Posta {
             collapsed: false,
             reading: false,
             focus_search: false,
+            search_editing: false,
             jump: None,
             focus_row: None,
             top: (0, 0.0),
@@ -275,12 +277,55 @@ impl Posta {
         }
     }
 
+    fn mail_shortcuts_enabled(&self, ui: &Ui<'_>) -> bool {
+        ui.input().preedit.is_empty()
+            && !self.search_editing
+            && !self.reader.editing_find()
+            && self.editor.as_ref().is_none_or(|editor| editor.collapsed)
+            && self.live.as_ref().is_none_or(|l| !l.actions.editing_folder)
+            && ![
+                "nav",
+                "advanced",
+                "preferences",
+                "tags",
+                "drop-tag",
+                "remove-account",
+                "contact-files",
+                "choose-contact",
+                "reminders",
+                "delete-mail",
+                "clear-folder",
+                "wrap",
+            ]
+            .iter()
+            .any(|name| ui.is_dialog_open(*name))
+            && !self
+                .inbox
+                .as_ref()
+                .and_then(Inbox::key)
+                .is_some_and(|key| ui.is_dialog_open(("mail-actions", key)))
+    }
+
     fn shortcuts(&mut self, ui: &mut Ui<'_>) {
         if !ui.input().preedit.is_empty() {
             return;
         }
-        if ui.shortcut_pressed(Shortcut::command('n')) {
-            self.compose(Editor::default());
+        if self.mail_shortcuts_enabled(ui) {
+            if ui.shortcut_pressed(Shortcut::command('n')) {
+                self.compose(Editor::default());
+                return;
+            }
+            if self.local.is_none()
+                && let Some(live) = &mut self.live
+                && live.queue.is_none()
+                && let Some(key) = self.inbox.as_ref().and_then(Inbox::key)
+            {
+                let read = ui.shortcut_pressed(Shortcut::command('q'));
+                if read || ui.shortcut_pressed(Shortcut::command('u')) {
+                    live.actions.request =
+                        Some((key, crate::components::mail_actions::MailAction::Read(read)));
+                }
+            }
         }
         if self.editor.as_ref().is_some_and(|e| !e.collapsed) {
             return;
@@ -444,8 +489,7 @@ impl App for Posta {
                 }
             }
         } else if let Some(editor) = &mut self.editor {
-            editor.collapsed = false;
-            editor.discard = true;
+            editor.request_discard();
             return false;
         }
         if self.save_settings
@@ -468,7 +512,7 @@ impl App for Posta {
         if self
             .live
             .as_ref()
-            .is_none_or(|l| l.wizard.is_none() || self.local.is_some())
+            .is_none_or(|l| !l.exit && (l.wizard.is_none() || self.local.is_some()))
         {
             self.shortcuts(ui);
         }

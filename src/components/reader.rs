@@ -17,6 +17,7 @@ pub struct Reader {
     raw: bool,
     find_visible: bool,
     focus_find: bool,
+    find_editing: bool,
     query: String,
     hit: usize,
     jump_to_hit: bool,
@@ -94,6 +95,10 @@ impl Reader {
         }
     }
 
+    pub fn editing_find(&self) -> bool {
+        self.find_visible && self.find_editing
+    }
+
     pub fn find(&mut self) {
         self.focus_find = true;
         self.find_visible = true;
@@ -130,6 +135,7 @@ impl Reader {
                     .icon(IconName::Search)
                     .w_fill()
                     .response();
+                self.find_editing = input.focused();
                 if self.focus_find {
                     ui.focus(&input);
                     self.focus_find = false;

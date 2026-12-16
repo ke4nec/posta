@@ -61,7 +61,6 @@ impl Posta {
             .selected
             .map(|i| &inbox.records[inbox.headers[i].sample]);
         let lib = &mut inbox.library;
-        lib.schedule_unread(ui);
         if let Some((target, action)) = live.request.take()
             && let Some(r) = selected.filter(|r| r.key == target)
         {

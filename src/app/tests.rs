@@ -303,6 +303,19 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     assert!(h.app.live.as_ref().unwrap().body.is_some());
     capture(&h, "offline");
+    h.app.settings.auto_read = 255;
+    let original = h.app.live.as_ref().unwrap().store.index().unwrap()[0].unread;
+    h.click(Role::TextInput, zh::SEARCH);
+    h.shortcut(Shortcut::command(if original { 'q' } else { 'u' }));
+    h.settle();
+    assert_eq!(
+        h.app.live.as_ref().unwrap().store.index().unwrap()[0].unread,
+        original
+    );
+    h.shortcut(Shortcut::command('r'));
+    h.settle();
+    assert!(h.app.editor.is_none());
+    h.app.settings.auto_read = 2;
     h.click(Role::Button, "新建");
     h.settle();
     h.click(Role::MenuItem, "新建智能文件夹");
@@ -314,6 +327,9 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.shortcut(Shortcut::command('f'));
     h.settle();
     assert!(h.find(Role::Button, zh::NEXT).is_some());
+    h.shortcut(Shortcut::command('l'));
+    h.settle();
+    assert!(h.app.editor.is_none());
     h.key(Key::Escape);
     h.settle();
     assert!(h.find(Role::Button, zh::NEXT).is_none());
@@ -410,11 +426,20 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.click(Role::Button, "取消");
     h.settle();
     assert_eq!(h.app.live.as_ref().unwrap().store.index().unwrap().len(), 1);
+    h.app.settings.auto_read = 255;
     h.click(Role::Button, "未读");
     h.settle();
     assert!(h.app.live.as_ref().unwrap().store.index().unwrap()[0].unread);
     h.click(Role::Button, "收起整理");
     h.settle();
+    h.click_at((352., 177.));
+    h.settle();
+    h.shortcut(Shortcut::new(Key::Delete).shift());
+    h.settle();
+    assert!(h.find(Role::Button, "取消").is_some());
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert_eq!(h.app.live.as_ref().unwrap().store.index().unwrap().len(), 1);
     h.shortcut(Shortcut::command('r'));
     h.settle();
     assert_eq!(h.app.editor.as_ref().unwrap().from, profile.email);
@@ -440,6 +465,18 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
         rusqlite::params![profile.id,include_bytes!("../../assets/mail/ride.eml").as_slice()]).unwrap();
     let second = db.0.last_insert_rowid();
     h.app.live.as_mut().unwrap().reload = true;
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(first));
+    h.click(Role::TextInput, zh::SEARCH);
+    h.key(Key::F8);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(first));
+    h.click_at((351., 177.));
+    h.settle();
+    h.key(Key::F8);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(second));
+    h.click_at((351., 177.));
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(first));
     h.secondary_click_at((351., 255.));
@@ -510,6 +547,90 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.click(Role::Button, "取消固定");
     h.settle();
     assert!(db.catalog().unwrap().pins.is_empty());
+}
+
+#[test]
+fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("test@example.org");
+    profile.can_send = true;
+    profile.undo = 60;
+    profile.primary = true;
+    profile.save(&store, "", false).unwrap();
+    let mut other = crate::account::Account::preset("other@example.org");
+    other.can_send = true;
+    other.undo = 60;
+    other.save(&store, "", false).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.app.compose(Editor::mailto(
+        "recipient@example.org".into(),
+        String::new(),
+        String::new(),
+    ));
+    h.settle();
+    h.click(Role::MultilineTextInput, zh::BODY);
+    h.type_text("正文");
+    h.click(Role::TextInput, "签名");
+    h.type_text("自定义");
+    h.click(Role::MultilineTextInput, zh::BODY);
+    assert_eq!(h.app.editor.as_ref().unwrap().body, "正文");
+    h.shortcut(Shortcut::command('s'));
+    h.settle();
+    let id = h.app.editor.as_ref().unwrap().draft.id.clone();
+    assert_eq!(store.draft(&id).unwrap().content.body, "正文");
+    h.compose("pin");
+    h.shortcut(Shortcut::command(Key::Enter));
+    h.settle();
+    assert!(h.find(Role::Button, "确认发送").is_none());
+    assert!(store.entries().unwrap()[0].draft);
+    assert_eq!(h.app.editor.as_ref().unwrap().body, "正文");
+    h.compose("");
+    h.shortcut(Shortcut::command(Key::Enter));
+    h.settle();
+    assert!(h.find(Role::Button, "确认发送").is_some());
+    assert_eq!(h.app.editor.as_ref().unwrap().body, "正文");
+    h.click(Role::Button, &profile.email);
+    h.settle();
+    assert!(h.find(Role::Button, "确认发送").is_none());
+    assert!(h.find(Role::Button, "确认切换").is_some());
+    h.click(Role::MultilineTextInput, zh::BODY);
+    h.shortcut(Shortcut::command(Key::Enter));
+    h.settle();
+    assert_eq!(store.draft(&id).unwrap().content.account, profile.id);
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::Button, "确认切换").is_none());
+    let editor = h.app.editor.as_ref().unwrap();
+    assert!(!editor.collapsed);
+    assert_eq!(editor.from, profile.email);
+    assert_eq!(editor.signature, "自定义");
+    assert_eq!(editor.body, "正文");
+    h.click(Role::TextInput, zh::SUBJECT);
+    h.type_text("测试");
+    h.click(Role::MultilineTextInput, zh::BODY);
+    h.compose("hou");
+    h.shortcut(Shortcut::command(Key::Enter));
+    h.settle();
+    assert!(h.app.editor.is_some());
+    assert!(store.entries().unwrap()[0].draft);
+    h.compose("");
+    h.shortcut(Shortcut::command(Key::Enter));
+    h.settle();
+    assert!(h.app.editor.is_none());
+    h.shortcut(Shortcut::command(Key::Enter));
+    h.settle();
+    let entries = store.entries().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, id);
+    assert_eq!(entries[0].recipients[0].0, "recipient@example.org");
+    assert_eq!(entries[0].subject, "测试");
+    assert_eq!(entries[0].account, profile.id);
+    assert!(entries[0].pending());
+    assert_eq!(store.holds().unwrap().len(), 1);
 }
 
 #[test]

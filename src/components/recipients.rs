@@ -16,7 +16,8 @@ pub struct Recipients {
 }
 
 impl Recipients {
-    pub fn show(&mut self, ui: &mut Ui<'_>, content: &mut Content) {
+    pub fn show(&mut self, ui: &mut Ui<'_>, content: &mut Content) -> bool {
+        let mut editing = false;
         let mut add = None;
         for (index, input) in [&mut content.to, &mut content.cc, &mut content.bcc]
             .into_iter()
@@ -82,6 +83,7 @@ impl Recipients {
                             .unframed()
                             .w_fill()
                             .response();
+                        editing |= field.focused();
                         if self.focus == Some(index) {
                             ui.focus(&field);
                             self.focus = None;
@@ -130,5 +132,6 @@ impl Recipients {
             }
             input.push_str(&address);
         }
+        editing
     }
 }
