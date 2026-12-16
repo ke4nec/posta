@@ -131,6 +131,49 @@ fn encrypted_submission_recovers_attachment_and_checks_final_reply() {
 }
 
 #[test]
+fn oauth_only_accounts_show_guidance_for_both_protocols() {
+    for mechanism in ["XOAUTH2", "OAuthBearer"] {
+        for incoming in [true, false] {
+            let (endpoint, server, acceptor) = fixture("localhost", false);
+            let worker = thread::spawn(move || {
+                let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+                if incoming {
+                    stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+                    command(
+                        &mut stream,
+                        "P3 CAPABILITY",
+                        &format!(
+                            "* CAPABILITY IMAP4rev1 LOGINDISABLED AUTH={mechanism}\r\nP3 OK done\r\n"
+                        ),
+                    );
+                } else {
+                    stream.get_mut().write_all(b"220 ready\r\n").unwrap();
+                    command(
+                        &mut stream,
+                        "EHLO ",
+                        &format!("250-local\r\n250 AUTH {mechanism}\r\n"),
+                    );
+                }
+                let mut unexpected = String::new();
+                let _ = stream.read_line(&mut unexpected);
+                assert!(unexpected.is_empty());
+            });
+            let result = if incoming {
+                endpoint.imap("test").map(|_| ())
+            } else {
+                endpoint.smtp("test").map(|_| ())
+            };
+            worker.join().unwrap();
+            assert_eq!(
+                result,
+                Err(Error::OAuth),
+                "{mechanism}, incoming={incoming}"
+            );
+        }
+    }
+}
+
+#[test]
 fn certificate_name_mismatch_aborts_before_authentication() {
     let (endpoint, server, acceptor) = fixture("mismatch.invalid", false);
     let worker = thread::spawn(move || {

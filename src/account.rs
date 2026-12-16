@@ -153,7 +153,7 @@ impl Endpoint {
         let login = if has("AUTH=PLAIN") {
             client.authenticate("PLAIN", &Plain(&self.user, secret))
         } else if has("LOGINDISABLED") {
-            return Err(if has("AUTH=XOAUTH2") {
+            return Err(if has("AUTH=XOAUTH2") || has("AUTH=OAUTHBEARER") {
                 Error::OAuth
             } else {
                 Error::Rejected
@@ -162,7 +162,8 @@ impl Endpoint {
             client.login(&self.user, secret)
         };
         login.map_err(|(err, _)| {
-            if err.to_string().to_ascii_uppercase().contains("XOAUTH2") {
+            let reason = err.to_string().to_ascii_uppercase();
+            if reason.contains("XOAUTH2") || reason.contains("OAUTHBEARER") {
                 Error::OAuth
             } else {
                 Error::Auth
@@ -222,7 +223,7 @@ impl Endpoint {
                 return Err(Error::Auth);
             }
             session.command(&Zeroizing::new(STANDARD.encode(secret)))?.0
-        } else if mechanisms.contains(&"XOAUTH2") {
+        } else if mechanisms.contains(&"XOAUTH2") || mechanisms.contains(&"OAUTHBEARER") {
             return Err(Error::OAuth);
         } else {
             return Err(Error::Rejected);
