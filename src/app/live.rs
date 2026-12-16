@@ -35,7 +35,7 @@ pub(super) struct Live {
     pub entries: Vec<Entry>,
     next_check: i64,
     pub status: &'static str,
-    pub exit: bool,
+    pub exit: Option<crate::components::send_buffer::ExitPrompt>,
     pub reload: bool,
     pub actions: crate::components::organizer::Organizer,
     pub loaded: Option<i64>,
@@ -82,7 +82,7 @@ impl Live {
 
             next_check: 0,
             status: "本地邮件",
-            exit: false,
+            exit: None,
             reload: false,
             actions: Default::default(),
             loaded: None,
@@ -268,7 +268,7 @@ impl Live {
                 .entry(account.id.clone())
                 .or_insert_with(|| Worker::new(account));
             let before = worker.high_water;
-            if worker.poll(&self.root, account, &self.store, self.exit)? {
+            if worker.poll(&self.root, account, &self.store, self.exit.is_some())? {
                 self.sync_changed = true;
                 let (validity,latest):(i64,i64)=self.store.0.query_row(
                     "SELECT coalesce(max(f.validity),0),coalesce(max(m.uid),0) FROM folders f
@@ -572,100 +572,79 @@ impl Posta {
         true
     }
 
-    pub(super) fn buffers(&mut self, ui: &mut Ui<'_>) {
-        let Some(live) = &mut self.live else {
+    pub(super) fn exit_prompt(&mut self, ui: &mut Ui<'_>) {
+        use crate::components::send_buffer::ExitChoice;
+        let Some(live) = self.live.as_mut() else {
             return;
         };
-        if live.exit {
-            let n = live.store.pending_letters().unwrap_or_default();
-            let held: Vec<_> = live
-                .store
-                .holds()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|(_, t)| *t <= -2)
-                .collect();
-            ui.row()
-                .w_fill()
-                .px(12)
-                .items_center()
-                .gap(5)
-                .children(|ui| {
-                    ui.text(if held.is_empty() {
-                        format!("还有 {n} 封待处理")
-                    } else {
-                        format!("{} 封已暂停倒计时", held.len())
-                    })
-                    .text_sm();
-                    if !held.is_empty() && ui.button("退回草稿").small().clicked() {
-                        for (id, _) in &held {
-                            if let Err(e) = live.store.undo(id) {
-                                self.message = Some(e.message());
-                                break;
-                            }
-                        }
-                        live.refresh_entries();
-                    }
-                    if !held.is_empty() && ui.button("立即发出").small().clicked() {
-                        for (id, _) in &held {
-                            if let Err(e) = live.store.release(id) {
-                                self.message = Some(e.message());
-                                break;
-                            }
-                        }
-                        live.exit = false;
-                        self.force_quit = false;
-                        live.refresh();
-                    }
-                    if ui.button("保留队列并退出").small().clicked() {
-                        self.confirmed = true;
-                        self.force_quit = true;
-                        ui.request_close();
-                    }
-                    if ui.button("取消退出").small().clicked() {
-                        match live.store.resume_holds(crate::outbox::millis()) {
-                            Ok(()) => {
-                                self.force_quit = false;
-                                live.exit = false;
-                                live.refresh_entries();
-                            }
-                            Err(e) => self.message = Some(e.message()),
-                        }
-                    }
-                });
+        let Some(prompt) = live.exit.as_mut() else {
+            return;
+        };
+        let Some(choice) = prompt.show(ui) else {
+            return;
+        };
+        let result = match choice {
+            ExitChoice::Cancel => live.store.resume_holds(crate::outbox::millis()),
+            ExitChoice::Drafts => live.store.undo_paused(),
+            ExitChoice::Send => live.store.release_paused(),
+            ExitChoice::KeepQueue => {
+                self.confirmed = true;
+                self.force_quit = true;
+                ui.request_close();
+                return;
+            }
+        };
+        if let Err(error) = result {
+            prompt.error = Some(error.message());
+            ui.request_repaint();
             return;
         }
-        let Some(entry) = live.entries.iter().find(|e| e.hold.is_some()) else {
+        live.exit = None;
+        self.force_quit = false;
+        live.refresh_entries();
+        match choice {
+            ExitChoice::Drafts => {
+                live.queue = Some(Queue::new(crate::components::queue::Folder::Drafts))
+            }
+            ExitChoice::Send => {
+                live.queue = Some(Queue::new(crate::components::queue::Folder::Outbox));
+                live.refresh();
+            }
+            _ => {}
+        }
+        ui.request_repaint();
+    }
+
+    pub(super) fn buffers(&mut self, ui: &mut Ui<'_>) {
+        let Some(live) = self.live.as_mut().filter(|l| l.exit.is_none()) else {
             return;
         };
-        let id = entry.id.clone();
-        let left = (entry.hold.unwrap() - crate::outbox::millis())
-            .max(0)
-            .saturating_add(999)
-            / 1000;
-        let mut restored = None;
-        ui.row()
-            .w_fill()
-            .gap(8)
-            .px(12)
-            .items_center()
-            .children(|ui| {
-                ui.text(if left > 0 {
-                    format!("{left} 秒后发送")
-                } else {
-                    "待发邮件".into()
-                })
-                .w_fill();
-                if ui.button("撤销发送").clicked() {
-                    match live.store.undo(&id) {
-                        Ok(draft) => restored = Some(draft),
-                        Err(e) => self.message = Some(e.message()),
-                    }
-                    live.next_check = 0;
-                }
-            });
-        if let Some(draft) = restored {
-            self.compose(Editor::resume(draft));
+        let now = crate::outbox::millis();
+        let Some((entry, deadline)) = live
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .hold
+                    .filter(|deadline| *deadline > now)
+                    .map(|deadline| (entry, deadline))
+            })
+            .min_by_key(|(_, deadline)| *deadline)
+        else {
+            return;
+        };
+        let left = (deadline - now).saturating_add(999) / 1000;
+        // A press must not transfer to the next letter when a countdown expires.
+        let clicked = ui.key(&entry.id, |ui| {
+            crate::components::send_buffer::countdown(ui, &entry.subject, left)
+        });
+        if clicked {
+            let result = live.store.undo(&entry.id);
+            live.refresh_entries();
+            match result {
+                Ok(draft) => self.compose(Editor::resume(draft)),
+                Err(error) => self.message = Some(error.message()),
+            }
         }
     }
 }

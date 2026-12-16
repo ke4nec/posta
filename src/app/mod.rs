@@ -452,17 +452,24 @@ impl App for Posta {
                 self.hide = true;
                 return false;
             }
-            if live.exit && !self.confirmed {
+            if live.exit.is_some() && !self.confirmed {
                 return false;
             }
-            if !self.confirmed && !live.exit {
+            if !self.confirmed {
                 match live.store.pending_letters() {
                     Ok(n) if n > 0 => {
-                        if let Err(e) = live.store.pause_holds(crate::outbox::millis()) {
-                            self.message = Some(e.message());
-                            return false;
-                        }
-                        live.exit = true;
+                        let paused = match live.store.pause_holds(crate::outbox::millis()) {
+                            Ok(count) => count,
+                            Err(e) => {
+                                self.message = Some(e.message());
+                                return false;
+                            }
+                        };
+                        live.exit = Some(crate::components::send_buffer::ExitPrompt {
+                            pending: n,
+                            paused,
+                            error: None,
+                        });
                         live.refresh_entries();
                         live.wizard = None;
                         return false;
@@ -498,7 +505,7 @@ impl App for Posta {
         if self
             .live
             .as_ref()
-            .is_none_or(|l| !l.exit && (l.wizard.is_none() || self.local.is_some()))
+            .is_none_or(|l| l.exit.is_none() && (l.wizard.is_none() || self.local.is_some()))
         {
             self.shortcuts(ui);
         }
@@ -527,6 +534,10 @@ impl App for Posta {
             ui.column().fill().center().children(|ui| {
                 ui.text(zh::OPENING);
             });
+        }
+        if self.live.as_ref().is_some_and(|live| live.exit.is_some()) {
+            self.exit_prompt(ui);
+            return;
         }
         if let Some(editor) = &mut self.editor {
             let close = if let Some(live) = &mut self.live {

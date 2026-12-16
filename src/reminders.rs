@@ -178,13 +178,21 @@ impl Store {
         Ok(self.0.query_row("SELECT count(DISTINCT letter) FROM recipients WHERE state IN ('sending','finishing','queued','unknown','failed')",[],|r|r.get(0))?)
     }
 
-    pub fn pause_holds(&self, stamp: i64) -> Result<()> {
+    pub fn pause_holds(&self, stamp: i64) -> Result<usize> {
         // -1 belongs to crash recovery. Lower values encode the remaining milliseconds.
-        self.0.execute(
-            "UPDATE letters SET hold_until=-2-max(0,hold_until-?1) WHERE hold_until>=0",
+        let tx = self.0.unchecked_transaction()?;
+        // Offline letters may have reached their deadline before a worker claimed them.
+        // A clean exit must leave them queued, not waiting for crash recovery.
+        tx.execute(
+            "UPDATE letters SET hold_until=NULL WHERE hold_until BETWEEN 0 AND ?1",
             [stamp],
         )?;
-        Ok(())
+        let paused = tx.execute(
+            "UPDATE letters SET hold_until=-2-(hold_until-?1) WHERE hold_until>?1",
+            [stamp],
+        )?;
+        tx.commit()?;
+        Ok(paused)
     }
 
     pub fn resume_holds(&self, stamp: i64) -> Result<()> {

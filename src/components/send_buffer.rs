@@ -50,3 +50,99 @@ impl SendBuffer {
         }
     }
 }
+
+pub enum ExitChoice {
+    Cancel,
+    Drafts,
+    Send,
+    KeepQueue,
+}
+
+pub fn countdown(ui: &mut Ui<'_>, subject: &str, left: i64) -> bool {
+    let mut clicked = false;
+    let subject = if subject.is_empty() {
+        "（无主题）"
+    } else {
+        subject
+    };
+    let (width, height) = ui.window_size();
+    let w = (width - 24.).min(460.);
+    let theme = ui.theme();
+    ui.overlay(cpui::Place::At((width - w) / 2., height - 62.))
+        .w(w)
+        .h(48)
+        .bg(theme.surface)
+        .rounded(10)
+        .bordered()
+        .shadow_lg()
+        .children(|ui| {
+            ui.row().fill().px(12).gap(8).items_center().children(|ui| {
+                ui.text(format!("将在 {left} 秒后发送")).font_semibold();
+                ui.text(subject).w_fill().truncate().muted();
+                clicked = ui.button("撤销发送").clicked();
+            });
+        });
+
+    clicked
+}
+
+pub struct ExitPrompt {
+    pub pending: i64,
+    pub paused: usize,
+    pub error: Option<&'static str>,
+}
+
+impl ExitPrompt {
+    pub fn show(&self, ui: &mut Ui<'_>) -> Option<ExitChoice> {
+        let Self {
+            pending,
+            paused,
+            error,
+        } = *self;
+        const KEY: &str = "exit-outbox";
+        if !ui.is_dialog_open(KEY) {
+            ui.open_dialog(KEY);
+        }
+        let mut choice = None;
+        ui.dialog(KEY)
+            .title(format!("还有 {pending} 封邮件等待处理"))
+            .children(|ui| {
+                ui.column().w_fill().gap(12).children(|ui| {
+                    if paused > 0 {
+                        ui.text(format!(
+                            "{paused} 封邮件的撤销倒计时已暂停。请选择如何处理这些邮件。"
+                        ))
+                        .w_fill();
+                    } else {
+                        ui.text("退出后保留发件箱，下次启动时继续处理。").w_fill();
+                    }
+                    if let Some(message) = error {
+                        ui.alert(message).danger();
+                    }
+                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                        ui.spacer();
+                        if ui.button("取消退出").ghost().clicked() {
+                            choice = Some(ExitChoice::Cancel);
+                        }
+                        if paused > 0 {
+                            if ui.button("退回草稿").clicked() {
+                                choice = Some(ExitChoice::Drafts);
+                            }
+                            if ui.button("立即发出").primary().clicked() {
+                                choice = Some(ExitChoice::Send);
+                            }
+                        } else if ui.button("保留队列并退出").primary().clicked() {
+                            choice = Some(ExitChoice::KeepQueue);
+                        }
+                    });
+                });
+            });
+        if ui.dialog_dismissed(KEY) {
+            choice = Some(ExitChoice::Cancel);
+        }
+        if choice.is_some() {
+            ui.close_dialog(KEY);
+        }
+        choice
+    }
+}

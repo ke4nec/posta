@@ -93,6 +93,36 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let target = Self::undo_in(&tx, id)?;
+        tx.commit()?;
+        self.draft(&target)
+    }
+
+    // Only this exit prompt owns deadlines below -1. Recovery holds require a separate decision.
+    pub fn release_paused(&self) -> Result<()> {
+        self.0.execute(
+            "UPDATE letters SET hold_until=NULL WHERE hold_until<=-2",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn undo_paused(&mut self) -> Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let ids = tx
+            .prepare("SELECT id FROM letters WHERE hold_until<=-2 ORDER BY rowid")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in ids {
+            Self::undo_in(&tx, &id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn undo_in(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<String> {
         let json:String=tx.query_row("SELECT content FROM letters WHERE id=?1 AND wire IS NOT NULL
             AND NOT EXISTS(SELECT 1 FROM recipients WHERE letter=?1 AND state IN ('sending','finishing'))",[id],|row|row.get(0))
             .optional()?.ok_or(Error::Conflict)?;
@@ -133,10 +163,10 @@ impl Store {
                 params![new, id],
             )?;
             tx.execute("UPDATE recipients SET state='cancelled' WHERE letter=?1 AND state IN ('queued','failed')",[id])?;
+            tx.execute("UPDATE letters SET hold_until=NULL WHERE id=?1", [id])?;
             new
         };
-        tx.commit()?;
-        self.draft(&target)
+        Ok(target)
     }
 
     pub fn sent(&self, id: &str) -> Result<Vec<u8>> {

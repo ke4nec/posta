@@ -60,6 +60,10 @@ impl Queue {
             for entry in entries {
                 let id = &entry.id;
                 let active = entry.pending();
+                let recovering = entry.hold == Some(-1);
+                let counting_down = entry
+                    .hold
+                    .is_some_and(|deadline| deadline > crate::outbox::millis());
                 if !match self.folder {
                     Folder::Drafts => entry.draft,
                     Folder::Sent => entry.copy != "none",
@@ -97,7 +101,9 @@ impl Queue {
                                     event = Some(store.sent(id).map(Open::Sent));
                                 }
                                 if self.folder == Folder::Outbox {
-                                    if entry.hold.is_some() && ui.button("立即发出").clicked() {
+                                    if (counting_down || recovering)
+                                        && ui.button("立即发出").clicked()
+                                    {
                                         event = Some(store.release(id).map(|_| Open::Back));
                                     }
                                     if ui.button("退回编辑").clicked() {
@@ -105,6 +111,10 @@ impl Queue {
                                     }
                                 }
                             });
+                            if recovering && self.folder == Folder::Outbox {
+                                ui.alert("上次发送前倒计时中断，请确认立即发出或退回编辑。")
+                                    .warning();
+                            }
                             if entry.copy == "pending" {
                                 ui.text("本地副本已保存，等待补存到服务器").muted();
                             }
@@ -118,7 +128,8 @@ impl Queue {
                                     "unknown" => "发送结果待确认",
                                     "cancelled" => "已取消",
                                     "queued" if *attempts > 0 => "待重试",
-                                    "queued" if entry.hold.is_some() => "缓冲中",
+                                    "queued" if recovering => "待确认发送",
+                                    "queued" if counting_down => "缓冲中",
                                     "queued" => "排队中",
                                     _ => "提交中",
                                 };

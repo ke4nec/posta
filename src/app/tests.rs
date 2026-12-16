@@ -756,6 +756,119 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
 }
 
 #[test]
+fn exit_prompt_pauses_restores_and_resolves_buffered_letters() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("sender@example.org");
+    account.can_send = true;
+    account.undo = 60;
+    account.save(&store, "", false).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    let mut editor = Editor::mailto(
+        "to@example.org".into(),
+        "周末日程".into(),
+        "确认内容".into(),
+    );
+    editor.cc = "copy@example.org".into();
+    editor.bcc = "hidden@example.org".into();
+    editor
+        .draft
+        .files
+        .push(crate::mail::attachment::Attachment::new(
+            "附件.txt",
+            b"test".to_vec(),
+        ));
+    let id = editor.draft.id.clone();
+    h.app.compose(editor);
+    h.settle();
+    let before = h.app.editor.as_ref().unwrap().draft.content.clone();
+    h.click(Role::Button, zh::SEND);
+    h.settle();
+    capture(&h, "undo-bar");
+    h.click(Role::Button, "撤销发送");
+    h.settle();
+    let editor = h.app.editor.as_ref().unwrap();
+    assert!(editor.draft.content == before);
+    assert_eq!(&*editor.draft.files[0].data, b"test");
+    assert!(store.holds().unwrap().is_empty());
+    h.click(Role::Button, zh::SEND);
+    h.settle();
+    h.resize(480, 600);
+    h.settle();
+    for action in ["取消退出", "Esc", "退回草稿"] {
+        assert!(!h.app.close_requested(Window::MAIN));
+        h.settle();
+        assert!(store.holds().unwrap()[0].1 <= -2);
+        assert!(h.find(Role::Button, "保留队列并退出").is_none());
+        assert!(h.find(Role::Button, "立即发出").is_some());
+        capture(&h, "exit-buffer");
+        if action == "Esc" {
+            h.key(Key::Escape);
+        } else {
+            h.click(Role::Button, action);
+        }
+        h.settle();
+        assert!(h.app.live.as_ref().unwrap().exit.is_none());
+        if action != "退回草稿" {
+            assert!(store.holds().unwrap()[0].1 > crate::outbox::millis());
+        }
+    }
+    assert!(store.draft(&id).unwrap().content == before);
+    h.click(Role::Button, "继续编辑");
+    h.settle();
+    h.click(Role::Button, zh::SEND);
+    h.settle();
+    assert!(!h.app.close_requested(Window::MAIN));
+    h.settle();
+    h.click(Role::Button, "立即发出");
+    h.settle();
+    assert!(store.holds().unwrap().is_empty());
+    assert!(store.entries().unwrap()[0].pending());
+    assert!(!h.app.close_requested(Window::MAIN));
+    h.settle();
+    assert!(h.find(Role::Button, "保留队列并退出").is_some());
+    assert!(h.find(Role::Button, "立即发出").is_none());
+    h.click(Role::Button, "取消退出");
+    h.settle();
+    store
+        .0
+        .execute(
+            "UPDATE letters SET hold_until=?1 WHERE id=?2",
+            rusqlite::params![crate::outbox::millis() - 1, id],
+        )
+        .unwrap();
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.settle();
+    assert!(h.find(Role::Button, "撤销发送").is_none());
+    assert!(h.find(Role::Button, "立即发出").is_none());
+    assert!(
+        store
+            .ready(&account.id, crate::outbox::now())
+            .unwrap()
+            .is_some()
+    );
+    let mut restarted = crate::outbox::Store::open(dir.path()).unwrap();
+    restarted.recover().unwrap();
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.settle();
+    assert!(h.find(Role::Button, "撤销发送").is_none());
+    assert!(h.find(Role::Button, "立即发出").is_some());
+    assert!(
+        store
+            .ready(&account.id, crate::outbox::now())
+            .unwrap()
+            .is_none()
+    );
+    capture(&h, "recovered-outbox");
+    h.click(Role::Button, "退回编辑");
+    h.settle();
+    assert!(h.app.editor.as_ref().unwrap().draft.content == before);
+}
+
+#[test]
 fn attachment_limits_warn_before_submission_and_allow_offline_saves() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::outbox::Store::open(dir.path()).unwrap();

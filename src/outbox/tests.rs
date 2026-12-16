@@ -235,6 +235,65 @@ fn crash_before_and_after_data_boundary_only_holds_accepted_addresses() {
 }
 
 #[test]
+fn clean_exit_keeps_expired_offline_letters_ready_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = Store::open(root.path()).unwrap();
+    let expired = draft();
+    let active = draft();
+    db.save(&expired, Some(1)).unwrap();
+    let deadline = db.holds().unwrap()[0].1;
+    db.save(&active, Some(60)).unwrap();
+    assert_eq!(db.pause_holds(deadline).unwrap(), 1);
+    assert_eq!(db.ready("work", now()).unwrap(), Some(expired.id.clone()));
+    assert_eq!(db.holds().unwrap().len(), 1);
+    drop(db);
+    let mut reopened = Store::open(root.path()).unwrap();
+    reopened.recover().unwrap();
+    assert_eq!(reopened.ready("work", now()).unwrap(), Some(expired.id));
+    assert_eq!(reopened.holds().unwrap(), vec![(active.id, -1)]);
+}
+
+#[test]
+fn exit_batch_rolls_back_together_and_skips_the_recovery_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let old = draft();
+    db.save(&old, Some(60)).unwrap();
+    db.recover().unwrap();
+    let first = draft();
+    let second = draft();
+    db.save(&first, Some(60)).unwrap();
+    db.save(&second, Some(60)).unwrap();
+    db.pause_holds(millis()).unwrap();
+    let before = db.holds().unwrap();
+    assert_eq!(before.len(), 3);
+    db.0.execute_batch(
+        "CREATE TEMP TRIGGER interrupt_undo BEFORE UPDATE OF wire ON letters
+        WHEN OLD.rowid=(SELECT max(rowid) FROM letters)
+        BEGIN SELECT RAISE(ABORT,'interrupted'); END;",
+    )
+    .unwrap();
+    assert!(db.undo_paused().is_err());
+    assert_eq!(db.holds().unwrap(), before);
+    assert!(
+        db.entries()
+            .unwrap()
+            .iter()
+            .all(|e| !e.draft && e.pending())
+    );
+    db.0.execute_batch("DROP TRIGGER interrupt_undo").unwrap();
+    db.undo_paused().unwrap();
+    assert_eq!(db.holds().unwrap(), vec![(old.id.clone(), -1)]);
+    for d in [&first, &second] {
+        assert!(db.draft(&d.id).unwrap().content == d.content);
+    }
+    db.save(&first, Some(60)).unwrap();
+    db.pause_holds(millis()).unwrap();
+    db.release_paused().unwrap();
+    assert_eq!(db.holds().unwrap(), vec![(old.id, -1)]);
+}
+
+#[test]
 fn buffer_deadline_uses_configured_milliseconds_and_manual_release() {
     let root = tempfile::tempdir().unwrap();
     let mut store = Store::open(root.path()).unwrap();
