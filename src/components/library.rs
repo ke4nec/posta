@@ -228,7 +228,7 @@ impl Library {
                             if let Some(a) = accounts.iter().find(|a| a.id == *id) {
                                 let name = crate::sync::decode_folder(folder);
                                 if ui
-                                    .button(format!("{} · {}", a.label, name))
+                                    .button(format!("{} · {}", a.short_name(accounts), name))
                                     .ghost()
                                     .w_fill()
                                     .clicked()
@@ -350,7 +350,7 @@ impl Library {
                         c.folder = None;
                     }
                     for a in accounts {
-                        if choice(ui, &a.label, c.accounts.contains(&a.id)) {
+                        if choice(ui, a.short_name(accounts), c.accounts.contains(&a.id)) {
                             toggle(&mut c.accounts, a.id.clone());
                             c.folder = None;
                         }
@@ -756,7 +756,7 @@ impl Library {
                         let name = accounts
                             .iter()
                             .find(|p| p.id == r.account)
-                            .map(|p| p.label.as_str())
+                            .map(|p| p.short_name(accounts))
                             .unwrap_or_default();
                         if r.attachment && r.files.is_empty() {
                             ui.text(format!("{} · {} · 附件详情待下载", name, r.subject))

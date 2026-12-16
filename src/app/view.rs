@@ -234,6 +234,10 @@ impl Posta {
                                         .map(|w| w.status)
                                         .unwrap_or("本地邮件")
                                 };
+                                ui.row()
+                                    .size(7, 7)
+                                    .rounded_full()
+                                    .bg(palette.accounts[profile.color.unwrap_or(i) % 3]);
                                 ui.text(status).text_sm().muted().truncate().w_fill();
                                 if action(
                                     ui,
@@ -725,7 +729,11 @@ impl Posta {
                         time,
                         portrait,
                         attachment,
-                        account: h.account,
+                        color: self
+                            .live
+                            .as_ref()
+                            .and_then(|l| l.accounts[h.account].color)
+                            .unwrap_or(h.account),
                         label: &inbox.labels[h.account],
                         selected: if let Some(live) = &self.live
                             && live.actions.selecting
@@ -945,11 +953,18 @@ impl Posta {
             });
             return;
         };
+        let owner = inbox
+            .selected
+            .filter(|_| self.local.is_none())
+            .map(|id| inbox.headers[id].account);
         let origin = inbox.selected.filter(|_| self.local.is_none()).map(|id| {
             let h = &inbox.headers[id];
             (
                 self.live.is_none().then_some(h.sample),
-                h.account,
+                self.live
+                    .as_ref()
+                    .and_then(|l| l.accounts[h.account].color)
+                    .unwrap_or(h.account),
                 inbox.labels[h.account].as_str(),
             )
         });
@@ -1015,14 +1030,14 @@ impl Posta {
                 let profile = self
                     .live
                     .as_ref()
-                    .and_then(|l| origin.and_then(|o| l.accounts.get(o.1)));
+                    .and_then(|l| owner.and_then(|i| l.accounts.get(i)));
                 let mut editor = Editor::reply(
                     mail,
                     profile,
                     !matches!(command, Some(Command::Forward)),
                     matches!(command, Some(Command::ReplyAll)),
                 );
-                editor.account = origin.map(|o| o.1).unwrap_or_default();
+                editor.account = owner.unwrap_or_default();
                 self.compose(editor);
             }
             Some(Command::Save(files)) => self.transfers.choose(ui, files),

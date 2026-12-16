@@ -125,8 +125,8 @@ impl Artwork {
 
 pub fn account(ui: &mut Ui<'_>, index: usize, name: &str) {
     let color = Palette::new(ui.theme().is_dark()).accounts[index % 3];
-    ui.row().items_center().gap(4).children(|ui| {
+    ui.row().max_w(110).items_center().gap(4).children(|ui| {
         ui.row().size(6, 6).rounded_full().bg(color);
-        ui.text(name).text_size(11).muted();
+        ui.text(name).text_size(11).muted().truncate();
     });
 }

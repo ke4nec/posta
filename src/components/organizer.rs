@@ -60,7 +60,7 @@ impl Organizer {
         }
         ui.row().w_fill().px(12).gap(5).children(|ui| {
             for p in &profiles {
-                if ui.button(&p.label).ghost().small().clicked() {
+                if ui.button(p.short_name(&profiles)).ghost().small().clicked() {
                     self.account = p.id.clone();
                     self.folder.clear();
                     self.name.clear();
@@ -81,7 +81,7 @@ impl Organizer {
                 .children(|ui| {
                     ui.text(format!(
                         "{} · {}",
-                        profile.label,
+                        profile.short_name(&profiles),
                         decode_folder(&task.folder)
                     ))
                     .truncate();
@@ -107,7 +107,7 @@ impl Organizer {
                                 )
                                 .description(format!(
                                     "{} · {}",
-                                    profile.label,
+                                    profile.short_name(&profiles),
                                     decode_folder(&task.folder)
                                 ))
                                 .cancel("取消")
@@ -186,9 +186,13 @@ impl Organizer {
             .gap(6)
             .items_center()
             .children(|ui| {
-                ui.text(format!("{} · {}", profile.label, decode_folder(folder)))
-                    .truncate()
-                    .text_sm();
+                ui.text(format!(
+                    "{} · {}",
+                    profile.short_name(&profiles),
+                    decode_folder(folder)
+                ))
+                .truncate()
+                .text_sm();
                 if !profile.pop {
                     ui.text_input(&mut self.name)
                         .placeholder("文件夹名称")
@@ -534,14 +538,15 @@ impl Organizer {
         }
         if !self.confirm.is_empty() {
             let mut names = Vec::new();
-            for profile in crate::account::Account::load(store)? {
+            let profiles = crate::account::Account::load(store)?;
+            for profile in &profiles {
                 let count = self
                     .confirm
                     .iter()
                     .filter(|(_, a)| a.account == profile.id)
                     .count();
                 if count > 0 {
-                    names.push(format!("{} {count} 封", profile.label));
+                    names.push(format!("{} {count} 封", profile.short_name(&profiles)));
                 }
             }
             if ui
@@ -577,12 +582,7 @@ impl Organizer {
         let mut missing = false;
         for (key, location) in targets {
             let account = &location.account;
-            let label = profiles
-                .iter()
-                .find(|p| p.id == *account)
-                .map(|p| p.label.clone())
-                .unwrap_or_else(|| account.clone());
-            let count = counts.entry(label).or_default();
+            let count = counts.entry(account.clone()).or_default();
             let action = if delete {
                 Change::Delete(location)
             } else if let Some(role) = role {
@@ -616,7 +616,14 @@ impl Organizer {
             && counts.values().all(|(_, failed)| *failed == 0);
         self.summary = counts
             .iter()
-            .map(|(name, (ok, failed))| format!("{name} 已受理 {ok} 封，失败 {failed} 封"))
+            .map(|(id, (ok, failed))| {
+                let name = profiles
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| p.short_name(&profiles))
+                    .unwrap_or(id);
+                format!("{name} 已受理 {ok} 封，失败 {failed} 封")
+            })
             .collect::<Vec<_>>()
             .join(" · ");
         if automatic {

@@ -314,6 +314,16 @@ impl Wizard {
             ui.text(&profile.email);
         }
         field(ui, "账户短名", &mut profile.label);
+        ui.text("账户识别色").muted().text_sm();
+        ui.segmented(&mut profile.color)
+            .small()
+            .w_fill()
+            .children(|tabs| {
+                tabs.item(None, "自动");
+                tabs.item(Some(0), "绿色");
+                tabs.item(Some(1), "蓝色");
+                tabs.item(Some(2), "橙色");
+            });
         ui.text("授权码或应用专用密码").muted().text_sm();
         ui.text_input(&mut self.password)
             .password()

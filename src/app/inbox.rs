@@ -72,7 +72,10 @@ impl Inbox {
         records: Vec<crate::sync::Record>,
         folders: Vec<(String, String)>,
     ) -> Self {
-        let labels = accounts.iter().map(|a| a.label.clone()).collect();
+        let labels = accounts
+            .iter()
+            .map(|a| a.short_name(accounts).to_owned())
+            .collect();
         let mut unread = vec![0; accounts.len()];
         let mut headers = Vec::new();
         for (index, record) in records.iter().enumerate() {

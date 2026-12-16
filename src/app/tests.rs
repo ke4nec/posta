@@ -278,6 +278,8 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     let live = h.app.live.as_mut().unwrap();
     let mut profile = crate::account::Account::preset("mail@example.org");
     profile.can_send = true;
+    profile.color = Some(2);
+    profile.label = "生活".into();
     profile.save(&live.store, "synthetic", false).unwrap();
     live.store
         .0
@@ -416,6 +418,7 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.shortcut(Shortcut::command('r'));
     h.settle();
     assert_eq!(h.app.editor.as_ref().unwrap().from, profile.email);
+    assert_eq!(h.app.editor.as_ref().unwrap().account, 0);
     capture(&h, "reply");
     h.click(Role::Button, "保存并关闭");
     h.settle();
@@ -519,10 +522,14 @@ fn replies_lock_to_the_owner_and_keep_body_on_confirmed_switch() {
     a.primary = true;
     let mut b = Account::preset("b@example.org");
     b.signature = "B".into();
+    b.color = Some(0);
     for profile in [&mut a, &mut b] {
         profile.save(&live.store, "test", false).unwrap();
     }
     live.accounts = Account::load(&live.store).unwrap();
+    assert_eq!(live.accounts[1].color, Some(0));
+    assert_eq!(live.accounts[1].short_name(&live.accounts), b.email);
+    assert_eq!(live.accounts[0].short_name(&live.accounts), a.email);
     let mut app = Posta {
         live: Some(live),
         ..Posta::default()

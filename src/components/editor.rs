@@ -296,8 +296,8 @@ impl Editor {
                     if let Some(text) = self.warning {
                         ui.row().w_fill().items_center().gap(5).children(|ui| {
                             ui.text(text).w_fill().text_sm();
-                            if ui.button("另存本地").ghost().clicked(){
-                                ui.show_file_dialog("save-draft",FileDialog::open_folder());
+                            if ui.button("另存本地").ghost().clicked() {
+                                ui.show_file_dialog("save-draft", FileDialog::open_folder());
                             }
                             if ui.button("重试保存").clicked()
                                 && let Some(db) = store.as_deref_mut()
@@ -306,14 +306,26 @@ impl Editor {
                             }
                         });
                     }
-                    if let Some(index)=self.switch && let Some(next)=accounts.get(index){
-                        ui.row().w_fill().items_center().gap(6).children(|ui|{
-                            ui.text(format!("改用 {} 发送并替换签名？",next.email)).w_fill();
-                            if ui.button("取消").clicked(){self.switch=None;}
-                            if ui.button("确认切换").clicked(){self.switch_sender(accounts,index,true);}
+                    if let Some(index) = self.switch
+                        && let Some(next) = accounts.get(index)
+                    {
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.text(format!("改用 {} 发送并替换签名？", next.email))
+                                .w_fill();
+                            if ui.button("取消").clicked() {
+                                self.switch = None;
+                            }
+                            if ui.button("确认切换").clicked() {
+                                self.switch_sender(accounts, index, true);
+                            }
                         });
                     }
-                    if let Some(p)=profile && (p.paused||!p.can_send){ui.text("账户已暂停或发信待配置，草稿可保存在本机").text_sm();}
+                    if let Some(p) = profile
+                        && (p.paused || !p.can_send)
+                    {
+                        ui.text("账户已暂停或发信待配置，草稿可保存在本机")
+                            .text_sm();
+                    }
                     if self.confirm {
                         ui.row().w_fill().items_center().gap(6).children(|ui| {
                             ui.text("主题为空，仍要发送吗？").w_fill();
@@ -345,15 +357,33 @@ impl Editor {
                     ui.row().h(32).w_fill().items_center().children(|ui| {
                         ui.text(zh::FROM).w(64).muted();
                         if let Some(account) = profile {
-                            ui.row().size(7,7).rounded_full().bg(super::Palette::new(theme.is_dark()).accounts[self.account%3]);
-                            if accounts.len()>1{
-                                if ui.button(&account.email).ghost().icon_end(IconName::ChevronDown).clicked(){
-                                    self.switch_sender(accounts,(self.account+1)%accounts.len(),false);
+                            ui.row()
+                                .size(7, 7)
+                                .rounded_full()
+                                .bg(super::Palette::new(theme.is_dark()).accounts
+                                    [account.color.unwrap_or(self.account) % 3]);
+                            if accounts.len() > 1 {
+                                if ui
+                                    .button(&account.email)
+                                    .ghost()
+                                    .icon_end(IconName::ChevronDown)
+                                    .clicked()
+                                {
+                                    self.switch_sender(
+                                        accounts,
+                                        (self.account + 1) % accounts.len(),
+                                        false,
+                                    );
                                 }
-                            }else{ui.text(&account.email).w_fill().truncate();}
+                            } else {
+                                ui.text(&account.email).w_fill().truncate();
+                            }
                         } else if store.is_some() {
-                            if accounts.is_empty(){ui.text(zh::NO_ACCOUNT).muted();}
-                            else if ui.button("选择发件账户").ghost().clicked(){self.switch_sender(accounts,0,false);}
+                            if accounts.is_empty() {
+                                ui.text(zh::NO_ACCOUNT).muted();
+                            } else if ui.button("选择发件账户").ghost().clicked() {
+                                self.switch_sender(accounts, 0, false);
+                            }
                         } else if ui
                             .button(zh::ADDRESSES[self.account])
                             .ghost()
@@ -366,13 +396,18 @@ impl Editor {
                         }
                     });
                     rule(ui);
-                    if store.is_some(){
-                        self.recipients.show(ui,&mut self.draft.content);
-                    }else{
-                        ui.row().w_fill().items_center().children(|ui|{
+                    if store.is_some() {
+                        self.recipients.show(ui, &mut self.draft.content);
+                    } else {
+                        ui.row().w_fill().items_center().children(|ui| {
                             ui.text(zh::TO).w(64).muted();
-                            ui.textarea(&mut self.to).aria_label(zh::TO).placeholder(zh::PASTE)
-                                .multiline(1).max_rows(3).unframed().w_fill();
+                            ui.textarea(&mut self.to)
+                                .aria_label(zh::TO)
+                                .placeholder(zh::PASTE)
+                                .multiline(1)
+                                .max_rows(3)
+                                .unframed()
+                                .w_fill();
                         });
                         rule(ui);
                     }
@@ -448,7 +483,9 @@ impl Editor {
                                 composing
                                     || large
                                     || profile.is_none_or(|p| {
-                                        p.paused || !p.can_send || p.id != self.draft.content.account
+                                        p.paused
+                                            || !p.can_send
+                                            || p.id != self.draft.content.account
                                     }),
                             )
                             .clicked()

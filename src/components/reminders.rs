@@ -90,7 +90,7 @@ impl Center {
                             self.filter.clear();
                         }
                         for a in accounts {
-                            if ui.button(&a.label).small().ghost().clicked() {
+                            if ui.button(a.short_name(accounts)).small().ghost().clicked() {
                                 self.filter = a.id.clone();
                             }
                         }
@@ -122,7 +122,7 @@ impl Center {
                                 let label = accounts
                                     .iter()
                                     .find(|a| a.id == r.account)
-                                    .map(|a| a.label.as_str())
+                                    .map(|a| a.short_name(accounts))
                                     .unwrap_or_default();
                                 ui.text(format!("{} · {}", label, r.display))
                                     .muted()

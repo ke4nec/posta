@@ -76,7 +76,7 @@ impl Preferences {
                     ui.text("账户与存储").font_semibold();
                     for a in accounts.iter().filter(|_| accounts.len() > 1) {
                         if ui
-                            .button(&a.label)
+                            .button(a.short_name(accounts))
                             .ghost()
                             .w_fill()
                             .disabled(self.busy.is_some())
@@ -91,7 +91,7 @@ impl Preferences {
                         let label = accounts
                             .iter()
                             .find(|p| p.id == self.selected)
-                            .map(|p| p.label.as_str())
+                            .map(|p| p.short_name(accounts))
                             .unwrap_or_default();
                         ui.text(label).font_semibold();
                         ui.text(format!(
@@ -173,7 +173,7 @@ impl Preferences {
             self.message = "设置登录启动失败，请检查当前用户权限".into();
         }
         if let Some((id,u))=&self.pending && let Some(a)=accounts.iter().find(|p|p.id==*id)
-            && ui.alert_dialog("remove-account",format!("移除 {}？",a.label))
+            && ui.alert_dialog("remove-account",format!("移除 {}？",a.email))
                 .description(format!("将删除本机 POP3 邮件 {} 封、草稿 {} 封、已发送 {} 封、标签关联 {} 条和活动提醒 {} 项。",u.local,u.drafts,u.sent,u.tags,u.reminders))
                 .cancel("取消").confirm("移除账户").danger().confirmed(){remove=self.pending.take();}
         if diagnostic || export {

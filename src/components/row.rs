@@ -8,7 +8,7 @@ pub struct MailRow<'a> {
     pub highlight: &'a str,
     pub preview: &'a str,
     pub time: &'a str,
-    pub account: usize,
+    pub color: usize,
     pub label: &'a str,
     pub portrait: Option<usize>,
     pub attachment: bool,
@@ -99,7 +99,7 @@ impl MailRow<'_> {
                                     .font_semibold()
                                     .when(self.unread, |t| t.font_bold())
                                     .truncate();
-                                account(ui, self.account, self.label);
+                                account(ui, self.color, self.label);
                                 ui.spacer();
                                 ui.text(self.time).muted().text_size(11.5);
                             });

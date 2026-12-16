@@ -256,6 +256,8 @@ pub struct Account {
     pub id: String,
     pub email: String,
     pub label: String,
+    #[serde(default)]
+    pub color: Option<usize>,
     pub incoming: Endpoint,
     pub outgoing: Endpoint,
     pub can_send: bool,
@@ -293,6 +295,17 @@ fn enabled() -> bool {
 }
 
 impl Account {
+    pub fn short_name(&self, accounts: &[Self]) -> &str {
+        if accounts
+            .iter()
+            .any(|other| other.id != self.id && other.label == self.label)
+        {
+            &self.email
+        } else {
+            &self.label
+        }
+    }
+
     pub fn update(&self, store: &crate::outbox::Store) -> Result<()> {
         let json = serde_json::to_string(self).map_err(|_| Error::Storage)?;
         if store.0.execute(
@@ -382,6 +395,7 @@ impl Account {
             id: uuid::Uuid::new_v4().to_string(),
             email: email.into(),
             label: domain.clone(),
+            color: None,
             incoming: Endpoint::new(imap, 993, email),
             outgoing: Endpoint::new(
                 smtp,
