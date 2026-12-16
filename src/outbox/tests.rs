@@ -1,9 +1,9 @@
 use super::{smtp::Smtp, *};
 use std::io::{BufReader, Cursor, Read, Write};
 
-struct Server {
+pub(crate) struct Server {
     responses: Cursor<Vec<u8>>,
-    wire: Vec<u8>,
+    pub(crate) wire: Vec<u8>,
 }
 
 impl Read for Server {
@@ -22,7 +22,7 @@ impl Write for Server {
     }
 }
 
-fn smtp(responses: &[u16]) -> Smtp<Server> {
+pub(crate) fn smtp(responses: &[u16]) -> Smtp<Server> {
     let replies: String = responses
         .iter()
         .map(|status| format!("{status} test\r\n"))

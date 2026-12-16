@@ -1,6 +1,6 @@
 pub mod smtp;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::mail::attachment::Attachment;
 use lettre::message::{Mailbox, Mailboxes, Message, MultiPart, SinglePart, header::ContentType};

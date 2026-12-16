@@ -1476,6 +1476,145 @@ fn attachment_limits_warn_before_submission_and_allow_offline_saves() {
 }
 
 #[test]
+fn identical_copies_keep_read_state_and_submission_bound_to_the_selected_account() {
+    use crate::{account::Account, organize::Change, outbox::Store};
+    let root = tempfile::tempdir().unwrap();
+    let mut db = Store::open(root.path()).unwrap();
+    let mut work = Account::preset("work@example.org");
+    work.primary = true;
+    work.label = "工作".into();
+    work.signature = "工作签名".into();
+    let mut home = Account::preset("home@example.org");
+    home.label = "生活".into();
+    home.signature = "生活签名".into();
+    let now = crate::outbox::now();
+    let raw = concat!(
+        "From: Guest <guest@example.org>\r\nTo: team@example.org\r\n",
+        "Cc: work@example.org, home@example.org\r\n",
+        "Subject: Weekend\r\nMessage-ID: <same@example.org>\r\n\r\nSaturday"
+    );
+    for account in [&mut work, &mut home] {
+        account.can_send = true;
+        account.interval = u32::MAX;
+        account.save(&db, "", false).unwrap();
+        db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',9)", [&account.id])
+            .unwrap();
+        db.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+            VALUES(?1,'INBOX',9,42,?3,'Guest','guest@example.org','Weekend','Saturday',1,0,0,?2)",
+            rusqlite::params![account.id,raw.as_bytes(), now]).unwrap();
+    }
+    let live = live::Live::open(root.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.app.settings.auto_read = 0;
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert_eq!(inbox.visible.len(), 2);
+    let key = inbox.key().unwrap();
+    assert_eq!(db.locate(key).unwrap().account, home.id);
+    acceptance::wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    let live = h.app.live.as_mut().unwrap();
+    assert_eq!(
+        live.accounts.iter().find(|a| a.primary).unwrap().id,
+        work.id
+    );
+    for (index, account) in live.accounts.iter().enumerate() {
+        assert_eq!(inbox.unread[index], usize::from(account.id == work.id));
+    }
+    let tag = db.tag(None, "周末", 0, 1).unwrap();
+    db.apply_tag(&[key], tag, true).unwrap();
+    db.priority(&[key], 1).unwrap();
+    db.change(key, Change::Star(true)).unwrap();
+    db.schedule(key, now + 3600, now).unwrap();
+    let rows = db.index().unwrap();
+    let other = rows.iter().find(|r| r.account == work.id).unwrap();
+    assert!(other.unread && other.tags.is_empty() && other.reminder.is_none());
+    assert_eq!(other.priority, 0);
+    assert!(!other.starred);
+    let selected = rows.iter().find(|r| r.account == home.id).unwrap();
+    assert!(selected.starred);
+    assert!(!selected.unread);
+    assert_eq!(selected.tags, [tag]);
+    assert_eq!(selected.priority, 1);
+    assert_eq!(selected.reminder, Some(now + 3600));
+    live.reload = true;
+    h.settle();
+    h.shortcut(Shortcut::command('r'));
+    h.settle();
+    let editor = h.app.editor.as_ref().unwrap();
+    assert_eq!(editor.from, home.email);
+    assert_eq!(editor.signature, home.signature);
+    let id = editor.draft.id.clone();
+    h.click(Role::ComboBox, zh::CHANGE_ACCOUNT);
+    h.settle();
+    h.click(Role::ListBoxOption, "工作 · work@example.org");
+    h.settle();
+    assert!(h.find(Role::Button, "确认切换").is_some());
+    assert_eq!(h.app.editor.as_ref().unwrap().from, home.email);
+    capture(&h, "cross-account-confirm");
+    h.click(Role::Button, "取消");
+    h.settle();
+    h.click(Role::MultilineTextInput, zh::BODY);
+    h.shortcut(Shortcut::command(Key::Enter));
+    h.settle();
+    assert!(h.app.editor.is_none());
+    drop(h);
+
+    let mut next = Account::preset("next@example.org");
+    next.primary = true;
+    next.can_send = true;
+    next.save(&db, "", false).unwrap();
+    drop(db);
+    let mut db = Store::open(root.path()).unwrap();
+    db.recover().unwrap();
+    let accounts = Account::load(&db).unwrap();
+    assert_eq!(accounts.iter().find(|a| a.primary).unwrap().id, next.id);
+    let now = crate::outbox::now();
+    assert!(db.ready(&work.id, now).unwrap().is_none());
+    assert!(db.ready(&next.id, now).unwrap().is_none());
+    assert_eq!(db.ready(&home.id, now).unwrap().as_ref(), Some(&id));
+    let mut session = crate::outbox::tests::smtp(&[250, 250, 354, 250]);
+    db.submit(&mut session, &id, &home.id, now, None).unwrap();
+    let wire = String::from_utf8_lossy(&session.0.get_ref().wire);
+    assert!(wire.starts_with("MAIL FROM:<home@example.org>\r\nRCPT TO:<guest@example.org>\r\n"));
+    let sent = db.sent(&id).unwrap();
+    let message = mail::parse(&sent).unwrap();
+    assert_eq!(message.address, home.email);
+    assert!(message.plain.contains(&home.signature));
+    assert_eq!(db.entries().unwrap()[0].account, home.id);
+
+    db.0.execute(
+        "INSERT INTO capabilities(account, precise) VALUES(?1, 1)",
+        [&home.id],
+    )
+    .unwrap();
+    let wrong = db.locate(other.key).unwrap();
+    assert!(matches!(
+        db.change(key, Change::Delete(wrong)),
+        Err(crate::outbox::Error::Conflict)
+    ));
+    db.change(key, Change::Delete(db.locate(key).unwrap()))
+        .unwrap();
+    let deletions =
+        db.0.prepare("SELECT message FROM actions WHERE kind='delete'")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+    assert_eq!(deletions, [key]);
+    let untouched = db
+        .index()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == other.key)
+        .unwrap();
+    assert!(untouched.unread && !untouched.starred);
+}
+
+#[test]
 fn replies_lock_to_the_owner_and_keep_body_on_confirmed_switch() {
     use crate::account::Account;
     let root = tempfile::tempdir().unwrap();
