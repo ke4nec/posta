@@ -552,6 +552,120 @@ mod tests {
         );
     }
 
+    // This exercises the real socket read timeout. Keep it in the release acceptance suite.
+    #[test]
+    #[ignore = "ten concurrent TLS inboxes including a 25 second timeout"]
+    fn ten_inboxes_recover_after_refresh_without_repeating_old_mail() {
+        use crate::account::loopback::{failing_inbox, serve_inbox, serve_pop};
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        for index in 0..10 {
+            let mut account = Account::preset(&format!("mail{index}@example.org"));
+            account.pop = index == 9;
+            account.interval = 5;
+            account.save(&db, "", false).unwrap();
+            if !account.pop {
+                db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',9)", [&account.id])
+                    .unwrap();
+            }
+            assert!(db.collect_arrivals(&account.id, true).unwrap().is_empty());
+        }
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        let mut servers = Vec::new();
+        for (index, account) in live.accounts.iter_mut().enumerate() {
+            let (endpoint, server) = match index {
+                0 => failing_inbox(false),
+                1 => failing_inbox(true),
+                9 => serve_pop(1, 2),
+                _ => serve_inbox(2, false, false),
+            };
+            servers.push(server);
+            account.incoming = endpoint;
+            live.workers.get_mut(&account.id).unwrap().secret = Some(Zeroizing::new("test".into()));
+        }
+        let started = std::time::Instant::now();
+        let mut progressed = false;
+        loop {
+            assert!(notifications(&mut live, 1, true).is_empty());
+            let busy = live.workers.values().filter(|w| w.busy()).count();
+            if busy == 1 && live.arrivals.len() == 16 {
+                progressed = true;
+            }
+            if busy == 0 {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(40));
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            progressed,
+            "the eight healthy inboxes must finish before timeout"
+        );
+        for server in servers.drain(..) {
+            server.join().unwrap();
+        }
+        let auth = &live.workers[&live.accounts[0].id];
+        assert_eq!(auth.status, Error::Auth.message());
+        assert_eq!(auth.next_sync, i64::MAX);
+        let timeout = &live.workers[&live.accounts[1].id];
+        assert_eq!(timeout.status, Error::Network.message());
+        assert!(timeout.next_sync > now());
+        let first = notifications(&mut live, 6, true);
+        assert_eq!(first.len(), 8);
+        for (notice, profile) in first.iter().zip(&live.accounts[2..]) {
+            assert_eq!(notice, &(profile.id.clone(), "2 封新邮件".into()));
+        }
+        assert_eq!(db.index().unwrap().len(), 16);
+
+        // Replace the failed login as the account wizard does. A clock gap triggers refresh().
+        for (index, account) in live.accounts.iter_mut().enumerate() {
+            let (endpoint, server) = if account.pop {
+                serve_pop(3, 3)
+            } else {
+                serve_inbox(3, false, false)
+            };
+            servers.push(server);
+            account.incoming = endpoint;
+            if index == 0 {
+                let mut worker = Worker::new(account);
+                worker.secret = Some(Zeroizing::new("updated".into()));
+                live.workers.insert(account.id.clone(), worker);
+            }
+        }
+        live.refresh();
+        let resumed = std::time::Instant::now();
+        loop {
+            assert!(notifications(&mut live, 100, true).is_empty());
+            if live.workers.values().all(|w| !w.busy()) {
+                break;
+            }
+            assert!(resumed.elapsed() < Duration::from_secs(20));
+            thread::sleep(Duration::from_millis(20));
+        }
+        for server in servers {
+            server.join().unwrap();
+        }
+        assert!(live.workers.values().all(|w| w.status == "已同步"));
+        let recovered = notifications(&mut live, 105, true);
+        assert_eq!(recovered.len(), 10);
+        for (index, (notice, account)) in recovered.iter().zip(&live.accounts).enumerate() {
+            let count = if index < 2 { 3 } else { 1 };
+            assert_eq!(notice, &(account.id.clone(), format!("{count} 封新邮件")));
+        }
+        assert_eq!(live.arrivals.len(), 30);
+        let messages = db.index().unwrap();
+        for account in &live.accounts {
+            assert_eq!(
+                messages
+                    .iter()
+                    .filter(|mail| mail.account == account.id)
+                    .count(),
+                3
+            );
+        }
+        assert!(notifications(&mut live, 110, true).is_empty());
+    }
+
     #[test]
     fn one_failed_or_stalled_account_does_not_block_eight_others() {
         let dir = tempfile::tempdir().unwrap();

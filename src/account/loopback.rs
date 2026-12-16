@@ -341,7 +341,11 @@ fn headers(ids: impl IntoIterator<Item = u32>) -> String {
 }
 
 // Interrupt between two commits to exercise the same cursor a foreground poll observes.
-fn serve_inbox(total: u32, first: bool, disconnect: bool) -> (Endpoint, thread::JoinHandle<()>) {
+pub(crate) fn serve_inbox(
+    total: u32,
+    first: bool,
+    disconnect: bool,
+) -> (Endpoint, thread::JoinHandle<()>) {
     let (endpoint, server, acceptor) = fixture("localhost", false);
     let worker = thread::spawn(move || {
         let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
@@ -414,6 +418,66 @@ fn serve_inbox(total: u32, first: bool, disconnect: bool) -> (Endpoint, thread::
         imap_reply(&mut stream, "LIST ", "* LIST () \"/\" \"INBOX\"\r\n");
         imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
         imap_reply(&mut stream, "LOGOUT", "* BYE closing\r\n");
+    });
+    (endpoint, worker)
+}
+
+pub(crate) fn serve_pop(first_uid: u32, total: u32) -> (Endpoint, thread::JoinHandle<()>) {
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let worker = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        stream.get_mut().write_all(b"+OK hello\r\n").unwrap();
+        command(&mut stream, "USER ", "+OK\r\n");
+        command(&mut stream, "PASS ", "+OK\r\n");
+        let mut ids = String::from("+OK\r\n");
+        for i in 1..=total {
+            ids.push_str(&format!("{i} sample-{i}\r\n"));
+        }
+        ids.push_str(".\r\n");
+        command(&mut stream, "UIDL", &ids);
+        for i in (first_uid..=total).rev() {
+            command(
+                &mut stream,
+                &format!("RETR {i}\r\n"),
+                &format!(
+                    "+OK\r\nFrom: Lin <lin@example.org>\r\nSubject: message {i}\r\n\r\nTest\r\n.\r\n"
+                ),
+            );
+        }
+        command(&mut stream, "QUIT", "+OK\r\n");
+    });
+    (endpoint, worker)
+}
+
+pub(crate) fn failing_inbox(timeout: bool) -> (Endpoint, thread::JoinHandle<()>) {
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let worker = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        if timeout {
+            // Leave the TLS connection open until Posta times out waiting for the greeting.
+            stream
+                .get_mut()
+                .sock
+                .set_read_timeout(Some(Duration::from_secs(38)))
+                .unwrap();
+            let result = stream.read(&mut [0u8; 1]);
+            assert!(
+                matches!(result, Ok(0))
+                    || result.is_err_and(|e| matches!(
+                        e.kind(),
+                        std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset
+                    ))
+            );
+            return;
+        }
+        stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        command(
+            &mut stream,
+            "P3 CAPABILITY",
+            "* CAPABILITY IMAP4rev1\r\nP3 OK done\r\n",
+        );
+        let (tag, _) = imap_request(&mut stream, "LOGIN ");
+        write!(stream.get_mut(), "{tag} NO authentication failed\r\n").unwrap();
     });
     (endpoint, worker)
 }
