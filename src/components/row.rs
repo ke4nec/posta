@@ -15,6 +15,10 @@ pub struct MailRow<'a> {
     pub selected: bool,
     pub unread: bool,
     pub starred: bool,
+    pub priority: i32,
+    pub reminder: Option<i64>,
+    pub pending: bool,
+    pub tags: Vec<&'a str>,
     pub compact: bool,
 }
 
@@ -22,13 +26,35 @@ impl MailRow<'_> {
     pub fn show(&self, ui: &mut Ui<'_>, art: &Artwork) -> (Response, bool) {
         let theme = ui.theme();
         let palette = Palette::new(theme.is_dark());
+        let priority = match self.priority {
+            1 => "高优先级",
+            -1 => "低优先级",
+            _ => "",
+        };
+        let due = self
+            .reminder
+            .is_some_and(|stamp| stamp <= crate::outbox::now());
+        let reminder = if due {
+            "提醒已到期"
+        } else if self.reminder.is_some() {
+            "已设提醒"
+        } else {
+            ""
+        };
+        let pending = if self.pending { "待同步" } else { "" };
+        let tags = self.tags.join("、");
+        let status = [priority, reminder, pending, &tags]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| format!(" {s}"))
+            .collect::<String>();
         ui.stack().fill().mx(8).my(1).children(|ui| {
             let hit = ui
                 .canvas(Sizing::Grow(1.0), Sizing::Grow(1.0))
                 .keys(&[Key::Up, Key::Down, Key::Enter, Key::Space])
                 .aria_role(Role::ListBoxOption)
                 .aria_label(format_args!(
-                    "{} {} {}",
+                    "{} {} {}{status}",
                     self.name, self.label, self.subject
                 ))
                 .paint(|_| {});
@@ -88,6 +114,41 @@ impl MailRow<'_> {
                                     .when(self.unread, |t| t.font_bold())
                                     .w_fill()
                                     .truncate();
+                                if let Some(tag) = self.tags.first() {
+                                    let count = self.tags.len() - 1;
+                                    let suffix = if count > 0 {
+                                        format!(" +{count}")
+                                    } else {
+                                        String::new()
+                                    };
+                                    ui.text(format!("{tag}{suffix}"))
+                                        .text_size(11)
+                                        .text_color(palette.accent)
+                                        .w(58)
+                                        .truncate()
+                                        .tooltip(&tags);
+                                }
+                                if !priority.is_empty() {
+                                    ui.text(if self.priority > 0 { "↑" } else { "↓" })
+                                        .text_color(palette.accent)
+                                        .tooltip(priority);
+                                }
+                                if !reminder.is_empty() {
+                                    ui.icon(IconName::Bell)
+                                        .size(14)
+                                        .text_color(if due {
+                                            palette.accent
+                                        } else {
+                                            theme.muted_foreground
+                                        })
+                                        .tooltip(reminder);
+                                }
+                                if self.pending {
+                                    ui.icon(IconName::Refresh)
+                                        .size(13)
+                                        .text_color(theme.muted_foreground)
+                                        .tooltip(pending);
+                                }
                                 if self.attachment {
                                     ui.icon(IconName::Paperclip)
                                         .size(14)

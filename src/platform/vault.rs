@@ -49,9 +49,11 @@ pub fn read(key: &str) -> Option<Zeroizing<String>> {
     }
 }
 
-pub fn remove(key: &str) {
+pub fn remove(key: &str) -> bool {
     let name = target(key);
     unsafe {
-        CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0);
+        CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) != 0
+            || windows_sys::Win32::Foundation::GetLastError()
+                == windows_sys::Win32::Foundation::ERROR_NOT_FOUND
     }
 }

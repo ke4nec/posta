@@ -1,0 +1,237 @@
+use crate::{
+    account::Account,
+    outbox::{Error, Result, Store},
+    settings::Settings,
+    storage::Usage,
+};
+use cpui::{FileDialog, Side, Ui};
+use std::{
+    path::Path,
+    sync::mpsc::{self, Receiver},
+};
+
+#[derive(Default)]
+pub struct Preferences {
+    pub open: bool,
+    pub busy: Option<Receiver<Result<()>>>,
+    selected: String,
+    usage: Option<Usage>,
+    pending: Option<(String, Usage)>,
+    pub message: String,
+    pick: Option<String>,
+}
+
+impl Preferences {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        settings: &mut Settings,
+        accounts: &[Account],
+        db: &Store,
+        root: &Path,
+    ) -> Result<Option<(String, Usage)>> {
+        if self.open {
+            self.open = false;
+            self.usage = None;
+            self.pending = None;
+            ui.open_dialog("preferences");
+        }
+        if !ui.is_dialog_open("preferences") {
+            return Ok(None);
+        }
+        if !accounts.iter().any(|a| a.id == self.selected) {
+            self.selected = accounts.first().map(|a| a.id.clone()).unwrap_or_default();
+        }
+        if self.usage.is_none() && !self.selected.is_empty() {
+            self.usage = Some(db.usage(&self.selected)?);
+        }
+        let mut job = None;
+        let mut remove = None;
+        let mut export = false;
+        let mut diagnostic = false;
+        let old = (settings.autostart, settings.silent);
+        ui.sheet("preferences")
+            .side(Side::Right)
+            .size(440)
+            .title("设置")
+            .children(|ui| {
+                ui.scroll().fill().gap(9).children(|ui| {
+                    ui.text("常规与通知").font_semibold();
+                    ui.checkbox(&mut settings.to_tray, "关闭窗口时最小化到托盘");
+                    ui.checkbox(&mut settings.autostart, "登录 Windows 时启动");
+                    if settings.autostart {
+                        ui.checkbox(&mut settings.silent, "静默启动到托盘");
+                    }
+                    ui.checkbox(&mut settings.notify, "系统通知");
+                    ui.checkbox(&mut settings.due_notify, "到期提醒通知");
+                    ui.text("自动已读").font_semibold();
+                    ui.segmented(&mut settings.auto_read)
+                        .small()
+                        .w_fill()
+                        .children(|s| {
+                            s.item(255, "关闭");
+                            s.item(0, "立即");
+                            s.item(2, "2 秒");
+                        });
+                    ui.text("账户与存储").font_semibold();
+                    for a in accounts.iter().filter(|_| accounts.len() > 1) {
+                        if ui
+                            .button(&a.label)
+                            .ghost()
+                            .w_fill()
+                            .disabled(self.busy.is_some())
+                            .clicked()
+                        {
+                            self.selected = a.id.clone();
+                            self.usage = None;
+                            self.message.clear();
+                        }
+                    }
+                    if let Some(u) = &self.usage {
+                        let label = accounts
+                            .iter()
+                            .find(|p| p.id == self.selected)
+                            .map(|p| p.label.as_str())
+                            .unwrap_or_default();
+                        ui.text(label).font_semibold();
+                        ui.text(format!(
+                            "缓存 {:.2} MB · 本地邮件和草稿 {:.2} MB",
+                            u.cache as f64 / 1048576.,
+                            u.protected as f64 / 1048576.
+                        ))
+                        .text_sm();
+                        ui.text(format!(
+                            "POP3 {} 封 · 草稿 {} 封 · 已发送 {} 封 · 待处理 {} 封",
+                            u.local, u.drafts, u.sent, u.pending
+                        ))
+                        .text_sm();
+                        ui.text(format!(
+                            "标签关联 {} 条 · 活动提醒 {} 项",
+                            u.tags, u.reminders
+                        ))
+                        .text_sm();
+                        if !crate::storage::enough_space(root) {
+                            ui.text("空间不足 200 MB，已暂停自动下载").text_sm();
+                        }
+                        if self.busy.is_none() {
+                            ui.row().w_fill().gap(5).children(|ui| {
+                                if ui.button("清理缓存").small().clicked() {
+                                    job = Some("clean");
+                                }
+                                if ui.button("重建索引").small().clicked() {
+                                    job = Some("index");
+                                }
+                                if ui.button("导出 EML").small().clicked() {
+                                    export = true;
+                                }
+                            });
+                            ui.text(
+                                "EML 仅包含邮件和附件。移除账户会删除本机副本、标签关联和提醒。",
+                            )
+                            .text_sm()
+                            .muted();
+                            if u.pending > 0 {
+                                ui.text("请先在发件箱处理待发任务").text_sm();
+                            }
+                            if ui
+                                .button("移除账户")
+                                .danger()
+                                .disabled(u.pending > 0)
+                                .clicked()
+                            {
+                                self.pending = Some((self.selected.clone(), u.clone()));
+                                ui.open_dialog("remove-account");
+                            }
+                        }
+                    }
+                    if self.busy.is_some() {
+                        ui.text("正在处理本机数据…").text_sm();
+                    }
+                    if !self.message.is_empty() {
+                        ui.text(&self.message).text_sm();
+                    }
+                    if ui
+                        .button("导出脱敏诊断")
+                        .ghost()
+                        .disabled(self.busy.is_some())
+                        .clicked()
+                    {
+                        diagnostic = true;
+                    }
+                    ui.text("安装后可在 Windows 默认应用中为 .eml 和 mailto 选择 Posta。")
+                        .muted()
+                        .text_sm();
+                });
+                if ui.button("完成设置").primary().w_fill().clicked() {
+                    ui.close_dialog("preferences");
+                }
+            });
+        if old != (settings.autostart, settings.silent)
+            && crate::platform::startup(settings.autostart, settings.silent).is_err()
+        {
+            (settings.autostart, settings.silent) = old;
+            self.message = "设置登录启动失败，请检查当前用户权限".into();
+        }
+        if let Some((id,u))=&self.pending && let Some(a)=accounts.iter().find(|p|p.id==*id)
+            && ui.alert_dialog("remove-account",format!("移除 {}？",a.label))
+                .description(format!("将删除本机 POP3 邮件 {} 封、草稿 {} 封、已发送 {} 封、标签关联 {} 条和活动提醒 {} 项。",u.local,u.drafts,u.sent,u.tags,u.reminders))
+                .cancel("取消").confirm("移除账户").danger().confirmed(){remove=self.pending.take();}
+        if diagnostic || export {
+            self.pick = Some(self.selected.clone());
+            ui.show_file_dialog(
+                if export {
+                    "export-account"
+                } else {
+                    "diagnostic"
+                },
+                FileDialog::open_folder(),
+            );
+        }
+        let mut path = None;
+        for (dialog, task) in [("export-account", "export"), ("diagnostic", "diagnostic")] {
+            if let Some(dir) = ui
+                .file_dialog_result(dialog)
+                .and_then(|v| v.first().cloned())
+            {
+                path = Some(dir);
+                job = Some(task);
+            }
+        }
+        if let Some(task) = job {
+            let id = if path.is_some() {
+                self.pick.take().ok_or(Error::Conflict)?
+            } else {
+                self.selected.clone()
+            };
+            let root = root.to_owned();
+            let (tx, rx) = mpsc::channel();
+            self.busy = Some(rx);
+            std::thread::spawn(move || {
+                let result = Store::open(&root).and_then(|mut db| match task {
+                    "clean" => db.clear_cache(&id),
+                    "index" => db.reindex(Some(&id)),
+                    "export" => db.export_account(&id, &path.ok_or(Error::Invalid)?),
+                    _ => crate::storage::diagnostic(&root, &path.ok_or(Error::Invalid)?),
+                });
+                let _ = tx.send(result);
+            });
+        }
+        Ok(remove)
+    }
+
+    pub fn update(&mut self) -> bool {
+        if let Some(rx) = &self.busy {
+            match rx.try_recv() {
+                Ok(done) => {
+                    self.message = done.err().map(|e| e.message()).unwrap_or("已完成").into()
+                }
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(_) => self.message = "操作中断，请核对本机数据".into(),
+            }
+            self.busy = None;
+            self.usage = None;
+            return true;
+        }
+        false
+    }
+}

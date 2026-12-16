@@ -17,6 +17,14 @@ pub enum Decision {
     Cancel,
 }
 
+impl Entry {
+    pub fn pending(&self) -> bool {
+        self.recipients
+            .iter()
+            .any(|r| !matches!(r.1.as_str(), "submitted" | "cancelled"))
+    }
+}
+
 impl Store {
     pub fn entries(&self) -> Result<Vec<Entry>> {
         let mut query = self.0.prepare(

@@ -37,6 +37,12 @@ pub struct Settings {
     pub mode: Mode,
     pub zoom: i32,
     pub auto_read: u8,
+    pub to_tray: bool,
+    pub notify: bool,
+    pub due_notify: bool,
+    pub reminder_intro: bool,
+    pub autostart: bool,
+    pub silent: bool,
 }
 
 impl Default for Settings {
@@ -52,6 +58,12 @@ impl Default for Settings {
             mode: Mode::System,
             zoom: 0,
             auto_read: 2,
+            to_tray: false,
+            notify: true,
+            due_notify: true,
+            reminder_intro: false,
+            autostart: false,
+            silent: false,
         }
     }
 }

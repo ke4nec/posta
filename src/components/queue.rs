@@ -20,6 +20,7 @@ impl Folder {
 pub enum Open {
     Draft(Box<Draft>),
     Sent(Vec<u8>),
+    Remind(i64),
     Back,
 }
 
@@ -58,10 +59,7 @@ impl Queue {
         ui.scroll().fill().px(18).gap(10).children(|ui| {
             for entry in entries {
                 let id = &entry.id;
-                let active = entry
-                    .recipients
-                    .iter()
-                    .any(|r| !matches!(r.1.as_str(), "submitted" | "cancelled"));
+                let active = entry.pending();
                 if !match self.folder {
                     Folder::Drafts => entry.draft,
                     Folder::Sent => entry.copy != "none",
@@ -88,6 +86,11 @@ impl Queue {
                                 .truncate();
                                 if entry.draft && ui.button("继续编辑").clicked() {
                                     event = Some(store.draft(id).map(Box::new).map(Open::Draft));
+                                }
+                                if self.folder == Folder::Sent
+                                    && ui.button("稍后提醒").small().clicked()
+                                {
+                                    event = Some(store.sent_target(id).map(Open::Remind));
                                 }
                                 if self.folder == Folder::Sent && ui.button("打开副本").clicked()
                                 {

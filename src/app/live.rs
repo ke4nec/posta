@@ -45,6 +45,7 @@ impl Live {
     pub fn open(root: PathBuf) -> Result<Self> {
         let mut store = Store::open(&root)?;
         store.recover()?;
+        let _ = store.clean_vault();
         let accounts = Account::load(&store)?;
         let workers = accounts
             .iter()
@@ -80,7 +81,7 @@ impl Live {
         })
     }
 
-    fn inbox(&self) -> Result<Inbox> {
+    pub(super) fn inbox(&self) -> Result<Inbox> {
         let folders = self
             .store
             .folders()?
@@ -96,6 +97,9 @@ impl Live {
         Ok(inbox)
     }
 
+    pub fn reading_body(&self) -> bool {
+        self.downloading.is_some() || self.indexing.is_some()
+    }
     pub fn refresh_entries(&mut self) {
         self.next_check = 0;
     }
@@ -140,7 +144,7 @@ impl Live {
                 (key, account.and_then(|i| self.accounts.get(i)).cloned())
             {
                 let root = self.root.clone();
-                let secret = if profile.paused {
+                let secret = if profile.paused || !crate::storage::enough_space(&root) {
                     None
                 } else {
                     self.workers.get(&profile.id).and_then(|w| w.secret.clone())
@@ -179,7 +183,12 @@ impl Live {
         }
     }
 
-    fn poll(&mut self, ui: &mut Ui<'_>, desktop: Option<&mut platform::Desktop>) -> Result<bool> {
+    pub(super) fn poll(
+        &mut self,
+        waker: cpui::Waker,
+        desktop: Option<&mut platform::Desktop>,
+        notify: bool,
+    ) -> Result<bool> {
         let mut reload = std::mem::take(&mut self.reload);
         if let Some(rx) = &self.indexing
             && let Ok(result) = rx.try_recv()
@@ -189,8 +198,7 @@ impl Live {
             reload = true;
         }
         let stamp = now();
-        ui.request_repaint_after(Duration::from_millis(450));
-        if stamp < self.next_check {
+        if stamp < self.next_check && self.next_check <= stamp + 1 {
             return Ok(reload);
         }
         self.next_check = stamp + 1;
@@ -254,6 +262,7 @@ impl Live {
             }
             if worker.notification.as_ref().is_some_and(|n| n.0 <= stamp)
                 && let Some((_, count, preview)) = worker.notification.take()
+                && notify
                 && let Some(desktop) = desktop.as_deref_mut()
                 && account.notify
                 && !account.paused
@@ -264,7 +273,7 @@ impl Live {
                     format!("{count} 封新邮件")
                 };
                 if desktop
-                    .toast(ui.waker(), &account.id, &account.label, &body)
+                    .toast(waker.clone(), &account.id, &account.label, &body)
                     .is_err()
                 {
                     worker.status = "系统通知不可用";
@@ -329,7 +338,8 @@ impl Posta {
             return true;
         }
         let inbox = self.inbox.as_mut().unwrap();
-        match live.poll(ui, self.desktop.as_mut()) {
+        ui.request_repaint_after(Duration::from_millis(450));
+        match live.poll(ui.waker(), self.desktop.as_mut(), self.settings.notify) {
             Ok(true) => match live.inbox() {
                 Ok(mut next) => {
                     let key = inbox.key();
@@ -467,6 +477,11 @@ impl Posta {
                 live.next_check = 0;
                 match open {
                     Open::Draft(draft) => self.compose(Editor::resume(*draft)),
+                    Open::Remind(key) => {
+                        self.center.focus = Some(key);
+                        self.center.open = true;
+                        ui.request_repaint();
+                    }
                     Open::Sent(raw) => match mail::parse(&raw) {
                         Ok(mail) => {
                             self.local = Some(mail);
@@ -487,8 +502,66 @@ impl Posta {
         let Some(live) = &mut self.live else {
             return;
         };
+        if live.exit {
+            let n = live.store.pending_letters().unwrap_or_default();
+            let held: Vec<_> = live
+                .store
+                .holds()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, t)| *t <= -2)
+                .collect();
+            ui.row()
+                .w_fill()
+                .px(12)
+                .items_center()
+                .gap(5)
+                .children(|ui| {
+                    ui.text(if held.is_empty() {
+                        format!("还有 {n} 封待处理")
+                    } else {
+                        format!("{} 封已暂停倒计时", held.len())
+                    })
+                    .text_sm();
+                    if !held.is_empty() && ui.button("退回草稿").small().clicked() {
+                        for (id, _) in &held {
+                            if let Err(e) = live.store.undo(id) {
+                                self.message = Some(e.message());
+                                break;
+                            }
+                        }
+                        live.refresh_entries();
+                    }
+                    if !held.is_empty() && ui.button("立即发出").small().clicked() {
+                        for (id, _) in &held {
+                            if let Err(e) = live.store.release(id) {
+                                self.message = Some(e.message());
+                                break;
+                            }
+                        }
+                        live.exit = false;
+                        self.force_quit = false;
+                        live.refresh();
+                    }
+                    if ui.button("保留队列并退出").small().clicked() {
+                        self.confirmed = true;
+                        self.force_quit = true;
+                        ui.request_close();
+                    }
+                    if ui.button("取消退出").small().clicked() {
+                        match live.store.resume_holds(crate::outbox::millis()) {
+                            Ok(()) => {
+                                self.force_quit = false;
+                                live.exit = false;
+                                live.refresh_entries();
+                            }
+                            Err(e) => self.message = Some(e.message()),
+                        }
+                    }
+                });
+            return;
+        }
         let Some(entry) = live.entries.iter().find(|e| e.hold.is_some()) else {
-            live.exit = false;
             return;
         };
         let id = entry.id.clone();
@@ -503,53 +576,18 @@ impl Posta {
             .px(12)
             .items_center()
             .children(|ui| {
-                if live.exit {
-                    ui.text("还有缓冲待发邮件").w_fill();
-                    if ui.button("立即发出").clicked() {
-                        for entry in &live.entries {
-                            if entry.hold.is_some()
-                                && let Err(e) = live.store.release(&entry.id)
-                            {
-                                self.message = Some(e.message());
-                            }
-                        }
-                        live.exit = false;
-                        live.next_check = 0;
-                        if self.message.is_none() {
-                            ui.request_close();
-                        }
-                    }
-                    if ui.button("退回草稿").clicked() {
-                        for entry in &live.entries {
-                            if entry.hold.is_some()
-                                && let Err(e) = live.store.undo(&entry.id)
-                            {
-                                self.message = Some(e.message());
-                            }
-                        }
-                        live.exit = false;
-                        live.next_check = 0;
-                        if self.message.is_none() {
-                            ui.request_close();
-                        }
-                    }
-                    if ui.button("取消退出").clicked() {
-                        live.exit = false;
-                    }
+                ui.text(if left > 0 {
+                    format!("{left} 秒后发送")
                 } else {
-                    ui.text(if left > 0 {
-                        format!("{left} 秒后发送")
-                    } else {
-                        "待发邮件".into()
-                    })
-                    .w_fill();
-                    if ui.button("撤销发送").clicked() {
-                        match live.store.undo(&id) {
-                            Ok(draft) => restored = Some(draft),
-                            Err(e) => self.message = Some(e.message()),
-                        }
-                        live.next_check = 0;
+                    "待发邮件".into()
+                })
+                .w_fill();
+                if ui.button("撤销发送").clicked() {
+                    match live.store.undo(&id) {
+                        Ok(draft) => restored = Some(draft),
+                        Err(e) => self.message = Some(e.message()),
                     }
+                    live.next_check = 0;
                 }
             });
         if let Some(draft) = restored {

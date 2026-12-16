@@ -1,9 +1,11 @@
 pub mod editor;
 pub mod library;
 pub mod organizer;
+pub mod preferences;
 pub mod queue;
 pub mod reader;
 mod recipients;
+pub mod reminders;
 mod remote;
 pub mod row;
 pub mod transfer;

@@ -198,7 +198,10 @@ impl Store {
                     "UPDATE actions SET phase='conflict' WHERE message=?1 AND phase NOT IN ('copied','unmapped','preview')",
                     [key],
                 )?;
-                tx.execute("DELETE FROM messages WHERE key=?1 AND NOT EXISTS(SELECT 1 FROM actions WHERE message=?1 AND phase IN ('copied','unmapped','preview'))",[key])?;
+                tx.execute("INSERT OR IGNORE INTO missing SELECT key FROM messages WHERE key=?1
+                    AND (starred OR EXISTS(SELECT 1 FROM tagged WHERE message=?1) OR EXISTS(SELECT 1 FROM priorities WHERE message=?1)
+                    OR EXISTS(SELECT 1 FROM reminders WHERE message=?1)) AND NOT EXISTS(SELECT 1 FROM actions WHERE message=?1 AND phase='copied')",[key])?;
+                tx.execute("DELETE FROM messages WHERE key=?1 AND NOT EXISTS(SELECT 1 FROM missing WHERE message=?1) AND NOT EXISTS(SELECT 1 FROM actions WHERE message=?1 AND phase IN ('copied','unmapped','preview'))",[key])?;
             }
         }
         tx.commit()?;
@@ -358,7 +361,7 @@ impl Store {
 
     pub fn resolve(&self, id: i64, copy: bool) -> Result<()> {
         if !copy {
-            self.0.execute("DELETE FROM messages WHERE key IN (SELECT message FROM actions WHERE id=?1 AND phase='unmapped')",[id])?;
+            self.0.execute("INSERT OR IGNORE INTO missing SELECT message FROM actions WHERE id=?1 AND phase='unmapped'",[id])?;
             self.0
                 .execute("DELETE FROM actions WHERE id=?1 AND phase='unmapped'", [id])?;
         }

@@ -221,6 +221,24 @@ fn render_samples() {
     h.resize(480, 600);
     h.settle();
     capture(&h, "narrow");
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut h = Harness::with(
+            Setup::new()
+                .size(1080, 720)
+                .scale(scale)
+                .fonts(options().fonts)
+                .theme(Palette::theme(false)),
+            Posta {
+                inbox: Some(Inbox::sample()),
+                ..Posta::default()
+            },
+        );
+        h.settle();
+        h.click(Role::Button, zh::NEW);
+        h.settle();
+        assert!(h.app.editor.is_some());
+        assert_eq!(h.snapshot().width, (1080.0 * scale) as u32);
+    }
 }
 
 fn capture(h: &Harness<Posta>, name: &str) {
@@ -279,6 +297,29 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     assert!(h.app.live.as_ref().unwrap().body.is_some());
     capture(&h, "offline");
+    h.click(Role::Button, "设置");
+    h.settle();
+    capture(&h, "preferences");
+    h.click(Role::Button, "完成设置");
+    h.settle();
+    h.click(Role::Button, "稍后提醒");
+    h.settle();
+    h.click(Role::Button, "1 小时后");
+    h.settle();
+    capture(&h, "reminders");
+    assert_eq!(
+        h.app
+            .live
+            .as_ref()
+            .unwrap()
+            .store
+            .reminders()
+            .unwrap()
+            .len(),
+        1
+    );
+    h.click(Role::Button, "关闭提醒");
+    h.settle();
     h.click(Role::Button, "高级搜索");
     h.settle();
     capture(&h, "advanced");

@@ -1,6 +1,7 @@
 pub(crate) mod inbox;
 mod library;
 mod live;
+mod system;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -66,6 +67,14 @@ pub struct Posta {
     focus_row: Option<usize>,
     top: (usize, f32),
     restore_list: bool,
+    center: crate::components::reminders::Center,
+    force_quit: bool,
+    hide: bool,
+    confirmed: bool,
+    timer: bool,
+    last_tick: i64,
+    due_tokens: std::collections::HashSet<String>,
+    preferences: crate::components::preferences::Preferences,
 }
 
 impl Default for Posta {
@@ -95,6 +104,14 @@ impl Default for Posta {
             focus_row: None,
             top: (0, 0.0),
             restore_list: false,
+            center: Default::default(),
+            force_quit: false,
+            hide: false,
+            confirmed: false,
+            timer: false,
+            last_tick: 0,
+            due_tokens: Default::default(),
+            preferences: Default::default(),
         }
     }
 }
@@ -299,6 +316,9 @@ impl App for Posta {
             app.quit();
             return;
         }
+        if let Err(e) = self.system_tick(app) {
+            self.message = Some(e.message());
+        }
         if let Some(desktop) = &mut self.desktop {
             for event in desktop.poll(app) {
                 match event {
@@ -312,13 +332,65 @@ impl App for Posta {
                             live.queue = None;
                             inbox.folder = inbox::Folder::Account(index);
                             inbox.filter = Default::default();
+                            inbox.library.reset();
                             inbox.query.clear();
                             inbox.refresh();
                             self.jump = Some(0);
                         }
                     }
-                    Activation::Compose { to, subject, body } => {
-                        self.compose(Editor::mailto(to, subject, body))
+                    Activation::Sync => {
+                        if let Some(l) = &mut self.live {
+                            l.refresh();
+                        }
+                    }
+                    Activation::Pause => {
+                        if let Some(l) = &mut self.live {
+                            let paused = l.accounts.iter().any(|p| !p.paused);
+                            for p in &mut l.accounts {
+                                p.paused = paused;
+                                if let Err(e) = p.update(&l.store) {
+                                    self.message = Some(e.message());
+                                }
+                            }
+                            l.refresh();
+                        }
+                    }
+                    Activation::Quit => {
+                        self.force_quit = true;
+                        app.request_close(Window::MAIN);
+                    }
+                    Activation::Reminder(token) => {
+                        let key = self
+                            .live
+                            .as_ref()
+                            .and_then(|l| l.store.reminders().ok())
+                            .and_then(|rows| {
+                                rows.into_iter().find(|r| {
+                                    r.token() == token
+                                        && !r.done
+                                        && !r.paused
+                                        && !r.missing
+                                        && r.due <= crate::outbox::now()
+                                })
+                            })
+                            .map(|r| r.key);
+                        if let Some(key) = key {
+                            self.locate_mail(key);
+                        } else {
+                            self.center.open = true;
+                        }
+                    }
+                    Activation::Compose {
+                        to,
+                        cc,
+                        bcc,
+                        subject,
+                        body,
+                    } => {
+                        let mut editor = Editor::mailto(to, subject, body);
+                        editor.cc = cc;
+                        editor.bcc = bcc;
+                        self.compose(editor)
                     }
                 }
             }
@@ -326,38 +398,56 @@ impl App for Posta {
     }
 
     fn close_requested(&mut self, _: Window) -> bool {
+        if self.transfers.busy() || self.preferences.busy.is_some() {
+            self.message = Some(zh::SAVING);
+            self.confirmed = false;
+            return false;
+        }
         if let Some(live) = &mut self.live {
             if let Some(editor) = &mut self.editor
                 && !editor.save(&mut live.store)
             {
                 return false;
             }
-            match live.store.holds() {
-                Ok(holds) if !holds.is_empty() => {
-                    live.exit = true;
-                    live.refresh_entries();
-                    live.wizard = None;
-                    return false;
+            if self.settings.to_tray
+                && !self.force_quit
+                && self.desktop.as_ref().is_some_and(|d| d.has_tray())
+            {
+                self.hide = true;
+                return false;
+            }
+            if live.exit && !self.confirmed {
+                return false;
+            }
+            if !self.confirmed && !live.exit {
+                match live.store.pending_letters() {
+                    Ok(n) if n > 0 => {
+                        if let Err(e) = live.store.pause_holds(crate::outbox::millis()) {
+                            self.message = Some(e.message());
+                            return false;
+                        }
+                        live.exit = true;
+                        live.refresh_entries();
+                        live.wizard = None;
+                        return false;
+                    }
+                    Err(e) => {
+                        self.message = Some(e.message());
+                        return false;
+                    }
+                    _ => {}
                 }
-                Err(e) => {
-                    self.message = Some(e.message());
-                    return false;
-                }
-                _ => {}
             }
         } else if let Some(editor) = &mut self.editor {
             editor.collapsed = false;
             editor.discard = true;
             return false;
         }
-        if self.transfers.busy() {
-            self.message = Some(zh::SAVING);
-            return false;
-        }
         if self.save_settings
             && let Some(root) = platform::data_root()
             && self.settings.save(&root).is_err()
         {
+            self.confirmed = false;
             self.save_settings = false;
             self.message = Some(zh::SETTINGS_FAILED);
             return false;

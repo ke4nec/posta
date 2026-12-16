@@ -1,0 +1,263 @@
+use super::Posta;
+use crate::{
+    components::reader::Reader,
+    outbox::{Result, now},
+};
+use cpui::{AppControl, Ui, Window};
+
+impl Posta {
+    pub(super) fn preferences(&mut self, ui: &mut Ui<'_>) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        if self.preferences.update() {
+            live.reload = true;
+        }
+        let (id, usage) = match self.preferences.show(
+            ui,
+            &mut self.settings,
+            &live.accounts,
+            &live.store,
+            &live.root,
+        ) {
+            Ok(Some(remove)) => remove,
+            Err(e) => {
+                self.message = Some(e.message());
+                return;
+            }
+            _ => return,
+        };
+        if self.editor.is_some()
+            || live.workers.get(&id).is_some_and(|w| w.busy())
+            || live.reading_body()
+            || self.preferences.busy.is_some()
+        {
+            self.preferences.message = "请先关闭编辑器，等待收发或本机操作结束后再移除".into();
+            return;
+        }
+        let Some(profile) = live.accounts.iter().find(|a| a.id == id) else {
+            return;
+        };
+        let tokens = match live.store.reminders() {
+            Ok(rows) => rows
+                .into_iter()
+                .filter(|r| r.account == id)
+                .map(|r| r.token())
+                .collect::<Vec<_>>(),
+            Err(e) => {
+                self.message = Some(e.message());
+                return;
+            }
+        };
+        if let Err(e) = live.store.remove_account(profile, &usage) {
+            self.preferences.open = true;
+            self.preferences.message = e.message().into();
+            return;
+        }
+        live.workers.remove(&id);
+        if let Some(desktop) = &self.desktop {
+            desktop.remove_toast(&id);
+            desktop.remove_toast("due");
+            for token in tokens {
+                desktop.remove_toast(&token);
+            }
+        }
+        live.accounts.retain(|p| p.id != id);
+        if let Ok(profiles) = crate::account::Account::load(&live.store) {
+            live.accounts = profiles;
+        }
+        live.loaded = None;
+        live.body = None;
+        live.queue = None;
+        live.entries.clear();
+        live.actions = Default::default();
+        self.center = Default::default();
+        self.preferences = Default::default();
+        self.local = None;
+        self.reader = Reader::new(self.settings.zoom);
+        self.inbox = Some(
+            live.inbox()
+                .unwrap_or_else(|_| super::Inbox::live(&live.accounts, vec![], vec![])),
+        );
+        if live.accounts.is_empty() {
+            live.wizard = Some(crate::components::wizard::Wizard::new(None));
+        }
+        live.refresh_entries();
+        ui.close_dialog("preferences");
+        if let Err(e) = live.store.clean_vault() {
+            self.message = Some(e.message());
+        }
+    }
+
+    pub(super) fn locate_mail(&mut self, key: i64) {
+        let (Some(live), Some(inbox)) = (&mut self.live, &mut self.inbox) else {
+            return;
+        };
+        if key < 0 {
+            match live
+                .store
+                .sent_source(key)
+                .map_err(|e| e.message())
+                .and_then(|wire| crate::mail::parse(&wire))
+            {
+                Ok(letter) => {
+                    live.queue = None;
+                    self.local = Some(letter);
+                    self.reader = Reader::new(self.settings.zoom);
+                    self.reading = true;
+                }
+                Err(e) => self.message = Some(e),
+            }
+            return;
+        }
+        let Some(i) = inbox
+            .headers
+            .iter()
+            .position(|h| inbox.records[h.sample].key == key)
+        else {
+            self.message = Some("原邮件待定位");
+            return;
+        };
+        let record = &inbox.records[inbox.headers[i].sample];
+        let folder = if record.folder == "INBOX" {
+            super::inbox::Folder::Account(inbox.headers[i].account)
+        } else if let Some(n) = inbox.folders.iter().position(|(a, f)| {
+            a == &record.account && f == &crate::sync::decode_folder(&record.folder)
+        }) {
+            super::inbox::Folder::Server(n)
+        } else {
+            self.message = Some("原邮件待定位");
+            return;
+        };
+        live.queue = None;
+        self.local = None;
+        inbox.library.reset();
+        inbox.query.clear();
+        inbox.filter = Default::default();
+        inbox.folder = folder;
+        inbox.selected = Some(i);
+        inbox.refresh();
+        self.jump = inbox.visible.iter().position(|v| *v == i);
+        self.reading = true;
+        self.reader = Reader::new(self.settings.zoom);
+    }
+
+    pub(super) fn system_tick(&mut self, app: &mut AppControl<'_>) -> Result<()> {
+        if self.hide {
+            self.hide = false;
+            app.hide_window(Window::MAIN);
+        }
+        let Some(live) = &mut self.live else {
+            return Ok(());
+        };
+        if !self.timer {
+            let wake = app.waker();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    wake.wake();
+                }
+            });
+            self.timer = true;
+        }
+        let stamp = now();
+        if stamp == self.last_tick {
+            return Ok(());
+        }
+        if self.last_tick != 0 && (stamp - self.last_tick).abs() > 60 {
+            live.refresh();
+        }
+        self.last_tick = stamp;
+        if !app.is_window_visible(Window::MAIN) || app.is_window_minimized(Window::MAIN) {
+            live.reload = live.poll(app.waker(), self.desktop.as_mut(), self.settings.notify)?;
+        }
+        let due = live.store.claim_reminders(stamp)?;
+        let rows = live.store.reminders()?;
+        self.center.count = rows
+            .iter()
+            .filter(|r| !r.done && !r.paused && r.due <= stamp)
+            .count();
+        if let Some(desktop) = &mut self.desktop {
+            let active: std::collections::HashSet<_> = rows
+                .iter()
+                .filter(|r| !r.done && !r.paused && r.due <= stamp)
+                .map(|r| r.token())
+                .collect();
+            let mut stale = self.due_tokens.difference(&active).peekable();
+            if stale.peek().is_some() {
+                desktop.remove_toast("due");
+            }
+            for token in stale {
+                desktop.remove_toast(token);
+            }
+            self.due_tokens = active;
+            desktop.status(
+                self.inbox
+                    .as_ref()
+                    .map(|v| v.unread.iter().sum())
+                    .unwrap_or_default(),
+                self.center.count,
+            );
+            if !due.is_empty() && self.settings.notify && self.settings.due_notify {
+                let first = &due[0];
+                let account = live.accounts.iter().find(|a| a.id == first.account);
+                let label = account.map(|a| a.label.as_str()).unwrap_or("Posta");
+                let (token, title, body) = if due.len() == 1 {
+                    let body = if first.missing {
+                        "原邮件待定位".into()
+                    } else if account.is_some_and(|a| a.preview) {
+                        first.subject.clone()
+                    } else {
+                        "1 封邮件提醒到期".into()
+                    };
+                    (first.token(), label, body)
+                } else {
+                    (
+                        "due".to_owned(),
+                        "Posta",
+                        format!("{} 封邮件提醒到期", due.len()),
+                    )
+                };
+                if desktop.toast(app.waker(), &token, title, &body).is_err() {
+                    self.message = Some("系统通知不可用，请在提醒中查看");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn reminder_panel(&mut self, ui: &mut Ui<'_>) {
+        let (Some(live), Some(inbox)) = (&mut self.live, &self.inbox) else {
+            return;
+        };
+        let key = inbox.key();
+        let allowed = self.local.is_none()
+            && live.queue.is_none()
+            && inbox.selected.is_some_and(|i| {
+                let r = &inbox.records[inbox.headers[i].sample];
+                !r.trash && !r.junk
+            });
+        if allowed && self.center.focus.is_none() && self.center.open && self.reading {
+            self.center.focus = key;
+        }
+        match self.center.show(
+            ui,
+            &mut live.store,
+            &live.accounts,
+            key.filter(|_| allowed),
+            &mut self.settings,
+            self.desktop.as_ref(),
+        ) {
+            Ok((changed, jump)) => {
+                if changed {
+                    live.reload = true;
+                    self.last_tick = 0;
+                }
+                if let Some(key) = jump {
+                    self.locate_mail(key);
+                }
+            }
+            Err(e) => self.message = Some(e.message()),
+        }
+    }
+}

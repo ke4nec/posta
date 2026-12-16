@@ -101,18 +101,37 @@ impl Posta {
                     ui.sidebar_item(&mut inbox.folder, Folder::Starred, zh::STARS)
                         .icon(I::Star);
                     if let Some(live) = &mut self.live {
+                        let mut reminders = false;
+                        ui.sidebar_item(&mut reminders, true, "提醒")
+                            .icon(I::Bell)
+                            .badge(self.center.count);
+                        if reminders {
+                            self.center.open = true;
+                            ui.close_dialog("nav");
+                        }
                         for (folder, icon) in [
                             (LocalFolder::Drafts, I::FileText),
                             (LocalFolder::Outbox, I::Send),
                             (LocalFolder::Sent, I::Mail),
                         ] {
-                            if ui
-                                .button(folder.label())
-                                .ghost()
-                                .icon(icon)
-                                .w_fill()
-                                .clicked()
-                            {
+                            let mut clicked = false;
+                            let item = ui
+                                .sidebar_item(&mut clicked, true, folder.label())
+                                .icon(icon);
+                            match folder {
+                                LocalFolder::Drafts => {
+                                    item.badge(live.entries.iter().filter(|e| e.draft).count());
+                                }
+                                LocalFolder::Outbox => {
+                                    item.badge(
+                                        live.entries.iter().filter(|entry| entry.pending()).count(),
+                                    );
+                                }
+                                LocalFolder::Sent => {
+                                    drop(item);
+                                }
+                            }
+                            if clicked {
                                 if let Some(editor) = &mut self.editor
                                     && !editor.save(&mut live.store)
                                 {
@@ -266,6 +285,10 @@ impl Posta {
                 .px(12)
                 .gap(3)
                 .children(|ui| {
+                    if ui.button("设置").small().ghost().clicked() {
+                        self.preferences.open = true;
+                        ui.close_dialog("nav");
+                    }
                     if action(ui, I::Bell, zh::NOTICE)
                         && let Some(desktop) = &mut self.desktop
                     {
@@ -436,6 +459,8 @@ impl Posta {
                     }
                 });
             }
+            self.preferences(ui);
+            self.reminder_panel(ui);
             self.buffers(ui);
             self.library(ui);
             self.organize(ui);
@@ -575,7 +600,23 @@ impl Posta {
                                 !letter.attachments.is_empty(),
                             )
                         };
+                    let record = inbox.records.get(h.sample);
                     let row_view = MailRow {
+                        reminder: record.and_then(|r| r.reminder),
+                        priority: record.map_or(0, |r| r.priority),
+                        pending: record.is_some_and(|r| r.pending),
+                        tags: record
+                            .map(|r| {
+                                inbox
+                                    .library
+                                    .catalog
+                                    .tags
+                                    .iter()
+                                    .filter(|tag| r.tags.contains(&tag.id))
+                                    .map(|tag| tag.name.as_str())
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
                         highlight: inbox.query.trim(),
                         name,
                         subject,

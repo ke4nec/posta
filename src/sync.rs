@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, params};
 pub struct Record {
     pub tags: Vec<i64>,
     pub priority: i32,
-    pub reminder: bool,
+    pub reminder: Option<i64>,
     pub day: String,
     pub bytes: Option<u64>,
     pub files: Vec<crate::catalog::FileInfo>,
@@ -104,8 +104,8 @@ impl Store {
             EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='junk' AND r.name=m.folder),
             EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='trash' AND r.name=m.folder),
             (SELECT group_concat(tag) FROM tagged WHERE message=m.key),coalesce(p.value,0),strftime('%Y-%m-%d',m.stamp,'unixepoch','localtime'),
-            s.recipients,s.cc,s.files,s.bytes,m.body IS NOT NULL,EXISTS(SELECT 1 FROM reminders WHERE message=m.key AND done=0)
-            FROM messages m LEFT JOIN search_content s ON s.message=m.key LEFT JOIN priorities p ON p.message=m.key JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity WHERE NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped') ORDER BY stamp DESC,key DESC")?;
+            s.recipients,s.cc,s.files,s.bytes,m.body IS NOT NULL,(SELECT due FROM reminders WHERE message=m.key AND done=0)
+            FROM messages m LEFT JOIN search_content s ON s.message=m.key LEFT JOIN priorities p ON p.message=m.key JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity WHERE NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key) AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped') ORDER BY stamp DESC,key DESC")?;
         Ok(query
             .query_map([], |row| {
                 Ok(Record {

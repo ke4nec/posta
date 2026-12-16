@@ -76,6 +76,10 @@ impl Worker {
         }
     }
 
+    pub fn busy(&self) -> bool {
+        self.sending.is_some() || self.sync.is_some() && self.idle.is_none()
+    }
+
     pub fn refresh(&mut self) {
         if self.sync.is_some() && self.idle.is_none() {
             self.refresh_after_sync = true;
@@ -203,6 +207,9 @@ fn receive(root: &Path, account: &Account, password: &str, tx: &Sender<Event>) -
     }
     let update = || tx.send(Event::Index).is_ok();
     if account.pop {
+        if !crate::storage::enough_space(root) {
+            return Err(Error::Storage);
+        }
         db.sync_pop(account, password, update)?;
     } else {
         db.sync(account, password, update)?;

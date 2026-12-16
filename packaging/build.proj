@@ -1,0 +1,14 @@
+<Project ToolsVersion="4.0" DefaultTargets="Package" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Root>$(MSBuildProjectDirectory)\..</Root>
+    <Release>$(Root)\target\release</Release>
+    <Compiler>$(MSBuildToolsPath)\csc.exe</Compiler>
+    <Options>/nologo /codepage:65001 /optimize+ /platform:x64 /target:winexe /win32manifest:user.manifest /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll</Options>
+  </PropertyGroup>
+  <Target Name="Package">
+    <Exec WorkingDirectory="$(Root)" Command="cargo build --release --locked" />
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) /define:REMOVE /out:&quot;$(Release)\Uninstall.exe&quot; Setup.cs" />
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) /out:&quot;$(Release)\PostaSetup.exe&quot; /resource:&quot;$(Release)\posta.exe&quot;,posta.exe /resource:&quot;$(Release)\Uninstall.exe&quot;,Uninstall.exe Setup.cs" />
+    <Exec Command="&quot;$(Release)\PostaSetup.exe&quot; /verify" />
+  </Target>
+</Project>

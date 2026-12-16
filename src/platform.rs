@@ -25,6 +25,7 @@ pub fn clipboard_files() -> Vec<std::path::PathBuf> {
 }
 
 pub mod transport;
+pub mod uninstall;
 pub mod vault;
 use crate::zh;
 use cpui::{AppControl, Bitmap, Waker, Window};
@@ -45,10 +46,16 @@ pub enum Activation {
     Open(PathBuf),
     Compose {
         to: String,
+        cc: String,
+        bcc: String,
         subject: String,
         body: String,
     },
     Inbox,
+    Reminder(String),
+    Sync,
+    Pause,
+    Quit,
     Account(String),
 }
 
@@ -58,9 +65,20 @@ fn activation(arg: OsString) -> Option<Activation> {
         && uri.scheme() == "mailto"
     {
         let mut subject = String::new();
+        let mut cc = String::new();
+        let mut bcc = String::new();
+        let mut extra = Vec::new();
         let mut body = String::new();
-        for (key, value) in uri.query_pairs() {
-            match key.as_ref() {
+        let encoded_query = uri.query().unwrap_or_default().replace('+', "%2B");
+        for (key, value) in url::form_urlencoded::parse(encoded_query.as_bytes()) {
+            let key = key.to_lowercase();
+            if matches!(key.as_str(), "to" | "cc" | "bcc") && value.contains(['\r', '\n', '\0']) {
+                return None;
+            }
+            match key.as_str() {
+                "to" => extra.push(value.into_owned()),
+                "cc" => cc = value.into_owned(),
+                "bcc" => bcc = value.into_owned(),
                 "subject" => subject = value.replace(['\r', '\n'], " "),
                 "body" => body = value.into_owned(),
                 _ => {}
@@ -72,7 +90,13 @@ fn activation(arg: OsString) -> Option<Activation> {
             return None;
         }
         return Some(Activation::Compose {
-            to: to.into_owned(),
+            to: std::iter::once(to.into_owned())
+                .chain(extra)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
+            cc,
+            bcc,
             subject,
             body,
         });
@@ -102,6 +126,9 @@ impl Desktop {
             t.set_menu(
                 &TrayMenu::new()
                     .item(TrayItem::new("open", zh::OPEN))
+                    .item(TrayItem::new("compose", "写邮件"))
+                    .item(TrayItem::new("sync", "立即同步"))
+                    .item(TrayItem::new("pause", "暂停或恢复同步"))
                     .item(TrayItem::new("quit", zh::QUIT)),
             );
         }
@@ -135,6 +162,17 @@ impl Desktop {
             .map_err(|_| zh::NOTIFY_FAILED)
     }
 
+    pub fn remove_toast(&self, key: &str) {
+        if let Some(n) = &self.notifications {
+            n.remove(key);
+        }
+    }
+    pub fn status(&self, unread: usize, due: usize) {
+        if let Some(tray) = &self.tray {
+            tray.set_tooltip(&format!("Posta · {unread} 封未读 · {due} 项到期"));
+        }
+    }
+
     pub fn has_tray(&self) -> bool {
         self.tray.is_some()
     }
@@ -161,14 +199,31 @@ impl Desktop {
             tray.wake_with(app.waker());
             for event in tray.events() {
                 match event {
-                    TrayEvent::Menu(key) if key == "quit" => app.request_close(Window::MAIN),
+                    TrayEvent::Menu(key) if key == "quit" => {
+                        events.push(Activation::Quit);
+                        focus = true;
+                    }
+                    TrayEvent::Menu(key) if key == "sync" => events.push(Activation::Sync),
+                    TrayEvent::Menu(key) if key == "pause" => events.push(Activation::Pause),
+                    TrayEvent::Menu(key) if key == "compose" => {
+                        focus = true;
+                        events.push(Activation::Compose {
+                            to: String::new(),
+                            cc: String::new(),
+                            bcc: String::new(),
+                            subject: String::new(),
+                            body: String::new(),
+                        });
+                    }
                     _ => focus = true,
                 }
             }
         }
         if let Some(notifications) = &self.notifications {
             for key in notifications.clicked() {
-                events.push(if key == "inbox" {
+                events.push(if key == "due" || key.starts_with("due/") {
+                    Activation::Reminder(key)
+                } else if key == "inbox" {
                     Activation::Inbox
                 } else {
                     Activation::Account(key)
@@ -182,6 +237,29 @@ impl Desktop {
         }
         events
     }
+}
+
+pub fn startup(enabled: bool, silent: bool) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let mut reg = std::process::Command::new("reg.exe");
+    reg.creation_flags(0x08000000)
+        .arg(if enabled { "add" } else { "delete" })
+        .args([
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+            "/v",
+            "Posta",
+            "/f",
+        ]);
+    if enabled {
+        let exe = std::env::current_exe()?;
+        let suffix = if silent { " --tray" } else { "" };
+        reg.args(["/t", "REG_SZ", "/d"])
+            .arg(format!("\"{}\"{suffix}", exe.display()));
+    }
+    if !reg.output()?.status.success() {
+        return Err(std::io::Error::other("startup"));
+    }
+    Ok(())
 }
 
 pub fn data_root() -> Option<PathBuf> {
@@ -232,6 +310,8 @@ mod tests {
             ),
             Some(Activation::Compose {
                 to: "a+tag@example.org".into(),
+                cc: String::new(),
+                bcc: String::new(),
                 subject: "试".into(),
                 body: "line\n2".into()
             })

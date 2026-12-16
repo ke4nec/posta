@@ -21,6 +21,10 @@ pub fn schema(db: &Connection) -> Result<()> {
     CREATE TABLE IF NOT EXISTS pins(account TEXT,name TEXT,position INTEGER,PRIMARY KEY(account,name),
         FOREIGN KEY(account,name) REFERENCES folders(account,name) ON DELETE CASCADE ON UPDATE CASCADE);
     CREATE TABLE IF NOT EXISTS sorts(view TEXT PRIMARY KEY,mode INTEGER);
+    CREATE TABLE IF NOT EXISTS missing(message INTEGER PRIMARY KEY REFERENCES messages(key) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS sent_targets(id INTEGER PRIMARY KEY AUTOINCREMENT,letter TEXT NOT NULL UNIQUE REFERENCES letters(id) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS sent_reminders(target INTEGER PRIMARY KEY REFERENCES sent_targets(id) ON DELETE CASCADE,
+        due INTEGER NOT NULL,done INTEGER DEFAULT 0,notified INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS reminders(message INTEGER PRIMARY KEY REFERENCES messages(key) ON DELETE CASCADE,
         due INTEGER,done INTEGER DEFAULT 0,notified INTEGER DEFAULT 0);
     ")?;
@@ -302,7 +306,7 @@ impl Criteria {
             || !flag(self.read, !r.unread)
             || !flag(self.star, r.starred)
             || !flag(self.attachment, r.attachment)
-            || !flag(self.reminder, r.reminder)
+            || !flag(self.reminder, r.reminder.is_some())
             || (!self.priorities.is_empty() && !self.priorities.contains(&r.priority))
             || (self.month && !r.day.starts_with(month))
             || (!self.from.is_empty() && r.day < self.from)

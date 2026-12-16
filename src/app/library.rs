@@ -71,6 +71,11 @@ impl Posta {
                     show_tags = true;
                 }
                 if let Some(r) = selected {
+                    if !r.trash && !r.junk && ui.button("稍后提醒").ghost().small().clicked() {
+                        self.center.focus = Some(r.key);
+                        self.center.open = true;
+                        ui.request_repaint();
+                    }
                     if ui.button("往来邮件").ghost().small().clicked() {
                         choose_contact = true;
                     }

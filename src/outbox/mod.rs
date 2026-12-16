@@ -166,6 +166,53 @@ impl Draft {
         Ok(())
     }
 
+    pub fn eml(&self) -> Result<Vec<u8>> {
+        // Drafts can contain incomplete recipient chips, which are not a valid SMTP envelope.
+        let c = &self.content;
+        let mut text = c.body.clone();
+        if !c.signature.is_empty() {
+            text.push_str(&format!("\r\n-- \r\n{}", c.signature));
+        }
+        let mut builder = Message::builder()
+            .subject(c.subject.replace(['\r', '\n'], " "))
+            .message_id(Some(format!("<{}@posta.local>", self.id)));
+        let from: Mailbox = c.from.parse().map_err(|_| Error::Invalid)?;
+        builder = builder.from(from);
+        let envelope = lettre::address::Envelope::new(
+            None,
+            vec!["draft@posta.invalid".parse().map_err(|_| Error::Invalid)?],
+        )
+        .map_err(|_| Error::Invalid)?;
+        for (kind, field) in [("To", &c.to), ("Cc", &c.cc), ("Bcc", &c.bcc)] {
+            match addresses(field) {
+                Ok(values) => {
+                    for mailbox in values {
+                        builder = match kind {
+                            "To" => builder.to(mailbox),
+                            "Cc" => builder.cc(mailbox),
+                            _ => builder.bcc(mailbox),
+                        };
+                    }
+                }
+                Err(_) => text.push_str(&format!("\r\n{kind}: {field}")),
+            }
+        }
+        let mut parts = MultiPart::mixed().singlepart(SinglePart::plain(text));
+        for file in &self.files {
+            let mime =
+                ContentType::parse("application/octet-stream").map_err(|_| Error::Invalid)?;
+            parts = parts.singlepart(
+                lettre::message::Attachment::new(file.name.clone()).body(file.data.to_vec(), mime),
+            );
+        }
+        let message = builder
+            .keep_bcc()
+            .envelope(envelope)
+            .multipart(parts)
+            .map_err(|_| Error::Invalid)?;
+        Ok(message.formatted())
+    }
+
     pub fn prepare(&self) -> Result<(Vec<String>, Vec<u8>)> {
         let c = &self.content;
         if c.subject.contains(['\r', '\n']) || c.account.is_empty() {
@@ -249,6 +296,7 @@ impl Store {
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=FULL;
             PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS vault_cleanup(key TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, config TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS messages(
                 key INTEGER PRIMARY KEY, account TEXT NOT NULL, folder TEXT NOT NULL, validity INTEGER NOT NULL,
