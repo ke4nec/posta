@@ -176,20 +176,6 @@ impl Posta {
                 .iter()
                 .position(|p| p.id == editor.draft.content.account)
                 .unwrap_or_default();
-            for entry in live
-                .entries
-                .iter()
-                .filter(|e| e.account == editor.draft.content.account)
-            {
-                for (address, state, _, _) in &entry.recipients {
-                    if state == "submitted"
-                        && !editor.recipients.recent.contains(address)
-                        && editor.recipients.recent.len() < 100
-                    {
-                        editor.recipients.recent.push(address.clone());
-                    }
-                }
-            }
             live.queue = None;
             live.refresh_entries();
         } else if let Some(current) = &mut self.editor {
@@ -544,13 +530,13 @@ impl App for Posta {
         }
         if let Some(editor) = &mut self.editor {
             let close = if let Some(live) = &mut self.live {
-                let result = editor.show(ui, Some(&mut live.store), &live.accounts);
+                let result = editor.show(ui, Some(&mut live.store), &live.accounts, &live.entries);
                 if result {
                     live.refresh_entries();
                 }
                 result
             } else {
-                editor.show(ui, None, &[])
+                editor.show(ui, None, &[], &[])
             };
             if close {
                 self.editor = None;

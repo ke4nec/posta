@@ -561,7 +561,12 @@ fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
     let mut other = crate::account::Account::preset("other@example.org");
     other.can_send = true;
     other.undo = 60;
+    other.label = "工作".into();
     other.save(&store, "", false).unwrap();
+    let mut third = crate::account::Account::preset("third@example.org");
+    third.label = "订阅".into();
+    third.signature = "订阅签名".into();
+    third.save(&store, "", false).unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
     h.app.inbox = Some(live.inbox().unwrap());
@@ -593,7 +598,21 @@ fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
     h.settle();
     assert!(h.find(Role::Button, "确认发送").is_some());
     assert_eq!(h.app.editor.as_ref().unwrap().body, "正文");
-    h.click(Role::Button, &profile.email);
+    h.click(Role::ComboBox, zh::CHANGE_ACCOUNT);
+    h.settle();
+    capture(&h, "sender-options");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!h.app.editor.as_ref().unwrap().collapsed);
+    assert!(h.find(Role::Button, "确认发送").is_some());
+    assert!(
+        h.find(Role::ListBoxOption, "订阅 · third@example.org")
+            .is_none()
+    );
+    h.click(Role::ComboBox, zh::CHANGE_ACCOUNT);
+    h.settle();
+    assert_eq!(h.app.editor.as_ref().unwrap().from, profile.email);
+    h.click(Role::ListBoxOption, "订阅 · third@example.org");
     h.settle();
     assert!(h.find(Role::Button, "确认发送").is_none());
     assert!(h.find(Role::Button, "确认切换").is_some());
@@ -631,6 +650,41 @@ fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
     assert_eq!(entries[0].account, profile.id);
     assert!(entries[0].pending());
     assert_eq!(store.holds().unwrap().len(), 1);
+
+    h.app.compose(Editor::mailto(
+        "recipient@example.org".into(),
+        "会议".into(),
+        "日程".into(),
+    ));
+    h.settle();
+    h.click(Role::TextInput, "签名");
+    h.type_text("手改");
+    h.click(Role::ComboBox, zh::CHANGE_ACCOUNT);
+    h.settle();
+    h.click(Role::ListBoxOption, "订阅 · third@example.org");
+    h.settle();
+    h.app.live.as_mut().unwrap().accounts.reverse();
+    h.settle();
+    h.click(Role::Button, "确认切换");
+    h.settle();
+    let editor = h.app.editor.as_ref().unwrap();
+    assert_eq!(editor.from, third.email);
+    assert_eq!(editor.signature, "订阅签名");
+    assert_eq!(editor.body, "日程");
+    let second = editor.draft.id.clone();
+    h.click(Role::Button, "保存并关闭");
+    h.settle();
+    assert_eq!(store.draft(&second).unwrap().content.account, third.id);
+    assert_eq!(
+        store
+            .entries()
+            .unwrap()
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .account,
+        profile.id
+    );
 }
 
 #[test]

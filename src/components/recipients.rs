@@ -1,6 +1,6 @@
 use super::{action, rule};
 use crate::{
-    outbox::{Content, addresses},
+    outbox::{Content, Entry, addresses},
     zh,
 };
 use cpui::{IconName, Key, Ui};
@@ -12,11 +12,31 @@ pub struct Recipients {
     active: Option<usize>,
     focus: Option<usize>,
     moving: Option<(usize, usize)>,
-    pub recent: Vec<String>,
+    account: String,
+    recent: Vec<String>,
 }
 
 impl Recipients {
-    pub fn show(&mut self, ui: &mut Ui<'_>, content: &mut Content) -> bool {
+    fn recent_for(&mut self, account: &str, entries: &[Entry]) {
+        if self.account == account {
+            return;
+        }
+        self.account = account.to_owned();
+        self.recent.clear();
+        for entry in entries.iter().filter(|e| e.account == account) {
+            for (address, state, _, _) in &entry.recipients {
+                if state == "submitted" && !self.recent.contains(address) {
+                    self.recent.push(address.clone());
+                    if self.recent.len() == 100 {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui<'_>, content: &mut Content, entries: &[Entry]) -> bool {
+        self.recent_for(&content.account, entries);
         let mut editing = false;
         let mut add = None;
         for (index, input) in [&mut content.to, &mut content.cc, &mut content.bcc]
@@ -134,4 +154,37 @@ impl Recipients {
         }
         editing
     }
+}
+
+#[test]
+fn switching_senders_replaces_recent_addresses_with_successful_deliveries() {
+    let entries = ["home", "work"].map(|account| Entry {
+        id: account.into(),
+        account: account.into(),
+        subject: String::new(),
+        draft: false,
+        hold: None,
+        copy: String::new(),
+        recipients: vec![
+            (
+                "alex-rejected@example.org".into(),
+                "failed".into(),
+                Some(550),
+                1,
+            ),
+            (
+                format!("alex-{account}@example.org"),
+                "submitted".into(),
+                Some(250),
+                1,
+            ),
+        ],
+    });
+    let mut recipients = Recipients::default();
+    recipients.recent_for("home", &entries);
+    assert_eq!(recipients.recent, ["alex-home@example.org"]);
+    recipients.recent_for("work", &entries);
+    assert_eq!(recipients.recent, ["alex-work@example.org"]);
+    recipients.recent_for("", &entries);
+    assert!(recipients.recent.is_empty());
 }

@@ -27,7 +27,7 @@ pub struct Editor {
     editing: bool,
     warning: Option<&'static str>,
     confirmation: Option<Confirmation>,
-    pub recipients: super::recipients::Recipients,
+    recipients: super::recipients::Recipients,
     pub restore: bool,
     pub selection: Option<std::ops::Range<usize>>,
 }
@@ -145,6 +145,63 @@ impl Editor {
         self.confirmation = None;
     }
 
+    fn sender_field(&mut self, ui: &mut Ui<'_>, accounts: &[Account], sample: bool) {
+        let mut current = if sample {
+            Some(self.account)
+        } else {
+            accounts
+                .iter()
+                .position(|p| p.id == self.draft.content.account)
+        };
+        if !sample && accounts.is_empty() {
+            ui.text(zh::NO_ACCOUNT).muted();
+            return;
+        }
+        if let Some(index) = current {
+            let color = accounts.get(index).and_then(|p| p.color).unwrap_or(index);
+            let palette = super::Palette::new(ui.theme().is_dark());
+            ui.row()
+                .size(7, 7)
+                .rounded_full()
+                .bg(palette.accounts[color % palette.accounts.len()]);
+        }
+        let mut choices = Vec::new();
+        if sample {
+            for (index, (label, email)) in zh::ACCOUNT_NAMES.iter().zip(zh::ADDRESSES).enumerate() {
+                choices.push((Some(index), format!("{label} · {email}")));
+            }
+        } else {
+            if current.is_none() {
+                choices.push((None, "选择发件账户".into()));
+            }
+            for (index, account) in accounts.iter().enumerate() {
+                let label = if account.label.is_empty() || account.label == account.email {
+                    account.email.clone()
+                } else {
+                    format!("{} · {}", account.label, account.email)
+                };
+                choices.push((Some(index), label));
+            }
+        }
+        if choices.len() == 1 {
+            ui.text(&choices[0].1).w_fill().truncate();
+        } else if ui
+            .select(&mut current, &choices)
+            .aria_label(zh::CHANGE_ACCOUNT)
+            .disabled_options(&[None])
+            .w_fill()
+            .changed()
+            && let Some(index) = current
+        {
+            if sample {
+                self.account = index;
+                self.restore = true;
+            } else {
+                self.switch_sender(accounts, index, false);
+            }
+        }
+    }
+
     pub fn request_discard(&mut self) {
         self.collapsed = false;
         self.confirmation = Some(Confirmation::Discard);
@@ -198,6 +255,7 @@ impl Editor {
         ui: &mut Ui<'_>,
         mut store: Option<&mut Store>,
         accounts: &[Account],
+        entries: &[crate::outbox::Entry],
     ) -> bool {
         let profile = accounts.iter().find(|a| a.id == self.draft.content.account);
         let initial = self.draft.content.clone();
@@ -384,50 +442,18 @@ impl Editor {
                             }
                         });
                     }
-                    ui.row().h(32).w_fill().items_center().children(|ui| {
-                        ui.text(zh::FROM).w(64).muted();
-                        if let Some(account) = profile {
-                            ui.row()
-                                .size(7, 7)
-                                .rounded_full()
-                                .bg(super::Palette::new(theme.is_dark()).accounts
-                                    [account.color.unwrap_or(self.account) % 3]);
-                            if accounts.len() > 1 {
-                                if ui
-                                    .button(&account.email)
-                                    .ghost()
-                                    .icon_end(IconName::ChevronDown)
-                                    .clicked()
-                                {
-                                    self.switch_sender(
-                                        accounts,
-                                        (self.account + 1) % accounts.len(),
-                                        false,
-                                    );
-                                }
-                            } else {
-                                ui.text(&account.email).w_fill().truncate();
-                            }
-                        } else if store.is_some() {
-                            if accounts.is_empty() {
-                                ui.text(zh::NO_ACCOUNT).muted();
-                            } else if ui.button("选择发件账户").ghost().clicked() {
-                                self.switch_sender(accounts, 0, false);
-                            }
-                        } else if ui
-                            .button(zh::ADDRESSES[self.account])
-                            .ghost()
-                            .icon_end(IconName::ChevronDown)
-                            .tooltip(zh::CHANGE_ACCOUNT)
-                            .clicked()
-                        {
-                            self.account = (self.account + 1) % zh::ADDRESSES.len();
-                            self.restore = true;
-                        }
-                    });
+                    ui.row()
+                        .h(34)
+                        .w_fill()
+                        .items_center()
+                        .gap(6)
+                        .children(|ui| {
+                            ui.text(zh::FROM).w(58).muted();
+                            self.sender_field(ui, accounts, store.is_none());
+                        });
                     rule(ui);
                     if store.is_some() {
-                        self.editing |= self.recipients.show(ui, &mut self.draft.content);
+                        self.editing |= self.recipients.show(ui, &mut self.draft.content, entries);
                     } else {
                         ui.row().w_fill().items_center().children(|ui| {
                             ui.text(zh::TO).w(64).muted();
