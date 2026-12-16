@@ -31,7 +31,7 @@ impl Folder {
 
 pub enum Open {
     Draft(Box<Draft>),
-    Sent(Vec<u8>),
+    Sent { account: String, wire: Vec<u8> },
     Remind(i64),
     Updated,
     Back,
@@ -363,7 +363,10 @@ impl Queue {
                                 event = Some(store.sent_target(id).map(Open::Remind));
                             }
                             if ui.button("打开副本").small().clicked() {
-                                event = Some(store.sent(id).map(Open::Sent));
+                                event = Some(store.sent(id).map(|wire| Open::Sent {
+                                    account: entry.account.clone(),
+                                    wire,
+                                }));
                             }
                         });
                     }

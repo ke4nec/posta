@@ -95,19 +95,9 @@ impl Posta {
             return;
         };
         if key < 0 {
-            match live
-                .store
-                .sent_source(key)
-                .map_err(|e| e.message())
-                .and_then(|wire| crate::mail::parse(&wire))
-            {
-                Ok(letter) => {
-                    live.queue = None;
-                    self.local = Some(letter);
-                    self.reader = Reader::new(self.settings.zoom);
-                    self.reading = true;
-                }
-                Err(e) => self.message = Some(e),
+            match live.store.sent_source(key) {
+                Ok((account, wire)) => self.open_sent(account, &wire),
+                Err(error) => self.message = Some(error.message()),
             }
             return;
         }

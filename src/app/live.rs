@@ -559,13 +559,7 @@ impl Posta {
                         self.center.open = true;
                         ui.request_repaint();
                     }
-                    Open::Sent(raw) => match mail::parse(&raw) {
-                        Ok(mail) => {
-                            self.local = Some(mail);
-                            self.reading = true;
-                        }
-                        Err(e) => self.message = Some(e),
-                    },
+                    Open::Sent { account, wire } => self.open_sent(account, &wire),
                     Open::Back => {}
                 }
             }

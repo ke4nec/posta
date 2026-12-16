@@ -84,7 +84,7 @@ fn typing_and_attachment_survive_collapse_and_theme_change() {
 fn find_tracks_the_visible_alternative_and_clears_when_switching() {
     let raw=b"From: a@example.org\r\nSubject: hi\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nplain\r\n--x\r\nContent-Type: text/html\r\n\r\n<p>unique <b>unique</b></p>\r\n--x--\r\n";
     let mut h = window(1280);
-    h.app.local = Some(mail::parse(raw).unwrap());
+    h.app.local = Some(LocalMail::file(mail::parse(raw).unwrap()));
     h.settle();
     h.shortcut(Shortcut::command('f'));
     h.settle();
@@ -131,7 +131,7 @@ fn remote_content_needs_a_new_click_each_time() {
         "From: a@example.org\r\nSubject: hi\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello</p><img src=\"http://{addr}/cover.png\" alt=\"cover\">"
     );
     let mut h = window(1280);
-    h.app.local = Some(mail::parse(eml.as_bytes()).unwrap());
+    h.app.local = Some(LocalMail::file(mail::parse(eml.as_bytes()).unwrap()));
     h.settle();
     assert_eq!(
         listener.accept().unwrap_err().kind(),
@@ -163,7 +163,7 @@ fn remote_content_needs_a_new_click_each_time() {
     assert!(served);
     assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_none());
     h.app.back();
-    h.app.local = Some(mail::parse(eml.as_bytes()).unwrap());
+    h.app.local = Some(LocalMail::file(mail::parse(eml.as_bytes()).unwrap()));
     h.settle();
     assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_some());
     assert_eq!(
@@ -753,6 +753,96 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
     let profiles = crate::account::Account::load(&store).unwrap();
     assert_eq!(profiles[0].undo, 0);
     assert_eq!(profiles[1].undo, 60);
+}
+
+#[test]
+fn sent_copy_reply_keeps_sender_from_queue_and_reminder_after_reordering() {
+    use crate::components::queue::{Folder, Queue};
+    use crate::outbox::{Draft, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let mut primary = crate::account::Account::preset("primary@example.org");
+    primary.primary = true;
+    primary.signature = "工作签名".into();
+    primary.save(&db, "", false).unwrap();
+    let mut owner = crate::account::Account::preset("home@example.org");
+    owner.primary = false;
+    owner.label = "生活".into();
+    owner.signature = "生活签名".into();
+    owner.sign_reply = true;
+    owner.save(&db, "", false).unwrap();
+    let mut draft = Draft::default();
+    draft.content.account = owner.id.clone();
+    draft.content.from = owner.sender();
+    draft.content.to = "guest@example.org".into();
+    draft.content.cc = "copy@example.org".into();
+    draft.content.subject = "周末聚会".into();
+    draft.content.body = "周六上午见".into();
+    db.save(&draft, Some(0)).unwrap();
+    db.0.execute_batch("UPDATE recipients SET state='submitted'; UPDATE letters SET copy='saved';")
+        .unwrap();
+    let target = db.sent_target(&draft.id).unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    live.queue = Some(Queue::new(Folder::Sent));
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Button, "打开副本");
+    h.settle();
+    assert!(h.app.local.is_some());
+    assert!(h.find(Role::Button, zh::BACK).is_some());
+    assert!(h.find(Role::Label, zh::LOCAL).is_none());
+    h.shortcut(Shortcut::command('r'));
+    h.settle();
+    let reply = h.app.editor.as_ref().unwrap();
+    assert_eq!(reply.from, owner.email);
+    assert_eq!(reply.to, "guest@example.org");
+    assert_eq!(reply.signature, owner.signature);
+    assert_eq!(reply.original_account.as_ref(), Some(&owner.id));
+    let reply_id = reply.draft.id.clone();
+    h.click(Role::Button, "保存并关闭");
+    h.settle();
+    let saved = db.draft(&reply_id).unwrap();
+    assert_eq!(saved.content.account, owner.id);
+    assert_eq!(saved.content.original_account.as_ref(), Some(&owner.id));
+
+    let (pending, rx) = mpsc::channel();
+    h.app.loading = Some(rx);
+    h.app.locate_mail(target);
+    assert!(
+        pending
+            .send(mail::parse(include_bytes!("../../assets/mail/code.eml")))
+            .is_err()
+    );
+    let live = h.app.live.as_mut().unwrap();
+    live.accounts.reverse();
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.settle();
+    h.shortcut(Shortcut::command('r').shift());
+    h.settle();
+    let reply = h.app.editor.as_ref().unwrap();
+    assert_eq!(reply.from, owner.email);
+    assert_eq!(reply.to, "guest@example.org");
+    assert_eq!(reply.cc, "copy@example.org");
+    assert_eq!(reply.signature, owner.signature);
+    assert_eq!(reply.draft.content.account, owner.id);
+    capture(&h, "sent-reply");
+    h.click(Role::Button, "保存并关闭");
+    h.settle();
+
+    let (file, rx) = mpsc::channel();
+    h.app.loading = Some(rx);
+    file.send(mail::parse(include_bytes!("../../assets/mail/code.eml")))
+        .ok()
+        .unwrap();
+    h.settle();
+    assert!(h.find(Role::Label, zh::LOCAL).is_some());
+    h.shortcut(Shortcut::command('r'));
+    h.settle();
+    let external = h.app.editor.as_ref().unwrap();
+    assert_eq!(external.from, primary.email);
+    assert!(external.original_account.is_none());
 }
 
 #[test]

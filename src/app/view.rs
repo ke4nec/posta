@@ -946,6 +946,7 @@ impl Posta {
         let Some(mail) = self
             .local
             .as_ref()
+            .map(|source| &source.letter)
             .or(live_body)
             .or_else(|| inbox.current())
         else {
@@ -975,20 +976,36 @@ impl Posta {
             });
             return;
         };
-        let owner = inbox
+        let selected = inbox
             .selected
             .filter(|_| self.local.is_none())
-            .map(|id| inbox.headers[id].account);
-        let origin = inbox.selected.filter(|_| self.local.is_none()).map(|id| {
-            let h = &inbox.headers[id];
-            (
-                self.live.is_none().then_some(h.sample),
-                self.live
-                    .as_ref()
-                    .and_then(|l| l.accounts[h.account].color)
-                    .unwrap_or(h.account),
-                inbox.labels[h.account].as_str(),
-            )
+            .map(|id| &inbox.headers[id]);
+        let sent_account = self
+            .local
+            .as_ref()
+            .and_then(|source| source.sent_account.as_deref());
+        let owner = if let Some(account) = sent_account {
+            self.live
+                .as_ref()
+                .and_then(|live| live.accounts.iter().position(|p| p.id == account))
+        } else {
+            selected.map(|header| header.account)
+        };
+        let origin = owner.and_then(|index| {
+            if let Some(live) = &self.live {
+                let profile = live.accounts.get(index)?;
+                Some((
+                    None,
+                    profile.color.unwrap_or(index),
+                    profile.short_name(&live.accounts),
+                ))
+            } else {
+                Some((
+                    Some(selected?.sample),
+                    index,
+                    inbox.labels.get(index)?.as_str(),
+                ))
+            }
         });
         self.reader.block_remote = self.local.is_none()
             && inbox
@@ -1018,8 +1035,14 @@ impl Posta {
             ui.key(
                 (inbox.key(), self.local.is_some(), origin.and_then(|o| o.0)),
                 |ui| {
-                    self.reader
-                        .show(ui, &self.art, mail, origin, narrow, actions)
+                    self.reader.show(
+                        ui,
+                        &self.art,
+                        mail,
+                        origin,
+                        narrow || self.local.is_some(),
+                        actions,
+                    )
                 },
             )
         });
@@ -1053,6 +1076,10 @@ impl Posta {
                     .live
                     .as_ref()
                     .and_then(|l| owner.and_then(|i| l.accounts.get(i)));
+                if sent_account.is_some() && profile.is_none() {
+                    self.message = Some("原发件账户不可用，请先检查账户设置");
+                    return;
+                }
                 let mut editor = Editor::reply(
                     mail,
                     profile,

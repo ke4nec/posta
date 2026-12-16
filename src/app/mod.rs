@@ -42,6 +42,20 @@ pub fn options() -> Options {
     options
 }
 
+struct LocalMail {
+    letter: Letter,
+    sent_account: Option<String>,
+}
+
+impl LocalMail {
+    fn file(letter: Letter) -> Self {
+        Self {
+            letter,
+            sent_account: None,
+        }
+    }
+}
+
 pub struct Posta {
     desktop: Option<Desktop>,
     live: Option<live::Live>,
@@ -52,7 +66,7 @@ pub struct Posta {
     samples: Option<Receiver<Inbox>>,
     incoming: Option<Receiver<Vec<Header>>>,
     loading: Option<Receiver<Result<Letter, &'static str>>>,
-    local: Option<Letter>,
+    local: Option<LocalMail>,
     reader: Reader,
     transfers: crate::components::transfer::Transfers,
     editor: Option<Editor>,
@@ -136,6 +150,26 @@ impl Posta {
         };
         app.setup();
         app
+    }
+
+    fn open_sent(&mut self, account: String, wire: &[u8]) {
+        let letter = match mail::parse(wire) {
+            Ok(letter) => letter,
+            Err(error) => {
+                self.message = Some(error);
+                return;
+            }
+        };
+        self.loading = None;
+        self.reader = Reader::new(self.settings.zoom);
+        self.local = Some(LocalMail {
+            letter,
+            sent_account: Some(account),
+        });
+        self.reading = true;
+        if let Some(live) = &mut self.live {
+            live.queue = None;
+        }
     }
 
     fn load(&mut self, path: PathBuf) {
@@ -240,7 +274,7 @@ impl Posta {
                     self.loading = None;
                     self.reader = Reader::new(self.settings.zoom);
                     match result {
-                        Ok(letter) => self.local = Some(letter),
+                        Ok(letter) => self.local = Some(LocalMail::file(letter)),
                         Err(e) => {
                             self.back();
                             self.message = Some(e);

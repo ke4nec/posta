@@ -29,13 +29,13 @@ impl Store {
             |row| row.get(0),
         )?)
     }
-    pub fn sent_source(&self, key: i64) -> Result<Vec<u8>> {
-        let id: String =
-            self.0
-                .query_row("SELECT letter FROM sent_targets WHERE id=-?1", [key], |r| {
-                    r.get(0)
-                })?;
-        self.sent(&id)
+    pub fn sent_source(&self, key: i64) -> Result<(String, Vec<u8>)> {
+        Ok(self.0.query_row(
+            "SELECT l.account,l.wire FROM sent_targets t JOIN letters l ON l.id=t.letter
+             WHERE t.id=-?1 AND l.copy!='none' AND l.wire IS NOT NULL",
+            [key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
     }
     pub fn schedule(&self, key: i64, due: i64, stamp: i64) -> Result<()> {
         if due <= stamp {
@@ -266,7 +266,10 @@ mod tests {
         drop(db);
         let mut db = Store::open(root.path()).unwrap();
         assert_eq!(db.claim_reminders(15).unwrap()[0].key, target);
-        assert_eq!(db.sent_source(target).unwrap(), b"ab");
+        assert_eq!(
+            db.sent_source(target).unwrap(),
+            ("a".into(), b"ab".to_vec())
+        );
         assert!(db.claim_reminders(16).unwrap().is_empty());
         db.finish_reminder(target, true).unwrap();
         assert_eq!(db.usage("a").unwrap().reminders, 0);
