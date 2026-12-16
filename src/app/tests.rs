@@ -290,3 +290,41 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     let entry = db.entries().unwrap().pop().unwrap();
     assert_eq!(db.draft(&entry.id).unwrap().content.account, profile.id);
 }
+
+#[test]
+fn replies_lock_to_the_owner_and_keep_body_on_confirmed_switch() {
+    use crate::account::Account;
+    let root = tempfile::tempdir().unwrap();
+    let mut live = live::Live::open(root.path().to_owned()).unwrap();
+    let mut a = Account::preset("a@example.org");
+    a.signature = "A".into();
+    a.primary = true;
+    let mut b = Account::preset("b@example.org");
+    b.signature = "B".into();
+    for profile in [&mut a, &mut b] {
+        profile.save(&live.store, "test", false).unwrap();
+    }
+    live.accounts = Account::load(&live.store).unwrap();
+    let mut app = Posta {
+        live: Some(live),
+        ..Posta::default()
+    };
+    let mail = mail::parse(include_bytes!("../../assets/mail/ride.eml")).unwrap();
+    app.compose(Editor::reply(&mail, Some(&b), true, false));
+    let editor = app.editor.as_mut().unwrap();
+    assert_eq!(editor.from, b.email);
+    assert_eq!(editor.signature, "B");
+    editor.body = "正文".into();
+    let live = app.live.as_mut().unwrap();
+    editor.switch_sender(&live.accounts, 0, false);
+    assert_eq!(editor.from, b.email);
+    editor.switch_sender(&live.accounts, 0, true);
+    assert_eq!(editor.from, a.email);
+    assert_eq!(editor.signature, "A");
+    assert_eq!(editor.body, "正文");
+    assert!(editor.save(&mut live.store));
+    assert_eq!(
+        live.store.draft(&editor.draft.id).unwrap().content.account,
+        a.id
+    );
+}

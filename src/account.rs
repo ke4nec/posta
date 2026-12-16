@@ -103,11 +103,11 @@ impl Endpoint {
         }
     }
 
-    fn connect(&self) -> Result<TcpStream> {
+    pub(crate) fn connect(&self) -> Result<TcpStream> {
         crate::platform::transport::connect(&self.host, self.port, &self.proxy)
     }
 
-    fn tls(&self, socket: TcpStream) -> Result<Secure> {
+    pub(crate) fn tls(&self, socket: TcpStream) -> Result<Secure> {
         let mut builder = TlsConnector::builder();
         builder.min_protocol_version(Some(Protocol::Tlsv12));
         #[cfg(test)]
@@ -124,7 +124,9 @@ impl Endpoint {
     }
 
     pub fn imap(&self, secret: &str) -> Result<Session> {
-        let socket = self.connect()?;
+        self.imap_socket(secret, self.connect()?)
+    }
+    pub(crate) fn imap_socket(&self, secret: &str, socket: TcpStream) -> Result<Session> {
         let socket = if self.starttls {
             upgrade(socket)?
         } else {
@@ -264,9 +266,54 @@ pub struct Account {
     pub sent: String,
     pub auto_sent: bool,
     pub undo: u8,
+    #[serde(default)]
+    pub pop: bool,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub primary: bool,
+    #[serde(default)]
+    pub interval: u32,
+    #[serde(default = "enabled")]
+    pub notify: bool,
+    #[serde(default)]
+    pub preview: bool,
+    #[serde(default)]
+    pub display: String,
+    #[serde(default = "enabled")]
+    pub sign_new: bool,
+    #[serde(default = "enabled")]
+    pub sign_reply: bool,
+    #[serde(default)]
+    pub position: i32,
+}
+
+fn enabled() -> bool {
+    true
 }
 
 impl Account {
+    pub fn update(&self, store: &crate::outbox::Store) -> Result<()> {
+        let json = serde_json::to_string(self).map_err(|_| Error::Storage)?;
+        if store.0.execute(
+            "UPDATE profiles SET config=?1 WHERE id=?2",
+            rusqlite::params![json, self.id],
+        )? != 1
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
+    pub fn sender(&self) -> String {
+        match self.email.parse() {
+            Ok(address) if !self.display.is_empty() => {
+                lettre::message::Mailbox::new(Some(self.display.clone()), address).to_string()
+            }
+            _ => self.email.clone(),
+        }
+    }
+
     pub fn save(
         &mut self,
         store: &crate::outbox::Store,
@@ -283,9 +330,20 @@ impl Account {
             self.vault = Some(key);
         }
         let json = serde_json::to_string(self).map_err(|_| Error::Storage)?;
-        if store.0.execute("INSERT INTO profiles VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET config=excluded.config",rusqlite::params![self.id,json]).is_err(){
-            if let Some(key)=self.vault.take(){crate::platform::vault::remove(&key);}
-            self.vault=old;
+        let save = || -> Result<()> {
+            let tx = store.0.unchecked_transaction()?;
+            if self.primary {
+                tx.execute("UPDATE profiles SET config=json_set(config,'$.primary',json('false')) WHERE id!=?1",[&self.id])?;
+            }
+            tx.execute("INSERT INTO profiles VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET config=excluded.config",rusqlite::params![self.id,json])?;
+            tx.commit()?;
+            Ok(())
+        };
+        if save().is_err() {
+            if let Some(key) = self.vault.take() {
+                crate::platform::vault::remove(&key);
+            }
+            self.vault = old;
             return Err(Error::Storage);
         }
         if let Some(key) = old {
@@ -297,7 +355,7 @@ impl Account {
     pub fn load(store: &crate::outbox::Store) -> Result<Vec<Self>> {
         let mut stmt = store
             .0
-            .prepare("SELECT config FROM profiles ORDER BY rowid")?;
+            .prepare("SELECT config FROM profiles ORDER BY coalesce(json_extract(config,'$.position'),0),rowid")?;
         stmt.query_map([], |r| r.get::<_, String>(0))?
             .map(|value| serde_json::from_str(&value?).map_err(|_| Error::Storage))
             .collect()
@@ -341,6 +399,16 @@ impl Account {
                 "gmail.com" | "qq.com" | "163.com" | "126.com" | "yeah.net"
             ),
             undo: 0,
+            pop: false,
+            paused: false,
+            primary: false,
+            interval: 0,
+            notify: true,
+            preview: false,
+            display: String::new(),
+            sign_new: true,
+            sign_reply: true,
+            position: 0,
         }
     }
 }

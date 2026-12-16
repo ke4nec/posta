@@ -32,7 +32,7 @@ enum Stage {
     Results,
 }
 
-type Report = (Result<()>, Result<Option<usize>>);
+type Report = (Result<Option<usize>>, Result<Option<usize>>);
 
 pub struct Wizard {
     profile: Account,
@@ -42,6 +42,7 @@ pub struct Wizard {
     stage: Stage,
     ports: [String; 2],
     seconds: String,
+    order: String,
     undo: bool,
     manual: bool,
     enterprise: bool,
@@ -55,7 +56,7 @@ pub struct Wizard {
 
 pub enum Outcome {
     Close,
-    Ready(Zeroizing<String>),
+    Ready(String, Zeroizing<String>),
 }
 
 fn field(ui: &mut Ui<'_>, label: &str, value: &mut String) {
@@ -89,6 +90,8 @@ fn server(ui: &mut Ui<'_>, name: &str, endpoint: &mut Endpoint, port: &mut Strin
                 })
             {
                 *port = match (name, endpoint.starttls) {
+                    ("POP3", true) => "110",
+                    ("POP3", false) => "995",
                     ("SMTP", true) => "587",
                     ("SMTP", false) => "465",
                     (_, true) => "143",
@@ -172,6 +175,7 @@ impl Wizard {
             } else {
                 Stage::Welcome
             },
+            order: profile.position.to_string(),
             ports: [
                 profile.incoming.port.to_string(),
                 profile.outgoing.port.to_string(),
@@ -267,6 +271,7 @@ impl Wizard {
         } else {
             0
         };
+        profile.position = self.order.parse().map_err(|_| Error::Invalid)?;
         let config = profile.clone();
         let secret = self.password.clone();
         let (tx, rx) = mpsc::channel();
@@ -275,9 +280,14 @@ impl Wizard {
         self.results = None;
         self.error = None;
         thread::spawn(move || {
-            let receive = config.incoming.imap(&secret).map(|mut session| {
-                let _ = session.logout();
-            });
+            let receive = if config.pop {
+                crate::pop::probe(&config.incoming, &secret).map(Some)
+            } else {
+                config.incoming.imap(&secret).map(|mut session| {
+                    let _ = session.logout();
+                    None
+                })
+            };
             let send = config.outgoing.smtp(&secret).map(|(mut smtp, limit)| {
                 let _ = smtp.command("QUIT");
                 limit
@@ -310,7 +320,26 @@ impl Wizard {
             .aria_label("授权码或应用专用密码")
             .w_fill();
         if self.manual {
-            server(ui, "IMAP", &mut profile.incoming, &mut self.ports[0]);
+            if !self.existing
+                && ui.segmented(&mut profile.pop).small().children(|s| {
+                    s.item(false, "IMAP");
+                    s.item(true, "POP3");
+                })
+            {
+                profile.incoming.starttls = false;
+                self.ports[0] = if profile.pop { "995" } else { "993" }.into();
+                profile.incoming.host = if profile.pop {
+                    profile.incoming.host.replacen("imap.", "pop.", 1)
+                } else {
+                    profile.incoming.host.replacen("pop.", "imap.", 1)
+                };
+            }
+            server(
+                ui,
+                if profile.pop { "POP3" } else { "IMAP" },
+                &mut profile.incoming,
+                &mut self.ports[0],
+            );
             server(ui, "SMTP", &mut profile.outgoing, &mut self.ports[1]);
         } else {
             ui.text("请先在邮箱网页端开启 IMAP 和 SMTP 服务，再生成授权码或应用专用密码。")
@@ -339,7 +368,27 @@ impl Wizard {
                 &mut self.address,
             );
         }
+        field(ui, "账户排序（数字小的在前）", &mut self.order);
+        field(ui, "发件显示名", &mut profile.display);
         field(ui, "签名", &mut profile.signature);
+        ui.checkbox(&mut profile.sign_new, "新邮件自动附加签名");
+        ui.checkbox(&mut profile.sign_reply, "回复和转发自动附加签名");
+        ui.checkbox(&mut profile.primary, "设为默认发件账户");
+        ui.checkbox(&mut profile.notify, "接收新邮件通知");
+        if profile.notify {
+            ui.checkbox(&mut profile.preview, "在通知中预览发件人和主题");
+        }
+        ui.text("自动收取").muted();
+        ui.segmented(&mut profile.interval).small().children(|s| {
+            s.item(0, if profile.pop { "5 分钟" } else { "即时" });
+            s.item(1, "1 分钟");
+            if !profile.pop {
+                s.item(5, "5 分钟");
+            }
+            s.item(15, "15 分钟");
+            s.item(30, "30 分钟");
+            s.item(u32::MAX, "仅手动");
+        });
         ui.checkbox(&mut profile.auto_sent, "服务器自动保存已发送副本");
         if !profile.auto_sent {
             field(ui, "已发送文件夹", &mut profile.sent);
@@ -427,13 +476,16 @@ impl Wizard {
                                 Stage::Results=>{
                                     if let Some((receive,send))=self.results{
                                         ui.text(if receive.is_err(){"收信连接失败"}else if send.is_err(){"收信已连接"}else{"邮箱已就绪"}).text_size(23).font_semibold();
-                                        for (name,endpoint,result) in [("收信 · IMAP",&self.profile.incoming,receive),("发信 · SMTP",&self.profile.outgoing,send.map(|_|()))]{
+                                        for (name,endpoint,result) in [(if self.profile.pop{"收信 · POP3"}else{"收信 · IMAP"},&self.profile.incoming,receive.map(|_|())),("发信 · SMTP",&self.profile.outgoing,send.map(|_|()))]{
                                             ui.text(name).font_semibold();
                                             ui.text(result.err().map(Error::message).unwrap_or("加密连接与认证通过"));
                                             if self.details{ui.text(format!("{} · {} · {:?}",endpoint.host,endpoint.port,result)).text_sm().muted();}
                                         }
                                         if ui.button("脱敏技术详情").ghost().clicked(){self.details = !self.details;}
-                                        if receive.is_ok(){
+                                        if let Ok(Some(count))=receive{
+                                            ui.text(format!("服务器待取 {count} 封 · 保留服务器副本")).font_semibold();
+                                            ui.text("POP3 将完整下载邮件，整理和删除仅在本机生效。").muted();
+                                        }else if receive.is_ok(){
                                             ui.text("同步范围").muted();
                                             ui.segmented(&mut self.profile.days).small().children(|s|{s.item(30,"近 30 天");s.item(90,"近 90 天");s.item(365,"近 1 年");s.item(0,"全部");});
                                             if send.is_err(){ui.text("可先保存收信，之后从账户设置补全发信配置。").muted();}
@@ -448,6 +500,7 @@ impl Wizard {
                     ui.row().w_fill().px(18).h(58).gap(8).items_center().children(|ui|{
                         match self.stage{
                             Stage::Welcome=>{
+                                if let Ok(accounts)=Account::load(store) && !accounts.is_empty() && ui.button("取消").ghost().clicked(){outcome=Some(Outcome::Close);}
                                 if ui.button("打开本地邮件").ghost().clicked(){
                                     ui.show_file_dialog("eml",FileDialog::open_file().filter("EML",&["eml"]));
                                 }
@@ -469,13 +522,13 @@ impl Wizard {
                             Stage::Results=>{
                                 ui.spacer();
                                 if ui.button("返回修改").clicked(){self.stage=Stage::Setup;self.error=None;}
-                                if let Some((Ok(()),send))=self.results{
+                                if let Some((Ok(_),send))=self.results{
                                     let session=self.error==Some(Error::Vault);
                                     if ui.button(if session{"仅本次使用"}else if send.is_ok(){"保存并同步"}else{"仅保存收信"}).primary().clicked(){
                                         self.profile.can_send=send.is_ok();
                                         self.profile.size=send.ok().flatten();
                                         match self.profile.save(store,&self.password,self.remember && !session){
-                                            Ok(())=>outcome=Some(Outcome::Ready(self.password.clone())),
+                                            Ok(())=>outcome=Some(Outcome::Ready(self.profile.id.clone(),self.password.clone())),
                                             Err(e)=>self.error=Some(e)
                                         }
                                     }

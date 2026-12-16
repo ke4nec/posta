@@ -49,6 +49,7 @@ pub enum Activation {
         body: String,
     },
     Inbox,
+    Account(String),
 }
 
 fn activation(arg: OsString) -> Option<Activation> {
@@ -113,6 +114,16 @@ impl Desktop {
     }
 
     pub fn notify(&mut self, waker: Waker) -> Result<(), &'static str> {
+        self.toast(waker, "inbox", zh::APP, zh::NOTIFIED)
+    }
+
+    pub fn toast(
+        &mut self,
+        waker: Waker,
+        id: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<(), &'static str> {
         if self.notifications.is_none() {
             self.notifications =
                 Some(Notifications::new(zh::APP, waker).map_err(|_| zh::NOTIFY_FAILED)?);
@@ -120,12 +131,7 @@ impl Desktop {
         self.notifications
             .as_ref()
             .unwrap()
-            .send(
-                "inbox",
-                Notification::new(zh::APP)
-                    .body(zh::NOTIFIED)
-                    .show_in_front(true),
-            )
+            .send(id, Notification::new(title).body(body).show_in_front(true))
             .map_err(|_| zh::NOTIFY_FAILED)
     }
 
@@ -160,13 +166,15 @@ impl Desktop {
                 }
             }
         }
-        if self
-            .notifications
-            .as_ref()
-            .is_some_and(|n| !n.clicked().is_empty())
-        {
-            events.push(Activation::Inbox);
-            focus = true;
+        if let Some(notifications) = &self.notifications {
+            for key in notifications.clicked() {
+                events.push(if key == "inbox" {
+                    Activation::Inbox
+                } else {
+                    Activation::Account(key)
+                });
+                focus = true;
+            }
         }
         if focus {
             app.show_window(Window::MAIN);

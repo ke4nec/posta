@@ -197,3 +197,45 @@ fn imap_id_before_login_and_chinese_folder_sync() {
         "台北"
     );
 }
+
+#[test]
+fn imap_idle_observes_exists_and_terminates_with_done() {
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let worker = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        command(
+            &mut stream,
+            "P3 CAPABILITY",
+            "* CAPABILITY IMAP4rev1 IDLE\r\nP3 OK done\r\n",
+        );
+        for (expected, response) in [
+            ("LOGIN ", ""),
+            ("CAPABILITY", "* CAPABILITY IMAP4rev1 IDLE\r\n"),
+            ("EXAMINE ", "* 0 EXISTS\r\n* OK [UIDVALIDITY 10] valid\r\n"),
+            ("IDLE", "+ idling\r\n* 1 EXISTS\r\n"),
+        ] {
+            let mut line = String::new();
+            stream.read_line(&mut line).unwrap();
+            let (tag, cmd) = line.split_once(' ').unwrap();
+            assert!(cmd.starts_with(expected));
+            if expected == "IDLE" {
+                stream.get_mut().write_all(response.as_bytes()).unwrap();
+                command(&mut stream, "DONE", &format!("{tag} OK end\r\n"));
+            } else {
+                write!(stream.get_mut(), "{response}{tag} OK done\r\n").unwrap();
+            }
+        }
+    });
+    let mut session = endpoint.imap("test").unwrap();
+    assert!(session.capabilities().unwrap().has_str("IDLE"));
+    session.examine("INBOX").unwrap();
+    let result = session
+        .idle()
+        .timeout(Duration::from_secs(3))
+        .keepalive(false)
+        .wait_while(imap::extensions::idle::stop_on_any)
+        .unwrap();
+    assert_eq!(result, imap::extensions::idle::WaitOutcome::MailboxChanged);
+    worker.join().unwrap();
+}

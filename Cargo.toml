@@ -12,7 +12,7 @@ cpui = { version = "0.3.0", features = ["jpeg", "webp"] }
 cpui-desktop = "0.3.0"
 cpui-notify = "0.3.0"
 ego-tree = "0.11"
-imap = { version = "=3.0.0-alpha.15", default-features = false }
+imap = { version = "=3.0.0-alpha.15", default-features = false, features = ["native-tls"] }
 imap-proto = "0.16"
 lettre = { version = "0.11", default-features = false, features = ["builder"] }
 mail-parser = { version = "0.11.9", features = ["full_encoding"] }

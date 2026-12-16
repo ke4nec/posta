@@ -20,6 +20,7 @@ pub struct Editor {
     saved: bool,
     warning: Option<&'static str>,
     confirm: bool,
+    switch: Option<usize>,
     pub recipients: super::recipients::Recipients,
     pub discard: bool,
     pub restore: bool,
@@ -108,8 +109,35 @@ impl Editor {
 
     pub fn bind(&mut self, profile: &Account) {
         self.draft.content.account = profile.id.clone();
-        self.from = profile.email.clone();
-        self.signature = profile.signature.clone();
+        self.from = profile.sender();
+        self.signature = Self::signature_for(profile, self.original_account.is_some());
+    }
+
+    fn signature_for(profile: &Account, reply: bool) -> String {
+        if (reply && profile.sign_reply) || (!reply && profile.sign_new) {
+            profile.signature.clone()
+        } else {
+            String::new()
+        }
+    }
+
+    pub fn switch_sender(&mut self, accounts: &[Account], index: usize, confirmed: bool) {
+        let Some(next) = accounts.get(index) else {
+            return;
+        };
+        let original = self.original_account.as_deref();
+        let edited = accounts
+            .iter()
+            .find(|a| a.id == self.draft.content.account)
+            .is_some_and(|a| self.signature != Self::signature_for(a, original.is_some()));
+        if !confirmed && (edited || original.is_some_and(|id| id != next.id)) {
+            self.switch = Some(index);
+            return;
+        }
+        self.account = index;
+        self.bind(next);
+        self.changed();
+        self.switch = None;
     }
 
     fn changed(&mut self) {
@@ -157,8 +185,9 @@ impl Editor {
         &mut self,
         ui: &mut Ui<'_>,
         mut store: Option<&mut Store>,
-        profile: Option<&Account>,
+        accounts: &[Account],
     ) -> bool {
+        let profile = accounts.iter().find(|a| a.id == self.draft.content.account);
         let initial = self.draft.content.clone();
         let was_collapsed = self.collapsed;
         let mut save_close = false;
@@ -277,6 +306,14 @@ impl Editor {
                             }
                         });
                     }
+                    if let Some(index)=self.switch && let Some(next)=accounts.get(index){
+                        ui.row().w_fill().items_center().gap(6).children(|ui|{
+                            ui.text(format!("改用 {} 发送并替换签名？",next.email)).w_fill();
+                            if ui.button("取消").clicked(){self.switch=None;}
+                            if ui.button("确认切换").clicked(){self.switch_sender(accounts,index,true);}
+                        });
+                    }
+                    if let Some(p)=profile && (p.paused||!p.can_send){ui.text("账户已暂停或发信待配置，草稿可保存在本机").text_sm();}
                     if self.confirm {
                         ui.row().w_fill().items_center().gap(6).children(|ui| {
                             ui.text("主题为空，仍要发送吗？").w_fill();
@@ -309,9 +346,14 @@ impl Editor {
                         ui.text(zh::FROM).w(64).muted();
                         if let Some(account) = profile {
                             ui.row().size(7,7).rounded_full().bg(super::Palette::new(theme.is_dark()).accounts[self.account%3]);
-                            ui.text(&account.email).w_fill().truncate();
+                            if accounts.len()>1{
+                                if ui.button(&account.email).ghost().icon_end(IconName::ChevronDown).clicked(){
+                                    self.switch_sender(accounts,(self.account+1)%accounts.len(),false);
+                                }
+                            }else{ui.text(&account.email).w_fill().truncate();}
                         } else if store.is_some() {
-                            ui.text(zh::NO_ACCOUNT).muted();
+                            if accounts.is_empty(){ui.text(zh::NO_ACCOUNT).muted();}
+                            else if ui.button("选择发件账户").ghost().clicked(){self.switch_sender(accounts,0,false);}
                         } else if ui
                             .button(zh::ADDRESSES[self.account])
                             .ghost()
@@ -406,7 +448,7 @@ impl Editor {
                                 composing
                                     || large
                                     || profile.is_none_or(|p| {
-                                        !p.can_send || p.id != self.draft.content.account
+                                        p.paused || !p.can_send || p.id != self.draft.content.account
                                     }),
                             )
                             .clicked()
@@ -452,7 +494,8 @@ impl Editor {
             {
                 let result = self.draft.prepare().and_then(|(_, wire)| {
                     if self.draft.content.account != account.id
-                        || self.from != account.email
+                        || self.from != account.sender()
+                        || account.paused
                         || !account.can_send
                     {
                         return Err(Error::Auth);

@@ -3,6 +3,7 @@ mod live;
 #[cfg(test)]
 mod tests;
 mod view;
+mod worker;
 
 use std::{
     path::PathBuf,
@@ -145,10 +146,16 @@ impl Posta {
                 return;
             }
             if editor.draft.content.account.is_empty()
-                && let Some(profile) = live.accounts.first()
+                && let Some(profile) =
+                    live.sender(self.inbox.as_ref(), editor.original_account.as_deref())
             {
                 editor.bind(profile);
             }
+            editor.account = live
+                .accounts
+                .iter()
+                .position(|p| p.id == editor.draft.content.account)
+                .unwrap_or_default();
             for entry in live
                 .entries
                 .iter()
@@ -296,6 +303,19 @@ impl App for Posta {
                 match event {
                     Activation::Open(path) => self.load(path),
                     Activation::Inbox => self.back(),
+                    Activation::Account(id) => {
+                        self.back();
+                        if let (Some(live), Some(inbox)) = (&mut self.live, &mut self.inbox)
+                            && let Some(index) = live.accounts.iter().position(|a| a.id == id)
+                        {
+                            live.queue = None;
+                            inbox.folder = inbox::Folder::Account(index);
+                            inbox.filter = Default::default();
+                            inbox.query.clear();
+                            inbox.refresh();
+                            self.jump = Some(0);
+                        }
+                    }
                     Activation::Compose { to, subject, body } => {
                         self.compose(Editor::mailto(to, subject, body))
                     }
@@ -384,17 +404,13 @@ impl App for Posta {
         }
         if let Some(editor) = &mut self.editor {
             let close = if let Some(live) = &mut self.live {
-                let profile = live
-                    .accounts
-                    .iter()
-                    .find(|a| a.id == editor.draft.content.account);
-                let result = editor.show(ui, Some(&mut live.store), profile);
+                let result = editor.show(ui, Some(&mut live.store), &live.accounts);
                 if result {
                     live.refresh_entries();
                 }
                 result
             } else {
-                editor.show(ui, None, None)
+                editor.show(ui, None, &[])
             };
             if close {
                 self.editor = None;

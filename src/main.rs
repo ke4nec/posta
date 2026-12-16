@@ -6,6 +6,7 @@ mod components;
 mod mail;
 mod outbox;
 mod platform;
+mod pop;
 mod settings;
 mod sync;
 mod zh;

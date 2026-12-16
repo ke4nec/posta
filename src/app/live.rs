@@ -1,4 +1,4 @@
-use super::{Inbox, Posta};
+use super::{Inbox, Posta, inbox::Folder, worker::Worker};
 use crate::{
     account::Account,
     components::{
@@ -8,30 +8,26 @@ use crate::{
     },
     mail,
     outbox::{Entry, Error, Result, Store, now},
-    platform::{self, vault},
-    sync::{decode_folder, encode_folder},
+    platform,
+    sync::decode_folder,
 };
 use cpui::Ui;
+use std::collections::HashMap;
 use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver},
     thread,
     time::Duration,
 };
-use zeroize::Zeroizing;
 
 pub(super) struct Live {
     pub store: Store,
     root: PathBuf,
     pub accounts: Vec<Account>,
     pub wizard: Option<Wizard>,
-    secret: Option<Zeroizing<String>>,
+    pub workers: HashMap<String, Worker>,
     pub queue: Option<Queue>,
     pub entries: Vec<Entry>,
-    sync: Option<Receiver<Result<bool>>>,
-    sending: Option<Receiver<Result<()>>>,
-    next_sync: i64,
-    next_send: i64,
     next_check: i64,
     pub status: &'static str,
     pub exit: bool,
@@ -46,10 +42,10 @@ impl Live {
         let mut store = Store::open(&root)?;
         store.recover()?;
         let accounts = Account::load(&store)?;
-        let secret = accounts
-            .first()
-            .and_then(|p| p.vault.as_deref())
-            .and_then(vault::read);
+        let workers = accounts
+            .iter()
+            .map(|a| (a.id.clone(), Worker::new(a)))
+            .collect();
         let wizard = accounts.is_empty().then(|| Wizard::new(None));
         let entries = store.entries()?;
         Ok(Self {
@@ -57,13 +53,10 @@ impl Live {
             root,
             accounts,
             wizard,
-            secret,
+            workers,
             queue: None,
             entries,
-            sync: None,
-            sending: None,
-            next_sync: 0,
-            next_send: 0,
+
             next_check: 0,
             status: "本地邮件",
             exit: false,
@@ -89,23 +82,50 @@ impl Live {
     }
 
     pub fn refresh(&mut self) {
-        self.next_sync = 0;
-        self.next_send = 0;
+        for worker in self.workers.values_mut() {
+            worker.refresh();
+        }
         self.next_check = 0;
         if self.body_error.is_some() {
             self.loaded = None;
         }
     }
 
-    fn read(&mut self, key: Option<i64>, ui: &mut Ui<'_>) {
+    pub fn sender(&self, inbox: Option<&Inbox>, original: Option<&str>) -> Option<&Account> {
+        if let Some(id) = original {
+            return self.accounts.iter().find(|p| p.id == id);
+        }
+        if let Some(inbox) = inbox {
+            match inbox.folder {
+                Folder::Account(i) => return self.accounts.get(i),
+                Folder::Server(i) => {
+                    return self.accounts.iter().find(|p| p.id == inbox.folders[i].0);
+                }
+                _ => {}
+            }
+        }
+        if self.accounts.len() == 1 {
+            self.accounts.first()
+        } else {
+            self.accounts.iter().find(|p| p.primary)
+        }
+    }
+
+    fn read(&mut self, key: Option<i64>, account: Option<usize>, ui: &mut Ui<'_>) {
         if key != self.loaded {
             self.loaded = key;
             self.body = None;
             self.body_error = None;
             self.downloading = None;
-            if let (Some(key), Some(profile)) = (key, self.accounts.first().cloned()) {
+            if let (Some(key), Some(profile)) =
+                (key, account.and_then(|i| self.accounts.get(i)).cloned())
+            {
                 let root = self.root.clone();
-                let secret = self.secret.clone();
+                let secret = if profile.paused {
+                    None
+                } else {
+                    self.workers.get(&profile.id).and_then(|w| w.secret.clone())
+                };
                 let (tx, rx) = mpsc::channel();
                 self.downloading = Some(rx);
                 thread::spawn(move || {
@@ -139,115 +159,90 @@ impl Live {
         }
     }
 
-    fn poll(&mut self, ui: &mut Ui<'_>) -> Result<bool> {
+    fn poll(&mut self, ui: &mut Ui<'_>, desktop: Option<&mut platform::Desktop>) -> Result<bool> {
         let mut reload = false;
         let stamp = now();
-        ui.request_repaint_after(Duration::from_millis(500));
-        if let Some(rx) = &self.sync {
-            let mut done = false;
-            for result in rx.try_iter() {
-                match result {
-                    Ok(progress) => {
-                        reload = true;
-                        if !progress {
-                            self.status = "已同步";
-                            done = true;
-                            self.next_sync = stamp + 300;
-                        }
-                    }
-                    Err(e) => {
-                        self.status = e.message();
-                        done = true;
-                        self.next_sync = if e == Error::Auth {
-                            i64::MAX
-                        } else {
-                            stamp + 30
-                        };
-                    }
-                }
-            }
-            if done {
-                self.sync = None;
-            }
-        }
-        if let Some(rx) = &self.sending
-            && let Ok(result) = rx.try_recv()
-        {
-            self.sending = None;
-            self.next_send = match result {
-                Ok(()) => 0,
-                Err(e) => {
-                    self.status = e.message();
-                    if e == Error::Auth {
-                        i64::MAX
-                    } else {
-                        stamp + 10
-                    }
-                }
-            };
-            self.next_check = 0;
-        }
-        if self.next_check > stamp {
-            return Ok(reload);
+        ui.request_repaint_after(Duration::from_millis(450));
+        if stamp < self.next_check {
+            return Ok(false);
         }
         self.next_check = stamp + 1;
         self.entries = self.store.entries()?;
-        let Some(profile) = self.accounts.first() else {
-            return Ok(reload);
-        };
-        let Some(secret) = self.secret.as_ref() else {
-            self.status = "请在账户设置中重新输入授权码";
-            return Ok(reload);
-        };
-        if self.sync.is_none() && stamp >= self.next_sync {
-            self.status = "正在同步…";
-            let (tx, rx) = mpsc::channel();
-            self.sync = Some(rx);
-            let (root, profile, secret) = (self.root.clone(), profile.clone(), secret.clone());
-            thread::spawn(move || {
-                let result = Store::open(&root)
-                    .and_then(|mut db| db.sync(&profile, &secret, || tx.send(Ok(true)).is_ok()));
-                let _ = tx.send(result.map(|_| false));
-            });
-        }
-        if self.sending.is_none() && profile.can_send && stamp >= self.next_send && !self.exit {
-            let task = self.store.ready(&profile.id, stamp)?;
-            let copy = self
-                .entries
-                .iter()
-                .any(|e| e.account == profile.id && e.copy == "pending");
-            if task.is_some() || copy {
-                let (tx, rx) = mpsc::channel();
-                self.sending = Some(rx);
-                let (root, profile, secret) = (self.root.clone(), profile.clone(), secret.clone());
-                thread::spawn(move || {
-                    let result = Store::open(&root).and_then(|mut db| {
-                        if let Some(id) = task {
-                            let (mut smtp, limit) = profile.outgoing.smtp(&secret)?;
-                            db.submit(&mut smtp, &id, &profile.id, now(), limit)?;
-                        }
-                        db.save_copy(&profile.id, |wire| {
-                            if profile.auto_sent {
-                                return Ok(());
-                            }
-                            let mut session = profile.incoming.imap(&secret)?;
-                            let folder = encode_folder(&profile.sent);
-                            session
-                                .append(&folder, wire)
-                                .flag(imap::types::Flag::Seen)
-                                .finish()
-                                .map_err(|e| match e {
-                                    imap::Error::No(_) | imap::Error::Bad(_) => Error::Rejected,
-                                    _ => Error::Conflict,
-                                })?;
-                            Ok(())
-                        })?;
-                        Ok(())
-                    });
-                    let _ = tx.send(result);
-                });
+        let mut desktop = desktop;
+        for account in &self.accounts {
+            let worker = self
+                .workers
+                .entry(account.id.clone())
+                .or_insert_with(|| Worker::new(account));
+            let before = worker.high_water;
+            if worker.poll(&self.root, account, &self.store, self.exit)? {
+                reload = true;
+                let (validity,latest):(i64,i64)=self.store.0.query_row(
+                    "SELECT coalesce(max(f.validity),0),coalesce(max(m.uid),0) FROM folders f
+                     LEFT JOIN messages m ON m.folder=f.name AND m.account=f.account AND m.validity=f.validity
+                     WHERE f.account=?1 AND f.name='INBOX'",[&account.id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                let count: i64 = if let Some((generation, uid)) = before
+                    && generation == validity
+                    && latest > uid
+                {
+                    self.store.0.query_row("SELECT count(*) FROM messages WHERE account=?1 AND folder='INBOX' AND validity=?2 AND uid>?3",
+                    rusqlite::params![account.id,validity,uid],|r|r.get(0))?
+                } else {
+                    0
+                };
+                if count > 0 && account.notify && !account.paused {
+                    let preview = if account.preview {
+                        self.store.0.query_row(
+                            "SELECT sender || ' · ' || subject FROM messages WHERE account=?1 AND folder='INBOX' AND validity=?2 AND uid=?3",
+                            rusqlite::params![account.id,validity,latest],
+                            |r| r.get(0),
+                        )?
+                    } else {
+                        String::new()
+                    };
+                    let item = worker.notification.get_or_insert((stamp + 5, 0, preview));
+                    item.1 += count as usize;
+                }
+                if worker.status == "已同步"
+                    || before.is_some_and(|(generation, _)| generation == validity)
+                {
+                    worker.high_water = Some((
+                        validity,
+                        latest.max(
+                            before
+                                .filter(|b| b.0 == validity)
+                                .map(|b| b.1)
+                                .unwrap_or_default(),
+                        ),
+                    ));
+                } else if before.is_some() {
+                    worker.high_water = None;
+                }
+            }
+            if worker.notification.as_ref().is_some_and(|n| n.0 <= stamp)
+                && let Some((_, count, preview)) = worker.notification.take()
+                && let Some(desktop) = desktop.as_deref_mut()
+                && account.notify
+                && !account.paused
+            {
+                let body = if account.preview && count == 1 {
+                    preview
+                } else {
+                    format!("{count} 封新邮件")
+                };
+                if desktop
+                    .toast(ui.waker(), &account.id, &account.label, &body)
+                    .is_err()
+                {
+                    worker.status = "系统通知不可用";
+                }
             }
         }
+        self.status = if self.accounts.len() == 1 {
+            self.workers[&self.accounts[0].id].status
+        } else {
+            "全部账户"
+        };
         Ok(reload)
     }
 }
@@ -278,12 +273,18 @@ impl Posta {
         {
             match wizard.show(ui, &self.art, &live.store) {
                 Some(Outcome::Close) => live.wizard = None,
-                Some(Outcome::Ready(secret)) => match Account::load(&live.store) {
+                Some(Outcome::Ready(id, secret)) => match Account::load(&live.store) {
                     Ok(accounts) => {
                         live.accounts = accounts;
-                        live.secret = Some(secret);
+                        if let Some(account) = live.accounts.iter().find(|p| p.id == id) {
+                            let mut worker = Worker::new(account);
+                            worker.secret = Some(secret);
+                            worker.refresh();
+                            live.workers.insert(id, worker);
+                        }
                         live.wizard = None;
-                        live.refresh();
+                        live.next_check = 0;
+                        live.loaded = None;
                         if let Ok(index) = live.inbox() {
                             self.inbox = Some(index);
                         }
@@ -295,7 +296,7 @@ impl Posta {
             return true;
         }
         let inbox = self.inbox.as_mut().unwrap();
-        match live.poll(ui) {
+        match live.poll(ui, self.desktop.as_mut()) {
             Ok(true) => match live.inbox() {
                 Ok(mut next) => {
                     let key = inbox.key();
@@ -326,7 +327,11 @@ impl Posta {
             && live.queue.is_none()
             && (self.reading || ui.window_size().0 >= 760.)
         {
-            live.read(inbox.key(), ui);
+            live.read(
+                inbox.key(),
+                inbox.selected.map(|id| inbox.headers[id].account),
+                ui,
+            );
         }
         false
     }

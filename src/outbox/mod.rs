@@ -25,6 +25,7 @@ pub enum Error {
     OAuth,
     Vault,
     Proxy,
+    Uidl,
     Rejected,
     TooLarge,
     Conflict,
@@ -33,6 +34,7 @@ pub enum Error {
 impl Error {
     pub fn message(self) -> &'static str {
         match self {
+            Self::Uidl => "此服务器缺少有效 UIDL，无法自动增量收取，请切换到 IMAP",
             Self::Auth => "认证失败，请核对用户名和授权码，确认已开启邮箱服务",
             Self::Tls => "无法建立安全连接，请核对加密方式、主机名和证书",
             Self::Network => "无法连接，请检查网络、服务器地址和端口",
@@ -256,6 +258,9 @@ impl Store {
             );
             CREATE INDEX IF NOT EXISTS recent ON messages(account,folder,stamp DESC);
             CREATE TABLE IF NOT EXISTS folders(account TEXT, name TEXT, validity INTEGER, PRIMARY KEY(account,name));
+            CREATE TABLE IF NOT EXISTS pop_ids(
+                id INTEGER PRIMARY KEY, account TEXT NOT NULL, uidl TEXT NOT NULL, UNIQUE(account,uidl)
+            );
             CREATE TABLE IF NOT EXISTS letters(
                 id TEXT PRIMARY KEY, account TEXT NOT NULL, content TEXT NOT NULL,
                 wire BLOB, updated INTEGER NOT NULL, hold_until INTEGER,

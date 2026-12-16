@@ -141,29 +141,59 @@ impl Posta {
                         ui.sidebar_item(&mut inbox.folder, Folder::Account(i), name)
                             .icon(I::Mail)
                             .badge(inbox.unread[i]);
+                        if let Some(live) = &mut self.live {
+                            let profile = &mut live.accounts[i];
+                            ui.row().w_fill().items_center().gap(3).children(|ui| {
+                                let status = if !profile.can_send {
+                                    "发信待配置"
+                                } else {
+                                    live.workers
+                                        .get(&profile.id)
+                                        .map(|w| w.status)
+                                        .unwrap_or("本地邮件")
+                                };
+                                ui.text(status).text_sm().muted().truncate().w_fill();
+                                if action(
+                                    ui,
+                                    if profile.paused { I::Refresh } else { I::Pause },
+                                    if profile.paused { "恢复" } else { "暂停" },
+                                ) {
+                                    profile.paused = !profile.paused;
+                                    if let Err(e) = profile.update(&live.store) {
+                                        profile.paused = !profile.paused;
+                                        self.message = Some(e.message());
+                                    } else if let Some(worker) = live.workers.get_mut(&profile.id) {
+                                        worker.refresh();
+                                    }
+                                }
+                                if action(ui, I::Edit, "账户设置") {
+                                    if let Some(editor) = &mut self.editor
+                                        && !editor.save(&mut live.store)
+                                    {
+                                        return;
+                                    }
+                                    self.local = None;
+                                    live.wizard = Some(Wizard::new(Some(profile)));
+                                    ui.close_dialog("nav");
+                                }
+                            });
+                            for (j, (owner, folder)) in inbox.folders.iter().enumerate() {
+                                if *owner == profile.id {
+                                    ui.sidebar_item(&mut inbox.folder, Folder::Server(j), folder)
+                                        .icon(I::FolderOpen);
+                                }
+                            }
+                        }
                     }
                     if let Some(live) = &mut self.live {
-                        for (i, (_, name)) in inbox.folders.iter().enumerate() {
-                            ui.sidebar_item(&mut inbox.folder, Folder::Server(i), name)
-                                .icon(I::FolderOpen);
-                        }
-                        if ui
-                            .button(if live.accounts.first().is_some_and(|p| !p.can_send) {
-                                "发信待配置"
-                            } else {
-                                "账户设置"
-                            })
-                            .ghost()
-                            .w_fill()
-                            .clicked()
-                        {
+                        if ui.button("添加邮箱").ghost().w_fill().clicked() {
                             if let Some(editor) = &mut self.editor
                                 && !editor.save(&mut live.store)
                             {
                                 return;
                             }
                             self.local = None;
-                            live.wizard = Some(Wizard::new(live.accounts.first()));
+                            live.wizard = Some(Wizard::new(None));
                             ui.close_dialog("nav");
                         }
                     } else {
@@ -590,7 +620,10 @@ impl Posta {
         match command {
             Some(Command::Back) => self.back(),
             Some(Command::Reply | Command::ReplyAll | Command::Forward) => {
-                let profile = self.live.as_ref().and_then(|l| l.accounts.first());
+                let profile = self
+                    .live
+                    .as_ref()
+                    .and_then(|l| origin.and_then(|o| l.accounts.get(o.1)));
                 let mut editor = Editor::reply(
                     mail,
                     profile,
