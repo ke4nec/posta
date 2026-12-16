@@ -184,6 +184,17 @@ impl Posta {
         });
     }
 
+    fn back_to_list(&mut self) {
+        if self.reading
+            && let Some(inbox) = &self.inbox
+        {
+            self.focus_row = inbox
+                .selected
+                .and_then(|id| inbox.visible.iter().position(|&row| row == id));
+        }
+        self.back();
+    }
+
     fn back(&mut self) {
         self.loading = None;
         self.local = None;
@@ -372,7 +383,11 @@ impl Posta {
             self.back();
         }
         if ui.key_pressed(Key::Escape) && !ui.is_dialog_open("nav") && !self.reader.dismiss() {
-            self.back();
+            if ui.window_size().0 < 760.0 {
+                self.back_to_list();
+            } else {
+                self.back();
+            }
         }
         if ui.key_pressed(Key::F5) && self.inbox.is_some() {
             self.toggle_sync(ui);

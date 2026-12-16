@@ -81,6 +81,80 @@ fn typing_and_attachment_survive_collapse_and_theme_change() {
 }
 
 #[test]
+fn narrow_back_restores_the_filtered_row_scroll_and_keyboard_focus() {
+    let mut h = window(759);
+    h.settle();
+    h.click(Role::Button, zh::SHOW_NAV);
+    h.settle();
+    assert!(h.find(Role::Button, zh::NEW).is_some());
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::TextInput, zh::SEARCH);
+    h.type_text("骑行");
+    h.settle();
+    let inbox = h.app.inbox.as_mut().unwrap();
+    inbox.filter = inbox::Filter::Unread;
+    inbox.refresh();
+    h.settle();
+    assert!(h.app.inbox.as_ref().unwrap().visible.len() > 20);
+    h.scroll_at((330., 397.), 0., 728.);
+    h.settle();
+    let top = h.app.top;
+    assert!(top.0 > 0);
+    h.click_at((320., 397.));
+    h.settle();
+    assert!(h.app.reading);
+    let selected = h.app.inbox.as_ref().unwrap().selected.unwrap();
+    h.click(Role::Button, zh::BACK);
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert!(!h.app.reading);
+    assert_eq!(inbox.query, "骑行");
+    assert!(inbox.filter == inbox::Filter::Unread);
+    assert_eq!(inbox.selected, Some(selected));
+    assert_eq!(h.app.top.0, top.0);
+    assert!((h.app.top.1 - top.1).abs() < 1.);
+    let position = inbox
+        .visible
+        .iter()
+        .position(|item| *item == selected)
+        .unwrap();
+    let next = inbox.visible[position + 1];
+    h.key(Key::Down);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().selected, Some(next));
+    h.key(Key::Enter);
+    h.settle();
+    assert!(h.app.reading);
+    h.move_to((355., 399.));
+    h.settle();
+    capture(&h, "narrow-keyboard-reader");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!h.app.reading, "Escape failed to return to the list");
+    h.key(Key::Up);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().selected, Some(selected));
+    h.key(Key::Enter);
+    h.settle();
+    h.shortcut(Shortcut::command('k'));
+    h.settle();
+    assert!(!h.app.reading, "Ctrl+K failed to return to the list");
+    assert!(h.app.search_editing);
+    h.resize(760, 720);
+    h.settle();
+    assert!(h.find(Role::Button, zh::SHOW_NAV).is_some());
+    assert!(h.find(Role::Button, zh::BACK).is_none());
+    h.resize(1079, 720);
+    h.settle();
+    assert!(h.find(Role::Button, zh::SHOW_NAV).is_some());
+    h.resize(1080, 720);
+    h.settle();
+    assert!(h.find(Role::Button, zh::SHOW_NAV).is_none());
+    assert_eq!(h.app.inbox.as_ref().unwrap().selected, Some(selected));
+}
+
+#[test]
 fn find_tracks_the_visible_alternative_and_clears_when_switching() {
     let raw=b"From: a@example.org\r\nSubject: hi\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nplain\r\n--x\r\nContent-Type: text/html\r\n\r\n<p>unique <b>unique</b></p>\r\n--x--\r\n";
     let mut h = window(1280);

@@ -990,7 +990,7 @@ impl Posta {
                     ui.request_repaint();
                 }
                 if narrow && ui.button(zh::BACK).clicked() {
-                    self.back();
+                    self.back_to_list();
                 }
             });
             return;
@@ -1089,6 +1089,7 @@ impl Posta {
                     ui.request_repaint();
                 }
             }
+            Some(Command::Back) if narrow => self.back_to_list(),
             Some(Command::Back) => self.back(),
             Some(Command::Reply | Command::ReplyAll | Command::Forward) => {
                 let profile = self
