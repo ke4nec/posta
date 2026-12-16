@@ -1,6 +1,8 @@
 use super::*;
 use cpui_test::{Harness, Role, Setup};
 
+mod acceptance;
+
 fn window(width: u32) -> Harness<Posta> {
     let setup = Setup::new()
         .size(width, 800)

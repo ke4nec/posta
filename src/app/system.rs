@@ -54,6 +54,7 @@ impl Posta {
             self.preferences.message = e.message().into();
             return;
         }
+        live.discard_snapshot();
         live.workers.remove(&id);
         if let Some(desktop) = &self.desktop {
             desktop.remove_toast(&id);

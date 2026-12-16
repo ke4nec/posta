@@ -23,7 +23,9 @@ use std::{
 pub(super) struct Live {
     pub store: Store,
     pub root: PathBuf,
-    indexing: Option<Receiver<Result<()>>>,
+    indexing: Option<Receiver<Result<bool>>>,
+    background: Option<Receiver<Result<Vec<crate::sync::Record>>>>,
+    pub(super) sync_changed: bool,
     pub accounts: Vec<Account>,
     pub wizard: Option<Wizard>,
     pub workers: HashMap<String, Worker>,
@@ -56,10 +58,16 @@ impl Live {
         let (tx, rx) = mpsc::channel();
         let dir = root.clone();
         thread::spawn(move || {
-            let _ = tx.send(Store::open(&dir).and_then(|db| db.reindex(None)));
+            let _ = tx.send(Store::open(&dir).and_then(|db| {
+                let before = db.0.total_changes();
+                db.reindex(None)?;
+                Ok(db.0.total_changes() != before)
+            }));
         });
         Ok(Self {
             indexing: Some(rx),
+            background: None,
+            sync_changed: false,
             store,
             root,
             accounts,
@@ -82,13 +90,58 @@ impl Live {
     }
 
     pub(super) fn inbox(&self) -> Result<Inbox> {
+        self.with_records(self.store.index()?)
+    }
+
+    // Coalesce network updates while one snapshot is loading. Local actions take priority.
+    pub(super) fn discard_snapshot(&mut self) {
+        self.background = None;
+        self.sync_changed = false;
+    }
+
+    fn next_inbox(&mut self, local_change: bool, waker: cpui::Waker) -> Result<Option<Inbox>> {
+        if local_change {
+            self.discard_snapshot();
+            return self.inbox().map(Some);
+        }
+        let mut next = None;
+        if let Some(rx) = &self.background {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.background = None;
+                    next = Some(self.with_records(result?)?);
+                }
+                Err(mpsc::TryRecvError::Empty) => return Ok(None),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.background = None;
+                    return Err(Error::Storage);
+                }
+            }
+        }
+        if std::mem::take(&mut self.sync_changed) {
+            let (tx, rx) = mpsc::channel();
+            self.background = Some(rx);
+            let root = self.root.clone();
+            thread::spawn(move || {
+                if tx
+                    .send(Store::open(&root).and_then(|db| db.index()))
+                    .is_ok()
+                {
+                    waker.wake();
+                }
+            });
+        }
+        Ok(next)
+    }
+
+    fn with_records(&self, records: Vec<crate::sync::Record>) -> Result<Inbox> {
         let folders = self
             .store
             .folders()?
             .into_iter()
             .map(|(id, name)| (id, decode_folder(&name)))
             .collect();
-        let mut inbox = Inbox::live(&self.accounts, self.store.index()?, folders);
+        let mut inbox = Inbox::live(&self.accounts, records, folders);
         inbox
             .library
             .load(&self.store, &self.accounts, &inbox.folders)?;
@@ -194,8 +247,7 @@ impl Live {
             && let Ok(result) = rx.try_recv()
         {
             self.indexing = None;
-            result?;
-            reload = true;
+            self.sync_changed |= result?;
         }
         let stamp = now();
         if stamp < self.next_check && self.next_check <= stamp + 1 {
@@ -217,7 +269,7 @@ impl Live {
                 .or_insert_with(|| Worker::new(account));
             let before = worker.high_water;
             if worker.poll(&self.root, account, &self.store, self.exit)? {
-                reload = true;
+                self.sync_changed = true;
                 let (validity,latest):(i64,i64)=self.store.0.query_row(
                     "SELECT coalesce(max(f.validity),0),coalesce(max(m.uid),0) FROM folders f
                      LEFT JOIN messages m ON m.folder=f.name AND m.account=f.account AND m.validity=f.validity
@@ -317,6 +369,7 @@ impl Posta {
                 Some(Outcome::Close) => live.wizard = None,
                 Some(Outcome::Ready(id, secret)) => match Account::load(&live.store) {
                     Ok(accounts) => {
+                        live.discard_snapshot();
                         live.accounts = accounts;
                         if let Some(account) = live.accounts.iter().find(|p| p.id == id) {
                             let mut worker = Worker::new(account);
@@ -339,62 +392,62 @@ impl Posta {
         }
         let inbox = self.inbox.as_mut().unwrap();
         ui.request_repaint_after(Duration::from_millis(450));
-        match live.poll(ui.waker(), self.desktop.as_mut(), self.settings.notify) {
-            Ok(true) => match live.inbox() {
-                Ok(mut next) => {
-                    let key = inbox.key();
-                    next.folder = match inbox.folder {
-                        super::inbox::Folder::Server(i) => inbox
-                            .folders
-                            .get(i)
-                            .and_then(|f| next.folders.iter().position(|v| v == f))
-                            .map(super::inbox::Folder::Server)
-                            .unwrap_or_default(),
-                        folder => folder,
-                    };
-                    next.query = std::mem::take(&mut inbox.query);
-                    next.filter = inbox.filter;
-                    next.library = std::mem::take(&mut inbox.library);
-                    if !next.library.criteria.keyword.is_empty()
-                        || !next.library.criteria.body.is_empty()
-                    {
-                        let previous: std::collections::HashMap<_, _> = inbox
-                            .records
-                            .iter_mut()
-                            .filter(|r| r.body_hit || r.body_field_hit)
-                            .map(|r| {
-                                (
-                                    r.key,
-                                    (r.body_hit, r.body_field_hit, std::mem::take(&mut r.snippet)),
-                                )
-                            })
-                            .collect();
-                        for r in &mut next.records {
-                            if let Some((keyword, field, snippet)) = previous.get(&r.key)
-                                && r.cached
-                            {
-                                r.body_hit = *keyword;
-                                r.body_field_hit = *field;
-                                r.snippet.clone_from(snippet);
-                            }
+        let update = live
+            .poll(ui.waker(), self.desktop.as_mut(), self.settings.notify)
+            .and_then(|local| live.next_inbox(local, ui.waker()));
+        match update {
+            Ok(Some(mut next)) => {
+                let key = inbox.key();
+                next.folder = match inbox.folder {
+                    super::inbox::Folder::Server(i) => inbox
+                        .folders
+                        .get(i)
+                        .and_then(|f| next.folders.iter().position(|v| v == f))
+                        .map(super::inbox::Folder::Server)
+                        .unwrap_or_default(),
+                    folder => folder,
+                };
+                next.query = std::mem::take(&mut inbox.query);
+                next.filter = inbox.filter;
+                next.library = std::mem::take(&mut inbox.library);
+                if !next.library.criteria.keyword.is_empty()
+                    || !next.library.criteria.body.is_empty()
+                {
+                    let previous: std::collections::HashMap<_, _> = inbox
+                        .records
+                        .iter_mut()
+                        .filter(|r| r.body_hit || r.body_field_hit)
+                        .map(|r| {
+                            (
+                                r.key,
+                                (r.body_hit, r.body_field_hit, std::mem::take(&mut r.snippet)),
+                            )
+                        })
+                        .collect();
+                    for r in &mut next.records {
+                        if let Some((keyword, field, snippet)) = previous.get(&r.key)
+                            && r.cached
+                        {
+                            r.body_hit = *keyword;
+                            r.body_field_hit = *field;
+                            r.snippet.clone_from(snippet);
                         }
                     }
-                    if let Err(e) = next
-                        .library
-                        .load(&live.store, &live.accounts, &next.folders)
-                    {
-                        self.message = Some(e.message());
-                    }
-                    next.selected = next
-                        .headers
-                        .iter()
-                        .position(|h| Some(next.records[h.sample].key) == key);
-                    next.refresh();
-                    *inbox = next;
                 }
-                Err(e) => self.message = Some(e.message()),
-            },
-            Ok(false) => {}
+                if let Err(e) = next
+                    .library
+                    .load(&live.store, &live.accounts, &next.folders)
+                {
+                    self.message = Some(e.message());
+                }
+                next.selected = next
+                    .headers
+                    .iter()
+                    .position(|h| Some(next.records[h.sample].key) == key);
+                next.refresh();
+                *inbox = next;
+            }
+            Ok(None) => {}
             Err(e) => self.message = Some(e.message()),
         }
         if self.local.is_none()

@@ -291,18 +291,39 @@ impl Criteria {
     }
     pub fn matching(&self, r: &Record, month: &str, group: &HashSet<i64>) -> bool {
         let flag = |mode: i32, v: bool| mode == 0 || (mode == 1) == v;
-        let contains =
-            |s: &str, q: &str| q.is_empty() || s.to_lowercase().contains(&q.to_lowercase());
+        let contains = |s: &str, q: &str| {
+            if q.is_empty() {
+                return true;
+            }
+            if s.is_empty() {
+                return false;
+            }
+            if q.chars()
+                .all(|c| matches!(c,'\u{3400}'..='\u{9fff}'|'0'..='9'))
+            {
+                return s.contains(q);
+            }
+            if s.is_ascii() && q.is_ascii() {
+                return s
+                    .as_bytes()
+                    .windows(q.len())
+                    .any(|part| part.eq_ignore_ascii_case(q.as_bytes()));
+            }
+            s.to_lowercase().contains(&q.to_lowercase())
+        };
         let contact = |s: &str| {
             s.split(',')
                 .any(|a| a.trim().eq_ignore_ascii_case(self.contact.trim()))
         };
         if (!self.include_deleted && (r.trash || r.junk))
             || (!self.accounts.is_empty() && !self.accounts.contains(&r.account))
-            || self
-                .folder
-                .as_ref()
-                .is_some_and(|f| f != &crate::sync::decode_folder(&r.folder))
+            || self.folder.as_ref().is_some_and(|f| {
+                if r.folder.contains('&') {
+                    f != &crate::sync::decode_folder(&r.folder)
+                } else {
+                    f != &r.folder
+                }
+            })
             || !flag(self.read, !r.unread)
             || !flag(self.star, r.starred)
             || !flag(self.attachment, r.attachment)

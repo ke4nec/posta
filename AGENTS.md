@@ -21,7 +21,7 @@ Use Windows 10/11 x64, Rust 1.97.1 (stable MSVC, rustfmt and clippy), Visual Stu
 - `cargo test --locked mail::tests` runs the parser subset (0.35 s warm).
 - `cargo test --locked` runs the quick regression suite (5.21 s build and 0.66 s tests after edits).
 - `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` check source quality.
-- `cargo test --locked --release -- --include-ignored --nocapture --test-threads=1` also measures scrolling, renders UI samples in target and exercises a session-only synthetic Windows credential that the test deletes.
+- `cargo test --locked --release -- --include-ignored --nocapture --test-threads=1` runs the full Release suite including the two 60-second scrolling runs and 30-sample mailbox timings, renders UI samples in target and exercises a session-only synthetic Windows credential that the test deletes.
 
 ## Coding Style and Naming
 

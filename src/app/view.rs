@@ -382,7 +382,12 @@ impl Posta {
                                         }
                                     }
                                 }
-                                inbox.refresh();
+                                if self.live.is_some() {
+                                    // The library updates body matches and filters this frame.
+                                    inbox.library.criteria.keyword.clone_from(&inbox.query);
+                                } else {
+                                    inbox.refresh();
+                                }
                                 self.jump = Some(0);
                                 self.reading = false;
                                 self.local = None;
