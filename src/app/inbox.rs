@@ -62,14 +62,10 @@ pub struct Inbox {
 
 impl Inbox {
     pub fn sample() -> Self {
-        let mut samples: Vec<_> = SAMPLES
+        let samples: Vec<_> = SAMPLES
             .iter()
             .map(|bytes| mail::parse(bytes).expect("bundled EML"))
             .collect();
-        let lake = cpui::Bitmap::from_png(include_bytes!("../../assets/lake.png"))
-            .expect("design illustration");
-        samples[0].images.insert("lake".to_owned(), lake);
-        samples[0].attachments.push(zh::ROUTE.into());
         let headers = Self::generate(0..100_000);
         let mut unread = [0; 3];
         for h in &headers {

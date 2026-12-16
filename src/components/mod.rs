@@ -1,6 +1,8 @@
 pub mod editor;
 pub mod reader;
+mod remote;
 pub mod row;
+pub mod transfer;
 
 use crate::{platform, zh};
 use cpui::{Bitmap, Color, IconName, Motion, Theme, Ui};

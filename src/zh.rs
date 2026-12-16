@@ -1,3 +1,5 @@
+pub const FOLLOW_SYSTEM: &str = "跟随系统主题";
+pub const SETTINGS_FAILED: &str = "无法读写窗口设置，本次更改将仅在当前窗口生效。";
 pub const BAD_MAIL: &str = "无法识别邮件，请选择有效的 EML 文件。";
 pub const READ_FAILED: &str = "读取邮件失败，请检查文件是否可用。";
 pub const ATTACHMENT: &str = "附件";
@@ -81,4 +83,28 @@ pub const SAMPLE_PREVIEW: [&str; 7] = [
     "路线与集合地点已确认，记得准备好防风外套。",
     "本次登录验证码五分钟内有效。",
 ];
-pub const ROUTE: &str = "环湖骑行路线.pdf";
+pub const NESTED: &str = "附加邮件.eml";
+pub const SAVE: &str = "另存为";
+pub const SAVE_ALL: &str = "全部另存为";
+pub const SAVED: &str = "保存完成";
+pub const SAVE_FAILED: &str = "保存失败，请选择支持来源标记的可写目录。";
+pub const SAVING: &str = "正在保存…";
+pub const OPEN_FILE: &str = "打开附件";
+pub const RISK: &str = "此附件仅可另存为";
+pub const DISGUISED: &str = "已移除文件名中的文字方向控制符";
+pub const EXPORT: &str = "另存为 EML";
+pub const MORE: &str = "更多";
+pub const RAW: &str = "查看邮件源码";
+pub const CC: &str = "抄送";
+pub const REPLY_TO: &str = "回复至";
+pub const WARNING: &str = "请核对发件人和实际回复地址";
+pub const LOAD_IMAGES: &str = "本次加载";
+pub const IMAGE_FAILED: &str = "图片加载失败";
+pub const FIND: &str = "在邮件中查找";
+pub const PREVIOUS: &str = "上一处";
+pub const NEXT: &str = "下一处";
+pub const ZOOM_IN: &str = "放大正文";
+pub const ZOOM_OUT: &str = "缩小正文";
+pub const CANCELED: &str = "已取消";
+pub const FAILED_OPEN: &str = "无法打开附件";
+pub const FOLDER: &str = "选择保存目录";

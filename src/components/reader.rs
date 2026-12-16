@@ -1,4 +1,5 @@
-use super::{Artwork, Palette, account, action, rule};
+use super::{Artwork, Palette, account, action, remote::RemoteImages, rule};
+use crate::mail::attachment::Attachment;
 use crate::{
     mail::{
         Letter,
@@ -12,6 +13,14 @@ use url::Url;
 #[derive(Default)]
 pub struct Reader {
     details: bool,
+    raw: bool,
+    find_visible: bool,
+    focus_find: bool,
+    query: String,
+    hit: usize,
+    jump_to_hit: bool,
+    pub zoom: i32,
+    remote: RemoteImages,
     quoted: bool,
     plain: bool,
     destination: Option<Url>,
@@ -22,9 +31,165 @@ pub enum Command {
     Reply,
     Forward,
     Visit(Url),
+    Save(Vec<Attachment>),
+    Open(Attachment),
+}
+
+fn readable(rgb: u32, theme: cpui::Theme) -> cpui::Color {
+    let luminance = |color: cpui::Color| {
+        let linear = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        linear(color.r) * 0.2126 + linear(color.g) * 0.7152 + linear(color.b) * 0.0722
+    };
+    let color = cpui::Color::hex(rgb);
+    let a = luminance(color);
+    let b = luminance(theme.background);
+    if (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5 {
+        color
+    } else {
+        theme.foreground
+    }
+}
+
+fn data_table(ui: &mut Ui<'_>, rows: &[Vec<String>], scale: f32) {
+    let columns: Vec<_> = rows[0]
+        .iter()
+        .map(|name| cpui::TableColumn::new(name).w(148.0 * scale))
+        .collect();
+    let width = columns.len() as f32 * 148.0 * scale;
+    let height = (rows.len().min(8) + 1) as f32 * 38.0 * scale;
+    ui.scroll().w_fill().h(height).both_axes().children(|ui| {
+        ui.column().w(width).children(|ui| {
+            ui.table(&columns, rows.len() - 1)
+                .h(height - 12.0)
+                .row_height(36.0 * scale)
+                .show(|row, index| {
+                    for value in &rows[index + 1] {
+                        row.cell(|ui| {
+                            ui.text(value)
+                                .text_size(14.0 * scale)
+                                .selectable()
+                                .tooltip(value);
+                        });
+                    }
+                });
+        });
+    });
 }
 
 impl Reader {
+    pub fn new(zoom: i32) -> Self {
+        Self {
+            zoom,
+            ..Self::default()
+        }
+    }
+
+    pub fn find(&mut self) {
+        self.focus_find = true;
+        self.find_visible = true;
+        self.jump_to_hit = true;
+        self.raw = false;
+    }
+
+    pub fn dismiss(&mut self) -> bool {
+        if self.destination.take().is_some() {
+            return true;
+        }
+        if self.find_visible {
+            self.find_visible = false;
+            return true;
+        }
+        if self.raw {
+            self.raw = false;
+            return true;
+        }
+        false
+    }
+
+    fn find_bar(&mut self, ui: &mut Ui<'_>, content: &str) {
+        ui.row()
+            .w_fill()
+            .px(12)
+            .gap(4)
+            .items_center()
+            .children(|ui| {
+                let input = ui
+                    .text_input(&mut self.query)
+                    .placeholder(zh::FIND)
+                    .aria_label(zh::FIND)
+                    .icon(IconName::Search)
+                    .w_fill()
+                    .response();
+                if self.focus_find {
+                    ui.focus(&input);
+                    self.focus_find = false;
+                }
+                if input.changed() {
+                    self.hit = 0;
+                    self.jump_to_hit = true;
+                }
+                let count = if self.query.is_empty() {
+                    0
+                } else {
+                    content.matches(&self.query).count()
+                };
+                ui.text(format_args!(
+                    "{} / {}",
+                    if count > 0 { self.hit + 1 } else { 0 },
+                    count
+                ))
+                .text_sm()
+                .muted();
+                if action(ui, IconName::ChevronUp, zh::PREVIOUS) && count > 0 {
+                    self.hit = (self.hit + count - 1) % count;
+                    self.jump_to_hit = true;
+                }
+                if (action(ui, IconName::ChevronDown, zh::NEXT) || input.submitted()) && count > 0 {
+                    self.hit = (self.hit + 1) % count;
+                    self.jump_to_hit = true;
+                }
+                if action(ui, IconName::Close, zh::CLOSE) {
+                    self.find_visible = false;
+                }
+            });
+    }
+
+    fn matches(&self, ui: &mut Ui<'_>, text: &str, size: f32) {
+        let current = ui.theme();
+        let mut number = 0;
+        for line in text.lines() {
+            let first = number;
+            let response = ui
+                .rich_text::<()>(|rich| {
+                    let mut last = 0;
+                    for (offset, part) in line.match_indices(&self.query) {
+                        rich.text(&line[last..offset]);
+                        let selected = number == self.hit;
+                        rich.text(part)
+                            .bg(cpui::Color::hex(if selected { 0xffc65c } else { 0xfff1a6 }))
+                            .text_color(cpui::Color::hex(0x513a0d));
+                        number += 1;
+                        last = offset + part.len();
+                    }
+                    rich.text(&line[last..]).text_color(current.foreground);
+                })
+                .w_fill()
+                .text_size(size)
+                .line_height(size * 1.82)
+                .selectable()
+                .response();
+            if self.jump_to_hit && (first..number).contains(&self.hit) {
+                ui.scroll_into_view(&response);
+            }
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
@@ -33,7 +198,9 @@ impl Reader {
         origin: Option<(usize, usize)>,
         narrow: bool,
     ) -> Option<Command> {
+        self.remote.update(ui);
         let mut command = None;
+        let scale = 1.0 + self.zoom as f32 / 10.0;
         let width = ui.available_width();
         let tight = width < 560.0;
         let theme = ui.theme();
@@ -72,10 +239,52 @@ impl Reader {
                     IconName::Text,
                     if self.plain { zh::RICH } else { zh::SOURCE },
                 ) {
+                    self.raw = false;
                     self.plain = !self.plain;
+                    self.hit = 0;
                 }
+                let more = ui
+                    .button(zh::MORE)
+                    .ghost()
+                    .icon(IconName::More)
+                    .icon_only()
+                    .tooltip(zh::MORE)
+                    .response();
+                ui.dropdown_menu(&more).children(|ui| {
+                    if ui.menu_item(zh::FIND).clicked() {
+                        self.find();
+                    }
+                    if ui.menu_item(zh::RAW).clicked() {
+                        self.raw = !self.raw;
+                        self.find_visible = false;
+                    }
+                    if ui.menu_item(zh::EXPORT).clicked() {
+                        command = Some(Command::Save(vec![Attachment::new(
+                            &format!("{}.eml", mail.subject),
+                            mail.raw.clone(),
+                        )]));
+                    }
+                    if ui.menu_item(zh::ZOOM_IN).disabled(self.zoom >= 6).clicked() {
+                        self.zoom += 1;
+                    }
+                    if ui
+                        .menu_item(zh::ZOOM_OUT)
+                        .disabled(self.zoom <= -2)
+                        .clicked()
+                    {
+                        self.zoom -= 1;
+                    }
+                });
             });
         rule(ui);
+        let content = if self.plain {
+            &mail.plain
+        } else {
+            &mail.html_text
+        };
+        if self.find_visible {
+            self.find_bar(ui, content);
+        }
         if let Some(url) = self.destination.clone() {
             ui.column().w_fill().p(12).bg(palette.tint).children(|ui| {
                 ui.text(url.as_str()).w_fill().selectable();
@@ -155,6 +364,23 @@ impl Reader {
                                     self.details = !self.details;
                                 }
                                 if self.details {
+                                    for (label, value) in [
+                                        (zh::FROM, &mail.address),
+                                        (zh::TO, &mail.recipient),
+                                        (zh::CC, &mail.cc),
+                                        (zh::REPLY_TO, &mail.reply_to),
+                                    ] {
+                                        if !value.is_empty()
+                                            && (label != zh::REPLY_TO
+                                                || !value.eq_ignore_ascii_case(&mail.address))
+                                        {
+                                            ui.text(format_args!("{label}  {value}"))
+                                                .w_fill()
+                                                .text_size(12.5)
+                                                .line_height(20)
+                                                .selectable();
+                                        }
+                                    }
                                     ui.text(&mail.date).w_fill().muted().text_sm().selectable();
                                 }
                             });
@@ -164,11 +390,41 @@ impl Reader {
                             }
                         });
                     rule(ui);
+                    if mail.suspicious_sender {
+                        ui.column()
+                            .w_fill()
+                            .p(10)
+                            .rounded_md()
+                            .bg(theme.muted)
+                            .children(|ui| {
+                                ui.text(zh::WARNING)
+                                    .text_color(theme.danger)
+                                    .font_semibold();
+                                ui.text(&mail.address).w_fill().selectable();
+                                if !mail.reply_to.is_empty() {
+                                    ui.text(format_args!("{}  {}", zh::REPLY_TO, mail.reply_to))
+                                        .w_fill()
+                                        .selectable();
+                                }
+                            });
+                    }
                     ui.column().pt(18).w_fill().gap(13).children(|ui| {
+                        if self.raw {
+                            ui.text(String::from_utf8_lossy(&mail.raw))
+                                .w_fill()
+                                .mono()
+                                .selectable();
+                            return;
+                        }
+                        if self.find_visible && !self.query.is_empty() {
+                            self.matches(ui, content, 16.0 * scale);
+                            self.jump_to_hit = false;
+                            return;
+                        }
                         if self.plain {
                             ui.text(&mail.plain)
-                                .text_size(16)
-                                .line_height(29)
+                                .text_size(16.0 * scale)
+                                .line_height(29.12 * scale)
                                 .w_fill()
                                 .selectable();
                             return;
@@ -191,6 +447,7 @@ impl Reader {
                                 }
                             }
                             match &paragraph.block {
+                                Block::Table(rows) => data_table(ui, rows, scale),
                                 Block::Text { heading, runs } => {
                                     let size = match heading {
                                         0 => 16,
@@ -212,6 +469,12 @@ impl Reader {
                                                         } else {
                                                             rich.text(&run.text)
                                                         };
+                                                        if run.style.link.is_none()
+                                                            && let Some(rgb) = run.style.color
+                                                        {
+                                                            span = span
+                                                                .text_color(readable(rgb, theme));
+                                                        }
                                                         if run.style.bold {
                                                             span = span.font_bold();
                                                         }
@@ -223,8 +486,8 @@ impl Reader {
                                                         }
                                                     }
                                                 })
-                                                .text_size(size)
-                                                .line_height(29)
+                                                .text_size(size as f32 * scale)
+                                                .line_height(29.12 * scale)
                                                 .w_fill()
                                                 .selectable()
                                                 .key_with_response();
@@ -257,6 +520,14 @@ impl Reader {
                                         }
                                     }
                                     Image::Remote(url) => {
+                                        if let Some(bitmap) = self.remote.loaded.get(url) {
+                                            let (w, h) = bitmap.size();
+                                            let display = ui.available_width().min(w as f32);
+                                            ui.image(bitmap)
+                                                .size(display, display * h as f32 / w as f32)
+                                                .alt(alt);
+                                            continue;
+                                        }
                                         ui.row()
                                             .w_fill()
                                             .rounded_md()
@@ -265,9 +536,23 @@ impl Reader {
                                             .gap(8)
                                             .children(|ui| {
                                                 ui.icon(IconName::Shield).size(17);
-                                                ui.text(format_args!("{} · {}", zh::REMOTE, alt))
+                                                let status = if self.remote.failed {
+                                                    zh::IMAGE_FAILED
+                                                } else {
+                                                    zh::REMOTE
+                                                };
+                                                ui.text(format_args!("{} · {}", status, alt))
                                                     .w_fill()
                                                     .tooltip(url.as_str());
+                                                if ui
+                                                    .button(zh::LOAD_IMAGES)
+                                                    .small()
+                                                    .ghost()
+                                                    .disabled(self.remote.pending())
+                                                    .clicked()
+                                                {
+                                                    self.remote.allow(&mail.document);
+                                                }
                                             });
                                     }
                                 },
@@ -277,7 +562,16 @@ impl Reader {
                     if !mail.attachments.is_empty() {
                         ui.column().w_fill().pt(22).gap(12).children(|ui| {
                             rule(ui);
-                            for name in &mail.attachments {
+                            if mail.attachments.len() > 1
+                                && ui
+                                    .button(zh::SAVE_ALL)
+                                    .ghost()
+                                    .icon(IconName::Download)
+                                    .clicked()
+                            {
+                                command = Some(Command::Save(mail.attachments.clone()));
+                            }
+                            for file in &mail.attachments {
                                 ui.row()
                                     .w_fill()
                                     .items_center()
@@ -289,7 +583,33 @@ impl Reader {
                                         ui.icon(IconName::FileText)
                                             .size(26)
                                             .text_color(theme.danger);
-                                        ui.text(name).w_fill().truncate().tooltip(name);
+                                        ui.column().w_fill().gap(2).children(|ui| {
+                                            ui.text(&file.name)
+                                                .w_fill()
+                                                .truncate()
+                                                .tooltip(&file.name);
+                                            ui.text(format_args!("{} B", file.data.len()))
+                                                .text_sm()
+                                                .muted();
+                                            if file.disguised {
+                                                ui.text(zh::DISGUISED)
+                                                    .text_sm()
+                                                    .text_color(theme.danger);
+                                            }
+                                            if !file.can_open() {
+                                                ui.text(zh::RISK)
+                                                    .text_sm()
+                                                    .text_color(theme.danger);
+                                            }
+                                        });
+                                        if file.can_open()
+                                            && action(ui, IconName::ExternalLink, zh::OPEN_FILE)
+                                        {
+                                            command = Some(Command::Open(file.clone()));
+                                        }
+                                        if action(ui, IconName::Download, zh::SAVE) {
+                                            command = Some(Command::Save(vec![file.clone()]));
+                                        }
                                     });
                             }
                         });

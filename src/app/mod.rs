@@ -40,6 +40,8 @@ pub fn options() -> Options {
 
 pub struct Posta {
     desktop: Option<Desktop>,
+    settings: crate::settings::Settings,
+    save_settings: bool,
     art: Artwork,
     inbox: Option<Inbox>,
     samples: Option<Receiver<Inbox>>,
@@ -47,6 +49,7 @@ pub struct Posta {
     loading: Option<Receiver<Result<Letter, &'static str>>>,
     local: Option<Letter>,
     reader: Reader,
+    transfers: crate::components::transfer::Transfers,
     editor: Option<Editor>,
     message: Option<&'static str>,
     compact: bool,
@@ -65,6 +68,8 @@ impl Default for Posta {
     fn default() -> Self {
         Self {
             desktop: None,
+            settings: Default::default(),
+            save_settings: false,
             art: Artwork::default(),
             inbox: None,
             samples: None,
@@ -72,6 +77,7 @@ impl Default for Posta {
             loading: None,
             local: None,
             reader: Reader::default(),
+            transfers: Default::default(),
             editor: None,
             message: None,
             compact: false,
@@ -89,15 +95,26 @@ impl Default for Posta {
 }
 
 impl Posta {
-    pub fn new(desktop: Desktop) -> Self {
+    pub fn new(desktop: Desktop, settings: std::io::Result<crate::settings::Settings>) -> Self {
+        let available = settings.is_ok();
+        let settings = settings.unwrap_or_default();
         Self {
             desktop: Some(desktop),
+            nav: settings.nav,
+            list: settings.list,
+            collapsed: settings.collapsed,
+            compact: settings.compact,
+            reader: Reader::new(settings.zoom),
+            settings,
+            message: (!available).then_some(zh::SETTINGS_FAILED),
+            save_settings: available,
             ..Self::default()
         }
     }
 
     fn load(&mut self, path: PathBuf) {
         let (tx, rx) = mpsc::channel();
+        self.reader = Reader::new(self.settings.zoom);
         self.loading = Some(rx);
         self.local = None;
         self.reading = true;
@@ -110,7 +127,7 @@ impl Posta {
     fn back(&mut self) {
         self.loading = None;
         self.local = None;
-        self.reader = Reader::default();
+        self.reader = Reader::new(self.settings.zoom);
         self.restore_list = self.reading;
         self.reading = false;
     }
@@ -169,7 +186,7 @@ impl Posta {
             match rx.try_recv() {
                 Ok(result) => {
                     self.loading = None;
-                    self.reader = Reader::default();
+                    self.reader = Reader::new(self.settings.zoom);
                     match result {
                         Ok(letter) => self.local = Some(letter),
                         Err(e) => {
@@ -204,13 +221,23 @@ impl Posta {
         if self.editor.as_ref().is_some_and(|e| !e.collapsed) {
             return;
         }
+        if ui.shortcut_pressed(Shortcut::command('f')) {
+            if self.local.is_some()
+                || (self.inbox.as_ref().and_then(Inbox::current).is_some()
+                    && (self.reading || ui.window_size().0 >= 760.0))
+            {
+                self.reader.find();
+            } else {
+                self.focus_search = true;
+            }
+        }
         if ui.shortcut_pressed(Shortcut::command('k'))
             || ui.shortcut_pressed(Shortcut::command('e'))
         {
             self.focus_search = true;
             self.back();
         }
-        if ui.key_pressed(Key::Escape) && !ui.is_dialog_open("nav") {
+        if ui.key_pressed(Key::Escape) && !ui.is_dialog_open("nav") && !self.reader.dismiss() {
             self.back();
         }
         if ui.key_pressed(Key::F5) && self.inbox.is_some() {
@@ -247,10 +274,25 @@ impl App for Posta {
             editor.discard = true;
             return false;
         }
+        if self.transfers.busy() {
+            self.message = Some(zh::SAVING);
+            return false;
+        }
+        if self.save_settings
+            && let Some(root) = platform::data_root()
+            && self.settings.save(&root).is_err()
+        {
+            self.save_settings = false;
+            self.message = Some(zh::SETTINGS_FAILED);
+            return false;
+        }
         true
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if let Some(result) = self.transfers.update(ui) {
+            self.message = Some(result);
+        }
         self.receive(ui);
         self.shortcuts(ui);
         if self.editor.as_ref().is_none_or(|e| e.collapsed)
@@ -263,6 +305,14 @@ impl App for Posta {
         }
         if self.inbox.is_some() {
             self.layout(ui);
+            if self.desktop.is_some() {
+                self.settings.track(ui);
+                self.settings.nav = self.nav;
+                self.settings.list = self.list;
+                self.settings.collapsed = self.collapsed;
+                self.settings.compact = self.compact;
+                self.settings.zoom = self.reader.zoom;
+            }
         } else {
             ui.column().fill().center().children(|ui| {
                 ui.text(zh::OPENING);

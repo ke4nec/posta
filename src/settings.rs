@@ -1,0 +1,150 @@
+use crate::platform;
+use cpui::{Appearance, Options, Ui};
+use serde::{Deserialize, Serialize};
+use std::{
+    io::{self, Write},
+    path::Path,
+};
+
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq)]
+pub enum Mode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Mode {
+    pub fn appearance(self) -> Appearance {
+        match self {
+            Self::System => Appearance::System,
+            Self::Light => Appearance::Light,
+            Self::Dark => Appearance::Dark,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    pub position: Option<(f32, f32)>,
+    pub size: (f32, f32),
+    pub maximized: bool,
+    pub nav: f32,
+    pub list: Option<f32>,
+    pub collapsed: bool,
+    pub compact: bool,
+    pub mode: Mode,
+    pub zoom: i32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            position: None,
+            size: (1280.0, 800.0),
+            maximized: false,
+            nav: 213.5,
+            list: None,
+            collapsed: false,
+            compact: false,
+            mode: Mode::System,
+            zoom: 0,
+        }
+    }
+}
+
+impl Settings {
+    pub fn load() -> io::Result<Self> {
+        let Some(root) = platform::data_root() else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
+        match std::fs::read(root.join("config").join("window.json")) {
+            Ok(bytes) => {
+                let mut s: Self = serde_json::from_slice(&bytes)?;
+                s.zoom = s.zoom.clamp(-2, 6);
+                s.nav = s.nav.clamp(180.0, 290.0);
+                s.list = s.list.map(|w| w.clamp(290.0, 510.0));
+                s.size.0 = s.size.0.clamp(480.0, 16384.0);
+                s.size.1 = s.size.1.clamp(600.0, 16384.0);
+                Ok(s)
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn save(&self, root: &Path) -> io::Result<()> {
+        let directory = root.join("config");
+        std::fs::create_dir_all(&directory)?;
+        let mut file = tempfile::NamedTempFile::new_in(&directory)?;
+        serde_json::to_writer(&mut file, self)?;
+        file.flush()?;
+        file.as_file().sync_all()?;
+        file.persist(directory.join("window.json"))?;
+        Ok(())
+    }
+
+    pub fn window(&self, options: Options) -> Options {
+        let options = options
+            .size(self.size.0, self.size.1)
+            .appearance(self.mode.appearance())
+            .maximized(self.maximized);
+        if let Some((x, y)) = self.position {
+            options.position(x, y)
+        } else {
+            options.centered()
+        }
+    }
+
+    pub fn track(&mut self, ui: &mut Ui<'_>) {
+        self.maximized = ui.window_maximized();
+        if !self.maximized
+            && let Some((x, y)) = ui.window_position()
+        {
+            let (w, h) = ui.window_size();
+            if w < 480.0 || h < 600.0 {
+                return;
+            }
+            let visible = ui.monitors().iter().any(|m| {
+                let r = m.work_area;
+                x + w > r.x + 64.0
+                    && x < r.x + r.w - 64.0
+                    && y >= r.y - 16.0
+                    && y < r.y + r.h - 36.0
+            });
+            if !visible && let Some(main) = ui.monitors().iter().find(|m| m.primary) {
+                let r = main.work_area;
+                let size = (w.min(r.w), h.min(r.h));
+                let position = (r.x + (r.w - size.0) / 2.0, r.y + (r.h - size.1) / 2.0);
+                ui.set_window_position(position.0, position.1);
+                ui.set_window_size(size.0, size.1);
+                self.position = Some(position);
+                self.size = size;
+            } else {
+                self.position = Some((x, y));
+                self.size = (w, h);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn settings_roundtrip_without_message_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Settings {
+            mode: Mode::Dark,
+            compact: true,
+            position: Some((-1400.0, 25.0)),
+            ..Settings::default()
+        };
+        prefs.save(dir.path()).unwrap();
+        prefs.list = Some(380.0);
+        prefs.save(dir.path()).unwrap();
+        let bytes = std::fs::read(dir.path().join("config/window.json")).unwrap();
+        assert_eq!(serde_json::from_slice::<Settings>(&bytes).unwrap(), prefs);
+    }
+}

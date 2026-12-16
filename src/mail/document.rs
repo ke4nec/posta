@@ -1,11 +1,12 @@
 use ego_tree::iter::Edge;
-use scraper::{Html, Node};
+use scraper::{ElementRef, Html, Node};
 use url::Url;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style {
     pub bold: bool,
     pub italic: bool,
+    pub color: Option<u32>,
     pub link: Option<Url>,
 }
 
@@ -25,6 +26,7 @@ pub enum Image {
 pub enum Block {
     Text { heading: u8, runs: Vec<Run> },
     Picture { source: Image, alt: String },
+    Table(Vec<Vec<String>>),
 }
 
 #[derive(Debug)]
@@ -112,6 +114,64 @@ impl Builder {
                 alt: alt.to_owned(),
             },
         });
+    }
+}
+
+// Keep simple data grids together. Nested layouts and cells containing links or
+// pictures pass through the normal traversal so that no content is flattened away.
+fn grid(table: ElementRef<'_>) -> Option<Vec<Vec<String>>> {
+    let mut rows = Vec::new();
+    for el in table.descendent_elements().skip(1) {
+        if el.value().attr("hidden").is_some() {
+            return None;
+        }
+        match el.value().name() {
+            "thead" | "tbody" | "tfoot" | "td" | "th" | "b" | "strong" | "span" | "i" | "em" => {}
+            "tr" => {
+                let row: Vec<_> = el
+                    .child_elements()
+                    .filter(|cell| matches!(cell.value().name(), "td" | "th"))
+                    .map(|cell| cell.text().collect::<String>().trim().to_owned())
+                    .collect();
+                if !row.is_empty() {
+                    rows.push(row);
+                }
+            }
+            _ => return None,
+        }
+    }
+    (rows.len() >= 2 && rows[0].len() > 1 && rows.iter().all(|r| r.len() == rows[0].len()))
+        .then_some(rows)
+}
+
+fn inline_style(style: &mut Style, el: &scraper::node::Element) {
+    let mut color = el.attr("color");
+    if let Some(css) = el.attr("style") {
+        for declaration in css.split(';') {
+            if let Some((k, v)) = declaration.split_once(':') {
+                let value = v.trim();
+                match k.trim().to_ascii_lowercase().as_str() {
+                    "color" => color = Some(value),
+                    "font-weight" => {
+                        style.bold = matches!(value, "bold" | "600" | "700" | "800" | "900")
+                    }
+                    "font-style" => style.italic = value == "italic",
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(value) = color.and_then(|v| v.strip_prefix('#')) {
+        let hex = if value.len() == 3 {
+            value.chars().flat_map(|c| [c, c]).collect()
+        } else {
+            value.to_owned()
+        };
+        if hex.len() == 6
+            && let Ok(rgb) = u32::from_str_radix(&hex, 16)
+        {
+            style.color = Some(rgb);
+        }
     }
 }
 
@@ -214,7 +274,18 @@ impl Document {
                 }
                 continue;
             }
+            if name == "table"
+                && let Some(rows) = ElementRef::wrap(node).and_then(grid)
+            {
+                builder.doc.0.push(Paragraph {
+                    quote: builder.quote,
+                    block: Block::Table(rows),
+                });
+                hidden = 1;
+                continue;
+            }
             parents.push((style.clone(), builder.heading));
+            inline_style(&mut style, element);
             match name {
                 "blockquote" => builder.quote += 1,
                 "strong" | "b" => style.bold = true,
@@ -250,6 +321,11 @@ impl Document {
             .map(|p| match &p.block {
                 Block::Text { runs, .. } => runs.iter().map(|r| r.text.as_str()).collect(),
                 Block::Picture { alt, .. } => alt.clone(),
+                Block::Table(rows) => rows
+                    .iter()
+                    .map(|row| row.join("    "))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
             })
             .collect::<Vec<String>>()
             .join("\n")

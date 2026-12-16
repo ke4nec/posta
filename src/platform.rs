@@ -148,11 +148,25 @@ impl Desktop {
     }
 }
 
+pub fn data_root() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Posta"))
+}
+
+pub fn open_document(path: PathBuf) -> Result<(), &'static str> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    open_with_shell(&wide).map_err(|_| zh::FAILED_OPEN)
+}
+
 pub fn browse(url: &Url) -> Result<(), &'static str> {
+    let wide: Vec<_> = url.as_str().encode_utf16().chain([0]).collect();
+    open_with_shell(&wide)
+}
+
+fn open_with_shell(wide: &[u16]) -> Result<(), &'static str> {
     use std::ptr::null;
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let wide: Vec<_> = url.as_str().encode_utf16().chain([0]).collect();
-    // Only explicit clicks on parsed HTTP(S) links reach the shell.
+    // Both callers supply a NUL-terminated UTF-16 buffer kept alive through ShellExecuteW.
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),

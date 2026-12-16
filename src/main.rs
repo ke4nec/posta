@@ -4,12 +4,19 @@ mod app;
 mod components;
 mod mail;
 mod platform;
+mod settings;
 mod zh;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(desktop) = platform::Desktop::acquire()? else {
         return Ok(());
     };
-    cpui::run(app::options(), app::Posta::new(desktop))?;
+    let settings = settings::Settings::load();
+    let options = settings
+        .as_ref()
+        .cloned()
+        .unwrap_or_default()
+        .window(app::options());
+    cpui::run(options, app::Posta::new(desktop, settings))?;
     Ok(())
 }

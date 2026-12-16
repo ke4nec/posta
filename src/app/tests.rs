@@ -79,6 +79,96 @@ fn typing_and_attachment_survive_collapse_and_theme_change() {
 }
 
 #[test]
+fn find_tracks_the_visible_alternative_and_clears_when_switching() {
+    let raw=b"From: a@example.org\r\nSubject: hi\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nplain\r\n--x\r\nContent-Type: text/html\r\n\r\n<p>unique <b>unique</b></p>\r\n--x--\r\n";
+    let mut h = window(1280);
+    h.app.local = Some(mail::parse(raw).unwrap());
+    h.settle();
+    h.shortcut(Shortcut::command('f'));
+    h.settle();
+    h.type_text("unique");
+    h.settle();
+    assert!(h.find(Role::Label, "1 / 2").is_some());
+    h.click(Role::Button, zh::SOURCE);
+    h.settle();
+    assert!(h.find(Role::Label, "0 / 0").is_some());
+    h.click_at((350.0, 269.0));
+    h.settle();
+    assert!(h.find(Role::Button, zh::NEXT).is_none());
+}
+
+#[test]
+fn invalid_file_can_be_dismissed_and_stale_results_do_not_replace_another_letter() {
+    let mut h = window(1280);
+    let (tx, rx) = mpsc::channel();
+    h.app.loading = Some(rx);
+    tx.send(mail::parse(b"")).ok().unwrap();
+    h.frame();
+    assert_eq!(h.app.message, Some(zh::BAD_MAIL));
+    let (tx, rx) = mpsc::channel();
+    h.app.loading = Some(rx);
+    h.click_at((360.0, 288.0));
+    h.settle();
+    assert!(
+        tx.send(mail::parse(include_bytes!("../../assets/mail/code.eml")))
+            .is_err()
+    );
+    assert!(h.app.local.is_none());
+}
+
+#[test]
+fn remote_content_needs_a_new_click_each_time() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let eml = format!(
+        "From: a@example.org\r\nSubject: hi\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello</p><img src=\"http://{addr}/cover.png\" alt=\"cover\">"
+    );
+    let mut h = window(1280);
+    h.app.local = Some(mail::parse(eml.as_bytes()).unwrap());
+    h.settle();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    h.click(Role::Button, zh::LOAD_IMAGES);
+    let start = std::time::Instant::now();
+    let mut served = false;
+    while start.elapsed() < Duration::from_secs(5) {
+        if let Ok((mut stream, _)) = listener.accept() {
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut request = [0; 2048];
+            let n = stream.read(&mut request).unwrap();
+            assert!(request[..n].starts_with(b"GET /cover.png "));
+            let data = include_bytes!("../../assets/logo.png");
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",data.len()).unwrap();
+            stream.write_all(data).unwrap();
+            served = true;
+        }
+        h.frame();
+        if h.find(Role::Button, zh::LOAD_IMAGES).is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(served);
+    assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_none());
+    h.app.back();
+    h.app.local = Some(mail::parse(eml.as_bytes()).unwrap());
+    h.settle();
+    assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_some());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
 #[ignore = "release scrolling measurement"]
 fn scroll_profile() {
     let mut h = window(1280);
@@ -115,6 +205,10 @@ fn render_samples() {
     let mut h = window(1280);
     h.settle();
     capture(&h, "inbox");
+    h.click_at((364.0, 613.0));
+    h.settle();
+    capture(&h, "trip");
+    h.click_at((337.0, 184.0));
     h.click(Role::Button, zh::NEW);
     h.settle();
     capture(&h, "compose");

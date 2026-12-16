@@ -2,6 +2,7 @@ use super::{
     Posta,
     inbox::{Filter, Folder},
 };
+use crate::settings::Mode;
 use crate::{
     components::{
         Palette, action,
@@ -12,7 +13,7 @@ use crate::{
     },
     platform, zh,
 };
-use cpui::{Appearance, FileDialog, IconName as I, Key, Side, Ui};
+use cpui::{FileDialog, IconName as I, Key, Side, Ui};
 
 impl Posta {
     pub(super) fn layout(&mut self, ui: &mut Ui<'_>) {
@@ -157,11 +158,16 @@ impl Posta {
                         if theme.is_dark() { I::Sun } else { I::Moon },
                         zh::THEME,
                     ) {
-                        ui.set_appearance(if theme.is_dark() {
-                            Appearance::Light
+                        self.settings.mode = if theme.is_dark() {
+                            Mode::Light
                         } else {
-                            Appearance::Dark
-                        });
+                            Mode::Dark
+                        };
+                        ui.set_appearance(self.settings.mode.appearance());
+                    }
+                    if action(ui, I::Monitor, zh::FOLLOW_SYSTEM) {
+                        self.settings.mode = Mode::System;
+                        ui.set_appearance(self.settings.mode.appearance());
                     }
                 });
         });
@@ -222,7 +228,7 @@ impl Posta {
                                 self.reading = false;
                                 self.local = None;
                                 self.loading = None;
-                                self.reader = Reader::default();
+                                self.reader = Reader::new(self.settings.zoom);
                             }
                             if size > 300.0 && inbox.query.is_empty() {
                                 ui.text("Ctrl K").text_sm().muted();
@@ -271,6 +277,14 @@ impl Posta {
                     }
                 });
             rule(ui);
+            if self.transfers.busy() {
+                ui.row().w_fill().px(12).items_center().children(|ui| {
+                    ui.text(zh::SAVING).w_fill();
+                    if ui.button(zh::CANCEL).ghost().clicked() {
+                        self.transfers.cancel();
+                    }
+                });
+            }
             if let Some(text) = self.message {
                 ui.row().w_fill().px(12).items_center().children(|ui| {
                     ui.text(text).w_fill();
@@ -330,7 +344,7 @@ impl Posta {
                     })
                 {
                     inbox.refresh();
-                    self.reader = Reader::default();
+                    self.reader = Reader::new(self.settings.zoom);
                     self.jump = Some(0);
                 }
             });
@@ -340,8 +354,12 @@ impl Posta {
                     .w_fill()
                     .clicked()
             {
+                let previous = inbox.selected;
                 inbox.pending = 0;
                 inbox.refresh();
+                if previous != inbox.selected {
+                    self.reader = Reader::new(self.settings.zoom);
+                }
                 self.jump = Some(0);
             }
             if inbox.visible.is_empty() {
@@ -412,12 +430,16 @@ impl Posta {
             if let Some(id) = toggle {
                 inbox.headers[id].starred = !inbox.headers[id].starred;
                 if inbox.folder == Folder::Starred {
+                    let previous = inbox.selected;
                     inbox.refresh();
+                    if previous != inbox.selected {
+                        self.reader = Reader::new(self.settings.zoom);
+                    }
                 }
             }
             if let Some(id) = select {
                 inbox.selected = Some(id);
-                self.reader = Reader::default();
+                self.reader = Reader::new(self.settings.zoom);
                 self.reading = move_to.is_none() || ui.window_size().0 >= 760.0;
                 ui.request_repaint();
                 self.loading = None;
@@ -429,7 +451,12 @@ impl Posta {
     fn read(&mut self, ui: &mut Ui<'_>, narrow: bool) {
         let inbox = self.inbox.as_ref().unwrap();
         if self.loading.is_some() {
-            ui.text(zh::OPENING);
+            ui.column().fill().center().children(|ui| {
+                ui.text(zh::OPENING);
+                if ui.button(zh::CANCEL).clicked() {
+                    self.back();
+                }
+            });
             return;
         }
         let Some(mail) = self.local.as_ref().or_else(|| inbox.current()) else {
@@ -456,7 +483,11 @@ impl Posta {
                 self.compose(Editor {
                     account: origin.map(|o| o.1).unwrap_or_default(),
                     to: if reply {
-                        mail.address.clone()
+                        if mail.reply_to.is_empty() {
+                            mail.address.clone()
+                        } else {
+                            mail.reply_to.clone()
+                        }
                     } else {
                         String::new()
                     },
@@ -465,6 +496,8 @@ impl Posta {
                     ..Editor::default()
                 });
             }
+            Some(Command::Save(files)) => self.transfers.choose(ui, files),
+            Some(Command::Open(file)) => self.transfers.open(file),
             Some(Command::Visit(url)) => self.message = platform::browse(&url).err(),
             None => {}
         }
