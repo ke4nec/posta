@@ -92,12 +92,13 @@ impl<S: Read + Write> Pop<S> {
         &mut self,
         store: &mut Store,
         id: &str,
-        mut progress: impl FnMut() -> bool,
+        mut progress: impl FnMut(crate::sync::SyncProgress) -> bool,
     ) -> Result<()> {
         let mut pending = self.list()?;
         pending.sort_unstable_by_key(|item| std::cmp::Reverse(item.0));
+        let total = pending.len();
         let mut added = 0;
-        for (number, uidl) in pending {
+        for (index, (number, uidl)) in pending.into_iter().enumerate() {
             let known: bool = store.0.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pop_ids WHERE account=?1 AND uidl=?2)",
                 params![id, uidl],
@@ -109,7 +110,13 @@ impl<S: Read + Write> Pop<S> {
             let raw = self.retrieve(number)?;
             store.import_pop(id, &uidl, &raw)?;
             added += 1;
-            if (added == 1 || added % 25 == 0) && !progress() {
+            if (added == 1 || added % 25 == 0)
+                && !progress(crate::sync::SyncProgress {
+                    folder: "收件箱".into(),
+                    processed: index + 1,
+                    total: Some(total),
+                })
+            {
                 return Err(Error::Conflict);
             }
         }
@@ -156,7 +163,7 @@ impl Store {
         &mut self,
         account: &Account,
         secret: &str,
-        progress: impl FnMut() -> bool,
+        progress: impl FnMut(crate::sync::SyncProgress) -> bool,
     ) -> Result<()> {
         login(&account.incoming, secret)?.receive(self, &account.id, progress)
     }
@@ -251,7 +258,7 @@ mod tests {
         for round in 0..5 {
             let mut db = Store::open(dir.path()).unwrap();
             let mut peer = session(if round == 0 { &first } else { list });
-            peer.receive(&mut db, "a", || true).unwrap();
+            peer.receive(&mut db, "a", |_| true).unwrap();
             assert_eq!(db.index().unwrap().len(), usize::from(round < 4));
             assert!(!String::from_utf8_lossy(&peer.0.get_ref().1).contains("DELE"));
             if round == 3 {
@@ -260,7 +267,7 @@ mod tests {
             }
         }
         let mut db = Store::open(dir.path()).unwrap();
-        session(&first).receive(&mut db, "b", || true).unwrap();
+        session(&first).receive(&mut db, "b", |_| true).unwrap();
         assert_eq!(db.index().unwrap()[0].account, "b");
     }
 

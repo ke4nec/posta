@@ -228,19 +228,21 @@ impl Posta {
                         if let Some(live) = &mut self.live {
                             let profile = &mut live.accounts[i];
                             ui.row().w_fill().items_center().gap(3).children(|ui| {
-                                let status = if !profile.can_send {
-                                    "发信待配置"
-                                } else {
-                                    live.workers
-                                        .get(&profile.id)
-                                        .map(|w| w.status)
-                                        .unwrap_or("本地邮件")
-                                };
+                                let status = live
+                                    .workers
+                                    .get(&profile.id)
+                                    .map(|w| w.status)
+                                    .unwrap_or("本地邮件");
                                 ui.row()
                                     .size(7, 7)
                                     .rounded_full()
                                     .bg(palette.accounts[profile.color.unwrap_or(i) % 3]);
-                                ui.text(status).text_sm().muted().truncate().w_fill();
+                                ui.text(status)
+                                    .text_sm()
+                                    .muted()
+                                    .truncate()
+                                    .w_fill()
+                                    .tooltip(status);
                                 if action(
                                     ui,
                                     if profile.paused { I::Refresh } else { I::Pause },
@@ -265,6 +267,21 @@ impl Posta {
                                     ui.close_dialog("nav");
                                 }
                             });
+                            let worker = live.workers.get(&profile.id);
+                            if let Some(progress) = worker.and_then(|w| w.progress.as_ref()) {
+                                crate::components::sync_progress(ui, progress);
+                            }
+                            let last = worker.and_then(|w| w.last_success.as_deref());
+                            if last.is_some() || !profile.can_send {
+                                ui.column().w_fill().gap(2).px(10).pb(4).children(|ui| {
+                                    if let Some(last) = last {
+                                        ui.text(format_args!("上次同步 {last}")).text_sm().muted();
+                                    }
+                                    if !profile.can_send {
+                                        ui.text("发信待配置").text_sm().text_color(palette.warning);
+                                    }
+                                });
+                            }
                             if inbox.folders.iter().any(|(owner, _)| *owner == profile.id) {
                                 ui.key(("folders", &profile.id), |ui| {
                                     ui.collapsible("文件夹").children(|ui| {
@@ -479,11 +496,13 @@ impl Posta {
                         });
                     ui.spacer();
                     if width > 820.0 {
-                        ui.text(self.live.as_ref().map(|l| l.status).unwrap_or(zh::DEMO))
+                        let status = self.live.as_ref().map(|l| l.status()).unwrap_or(zh::DEMO);
+                        ui.text(status)
                             .w_fill()
                             .truncate()
                             .text_sm()
-                            .muted();
+                            .muted()
+                            .tooltip(status);
                     }
                     if action(
                         ui,

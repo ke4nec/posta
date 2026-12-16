@@ -259,7 +259,7 @@ fn imap_id_before_login_and_chinese_folder_sync() {
     let mut store = Store::open(dir.path()).unwrap();
     let started = std::time::Instant::now();
     store
-        .sync(&profile, "test", || {
+        .sync(&profile, "test", |_| {
             println!("first batch {:?}", started.elapsed());
             true
         })
@@ -384,7 +384,7 @@ fn imap_first_fifty_and_interrupted_incremental_sync_count_each_arrival_once() {
     assert_eq!(profile.days, 90);
     let (endpoint, worker) = serve_inbox(157, true, true);
     profile.incoming = endpoint;
-    let failed = db.sync(&profile, "test", || panic!("incomplete batch published"));
+    let failed = db.sync(&profile, "test", |_| panic!("incomplete batch published"));
     worker.join().unwrap();
     assert!(matches!(failed, Err(crate::outbox::Error::Network)));
     assert!(reader.folders().unwrap().is_empty());
@@ -394,7 +394,12 @@ fn imap_first_fifty_and_interrupted_incremental_sync_count_each_arrival_once() {
     let start = std::time::Instant::now();
     profile.save(&db, "test", false).unwrap();
     let mut sizes = Vec::new();
-    db.sync(&profile, "test", || {
+    db.sync(&profile, "test", |progress| {
+        assert_eq!(progress.folder, "收件箱");
+        assert_eq!(
+            progress.total,
+            if sizes.is_empty() { None } else { Some(157) }
+        );
         let rows = reader.index().unwrap();
         if sizes.is_empty() {
             assert_eq!(rows.len(), 50);
@@ -407,6 +412,7 @@ fn imap_first_fifty_and_interrupted_incremental_sync_count_each_arrival_once() {
                 start.elapsed().as_millis()
             );
         }
+        assert_eq!(progress.processed, rows.len());
         sizes.push(rows.len());
         true
     })
@@ -418,7 +424,7 @@ fn imap_first_fifty_and_interrupted_incremental_sync_count_each_arrival_once() {
     for disconnect in [true, false] {
         let (endpoint, worker) = serve_inbox(389, false, disconnect);
         profile.incoming = endpoint;
-        let result = db.sync(&profile, "test", || {
+        let result = db.sync(&profile, "test", |_| {
             let latest: i64 = reader
                 .0
                 .query_row("SELECT MAX(uid) FROM messages", [], |row| row.get(0))
@@ -457,7 +463,7 @@ fn empty_inbox_receives_a_large_burst_as_new_mail() {
     profile.incoming = endpoint;
     let mut previous = 0;
     let mut counts = Vec::new();
-    db.sync(&profile, "test", || {
+    db.sync(&profile, "test", |_| {
         let latest: i64 = reader
             .0
             .query_row("SELECT MAX(uid) FROM messages", [], |row| row.get(0))

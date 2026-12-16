@@ -7,6 +7,12 @@ use chrono::{DateTime, Utc};
 use mail_parser::MessageParser;
 use rusqlite::params;
 
+pub struct SyncProgress {
+    pub folder: String,
+    pub processed: usize,
+    pub total: Option<usize>,
+}
+
 pub struct Record {
     pub tags: Vec<i64>,
     pub priority: i32,
@@ -237,7 +243,7 @@ impl Store {
         &mut self,
         profile: &Account,
         secret: &str,
-        mut changed: impl FnMut() -> bool,
+        mut changed: impl FnMut(SyncProgress) -> bool,
     ) -> Result<()> {
         let mut session = profile.incoming.imap(secret)?;
         self.sync_folder(&mut session, profile, "INBOX", &mut changed)?;
@@ -270,7 +276,7 @@ impl Store {
         session: &mut Session,
         profile: &Account,
         folder: &str,
-        changed: &mut impl FnMut() -> bool,
+        changed: &mut impl FnMut(SyncProgress) -> bool,
     ) -> Result<()> {
         let selected = session.examine(folder).map_err(|_| Error::Rejected)?;
         let validity = selected.uid_validity.ok_or(Error::Rejected)?;
@@ -305,7 +311,11 @@ impl Store {
         if let Some(messages) = initial {
             first_uids.extend(messages.iter().filter_map(|m| m.uid));
             self.insert_headers(profile, folder, validity, &messages)?;
-            if !changed() {
+            if !changed(SyncProgress {
+                folder: "收件箱".into(),
+                processed: first_uids.len(),
+                total: None,
+            }) {
                 return Err(Error::Conflict);
             }
         }
@@ -330,6 +340,13 @@ impl Store {
             let incoming = ids.partition_point(|uid| *uid > latest);
             ids[..incoming].reverse();
         }
+        let mut processed = first_uids.len();
+        let total = processed + ids.len();
+        let name = if folder == "INBOX" {
+            "收件箱".to_owned()
+        } else {
+            decode_folder(folder)
+        };
         for batch in ids.chunks(100) {
             let uids = batch
                 .iter()
@@ -340,7 +357,12 @@ impl Store {
                 .uid_fetch(uids, HEADERS)
                 .map_err(|_| Error::Network)?;
             self.insert_headers(profile, folder, validity, &messages)?;
-            if !changed() {
+            processed += batch.len();
+            if !changed(SyncProgress {
+                folder: name.clone(),
+                processed,
+                total: Some(total),
+            }) {
                 return Err(Error::Conflict);
             }
         }

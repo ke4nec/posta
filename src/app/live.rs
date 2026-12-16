@@ -34,7 +34,6 @@ pub(super) struct Live {
     pub request: Option<(i64, crate::components::mail_actions::MailAction)>,
     pub entries: Vec<Entry>,
     next_check: i64,
-    pub status: &'static str,
     pub exit: Option<crate::components::send_buffer::ExitPrompt>,
     pub reload: bool,
     pub actions: crate::components::organizer::Organizer,
@@ -81,7 +80,6 @@ impl Live {
             entries,
 
             next_check: 0,
-            status: "本地邮件",
             exit: None,
             reload: false,
             actions: Default::default(),
@@ -91,6 +89,17 @@ impl Live {
             body_error: None,
             downloading: None,
         })
+    }
+
+    pub(super) fn status(&self) -> &'static str {
+        match self.accounts.as_slice() {
+            [profile] => self
+                .workers
+                .get(&profile.id)
+                .map(|worker| worker.status)
+                .unwrap_or("本地邮件"),
+            _ => "全部账户",
+        }
     }
 
     pub(super) fn inbox(&self) -> Result<Inbox> {
@@ -290,7 +299,7 @@ impl Live {
                     let item = worker.notification.get_or_insert((stamp + 5, 0, preview));
                     item.1 += count;
                 }
-                if worker.status == "已同步"
+                if worker.completed_sync
                     || before.is_some_and(|(generation, _)| generation == validity)
                 {
                     worker.high_water = Some((
@@ -326,11 +335,6 @@ impl Live {
                 }
             }
         }
-        self.status = if self.accounts.len() == 1 {
-            self.workers[&self.accounts[0].id].status
-        } else {
-            "全部账户"
-        };
         Ok(reload)
     }
 }

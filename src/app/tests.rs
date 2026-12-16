@@ -756,6 +756,87 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
 }
 
 #[test]
+fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("reader@example.org");
+    profile.label = "工作".into();
+    profile.interval = u32::MAX;
+    profile.save(&db, "", false).unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let worker = live.workers.get_mut(&profile.id).unwrap();
+    worker.secret = Some(zeroize::Zeroizing::new("test".into()));
+    worker.status = "正在同步…";
+    worker.last_success = Some("12-16 09:25".into());
+    worker.progress = Some(crate::sync::SyncProgress {
+        folder: "收件箱".into(),
+        processed: 50,
+        total: None,
+    });
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    // The initial, indeterminate progress bar continuously animates.
+    h.frame();
+    h.frame();
+    assert_eq!(
+        h.all(Role::Label)
+            .iter()
+            .filter(|item| item.name() == Some("正在同步…"))
+            .count(),
+        2
+    );
+    for label in ["发信待配置", "上次同步 12-16 09:25", "已读取 50 封"] {
+        assert!(h.find(Role::Label, label).is_some(), "{label}");
+    }
+    let worker = h
+        .app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&profile.id)
+        .unwrap();
+    worker.progress.as_mut().unwrap().total = Some(120);
+    h.settle();
+    assert!(h.find(Role::Label, "42%").is_some());
+    capture(&h, "sync-progress");
+    let worker = h
+        .app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&profile.id)
+        .unwrap();
+    worker.progress = None;
+    worker.status = crate::outbox::Error::Auth.message();
+    h.settle();
+    assert!(h.find(Role::Label, "42%").is_none());
+    assert_eq!(
+        h.all(Role::Label)
+            .iter()
+            .filter(|item| item.name() == Some(crate::outbox::Error::Auth.message()))
+            .count(),
+        2
+    );
+    capture(&h, "sync-error");
+    let mut narrow = window(480);
+    narrow.app.live = h.app.live.take();
+    narrow.app.inbox = h.app.inbox.take();
+    narrow.settle();
+    narrow.click(Role::Button, zh::SHOW_NAV);
+    narrow.settle();
+    assert!(
+        narrow
+            .find(Role::Label, crate::outbox::Error::Auth.message())
+            .is_some()
+    );
+    assert!(narrow.find(Role::Label, "发信待配置").is_some());
+    capture(&narrow, "sync-error-narrow");
+}
+
+#[test]
 fn sent_copy_reply_keeps_sender_from_queue_and_reminder_after_reordering() {
     use crate::components::queue::{Folder, Queue};
     use crate::outbox::{Draft, Store};

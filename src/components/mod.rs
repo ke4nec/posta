@@ -97,6 +97,33 @@ pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
         .clicked()
 }
 
+pub fn sync_progress(ui: &mut Ui<'_>, progress: &crate::sync::SyncProgress) {
+    let palette = Palette::new(ui.theme().is_dark());
+    ui.column().w_fill().gap(4).px(10).pb(6).children(|ui| {
+        let fraction = progress
+            .total
+            .map(|total| progress.processed as f64 / total as f64);
+        ui.row().w_fill().gap(5).items_center().children(|ui| {
+            ui.text(&progress.folder)
+                .text_sm()
+                .muted()
+                .w_fill()
+                .truncate()
+                .tooltip(&progress.folder);
+            if let Some(fraction) = fraction {
+                ui.text(format_args!("{:.0}%", fraction * 100.))
+                    .text_sm()
+                    .text_color(palette.accent);
+            } else {
+                ui.text(format_args!("已读取 {} 封", progress.processed))
+                    .text_sm()
+                    .text_color(palette.accent);
+            }
+        });
+        ui.progress(fraction).w_fill();
+    });
+}
+
 pub fn rule(ui: &mut Ui<'_>) {
     let line = Palette::new(ui.theme().is_dark()).line;
     ui.row().w_fill().h(1).bg(line);

@@ -12,7 +12,7 @@ use std::{
 use zeroize::Zeroizing;
 
 enum Event {
-    Index,
+    Index(crate::sync::SyncProgress),
     Complete,
     Idle,
     Socket(std::net::TcpStream),
@@ -21,6 +21,9 @@ enum Event {
 pub(super) struct Worker {
     pub secret: Option<Zeroizing<String>>,
     pub status: &'static str,
+    pub progress: Option<crate::sync::SyncProgress>,
+    pub last_success: Option<String>,
+    pub completed_sync: bool,
     sync: Option<Receiver<Event>>,
     sending: Option<Receiver<Result<()>>>,
     copying: Option<Receiver<Result<()>>>,
@@ -42,6 +45,7 @@ impl Drop for Worker {
 
 impl Worker {
     fn stop(&mut self) {
+        self.progress = None;
         if let Some(socket) = self.idle.take() {
             let _ = socket.shutdown(std::net::Shutdown::Both);
         }
@@ -59,6 +63,9 @@ impl Worker {
         Self {
             secret,
             status: "本地邮件",
+            progress: None,
+            last_success: None,
+            completed_sync: false,
             sync: None,
             sending: None,
             copying: None,
@@ -97,6 +104,7 @@ impl Worker {
 
     pub fn poll(&mut self, root: &Path, account: &Account, db: &Store, exit: bool) -> Result<bool> {
         let stamp = now();
+        self.completed_sync = false;
         let mut changed = false;
         if let Some(rx) = &self.sync {
             let mut done = false;
@@ -111,10 +119,20 @@ impl Worker {
                 };
                 match event {
                     Event::Socket(socket) => self.idle = Some(socket),
-                    Event::Index => changed = true,
+                    Event::Index(progress) => {
+                        self.progress = Some(progress);
+                        changed = true;
+                    }
                     Event::Complete => {
                         changed = true;
+                        self.completed_sync = true;
                         self.status = "已同步";
+                        self.progress = None;
+                        self.last_success = Some(db.0.query_row(
+                            "SELECT strftime('%m-%d %H:%M', ?1, 'unixepoch', 'localtime')",
+                            [stamp],
+                            |r| r.get(0),
+                        )?);
                         self.failures = 0;
                         self.next_sync = match account.interval {
                             0 => stamp + 300,
@@ -172,6 +190,7 @@ impl Worker {
         }
         if account.paused {
             self.status = "已暂停";
+            self.progress = None;
             if self.idle.is_some() {
                 self.stop();
             }
@@ -229,7 +248,7 @@ fn receive(root: &Path, account: &Account, password: &str, tx: &Sender<Event>) -
     if !account.pop {
         db.process_folders(account, password)?;
     }
-    let update = || tx.send(Event::Index).is_ok();
+    let update = |progress| tx.send(Event::Index(progress)).is_ok();
     if account.pop {
         if !crate::storage::enough_space(root) {
             return Err(Error::Storage);
@@ -354,6 +373,8 @@ mod tests {
             }
             if i >= 2 {
                 assert_eq!(worker.status, "已同步");
+                assert!(worker.last_success.is_some());
+                assert!(worker.completed_sync);
             }
         }
     }
