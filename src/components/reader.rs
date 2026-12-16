@@ -61,6 +61,55 @@ fn readable(rgb: u32, theme: cpui::Theme) -> cpui::Color {
     }
 }
 
+fn recipient_summary(mail: &Letter) -> String {
+    let mut summary = if mail.recipient.is_empty() {
+        zh::DETAILS.to_owned()
+    } else if mail.cc.is_empty()
+        && !mail.recipient.contains(", ")
+        && mail.recipient.chars().count() <= 18
+    {
+        format!("{}  {}", zh::TO, mail.recipient)
+    } else {
+        format!("{} {} 人", zh::TO, mail.recipient.split(", ").count())
+    };
+    if !mail.cc.is_empty() {
+        summary.push_str(&format!(" · {} {} 人", zh::CC, mail.cc.split(", ").count()));
+    }
+    summary
+}
+
+fn header_fields(ui: &mut Ui<'_>, mail: &Letter, width: f32) {
+    const LABEL: f32 = 51.;
+    const GAP: f32 = 12.;
+    let palette = Palette::new(ui.theme().is_dark());
+    ui.column().w_fill().pt(4).gap(2).children(|ui| {
+        for (label, value) in [
+            (zh::TO, &mail.recipient),
+            (zh::CC, &mail.cc),
+            (zh::REPLY_TO, &mail.reply_to),
+            (zh::SENT_AT, &mail.date),
+        ] {
+            let reply = label == zh::REPLY_TO;
+            if value.is_empty() || (reply && value.eq_ignore_ascii_case(&mail.address)) {
+                continue;
+            }
+            ui.row().w_fill().items_start().gap(GAP).children(|ui| {
+                ui.text(label)
+                    .w(LABEL)
+                    .text_size(12.5)
+                    .line_height(20)
+                    .muted();
+                ui.text(value)
+                    .w(width - LABEL - GAP)
+                    .text_size(12.5)
+                    .line_height(20)
+                    .when(reply, |text| text.text_color(palette.warning))
+                    .selectable();
+            });
+        }
+    });
+}
+
 fn data_table(ui: &mut Ui<'_>, rows: &[Vec<String>], scale: f32) {
     let columns: Vec<_> = rows[0]
         .iter()
@@ -118,7 +167,7 @@ impl Reader {
             self.raw = false;
             return true;
         }
-        false
+        std::mem::take(&mut self.details)
     }
 
     fn find_bar(&mut self, ui: &mut Ui<'_>, content: &str) {
@@ -354,6 +403,9 @@ impl Reader {
             });
         }
         let pad = (ui.window_size().0 * 0.028).clamp(24.0, 48.0);
+        let content_width = (width - 2. * pad).clamp(200., 620.);
+        let sender_width = content_width - 38. - 11.;
+        let address_below = tight || mail.address.chars().count() > 32;
         ui.scroll()
             .fill()
             .px(pad)
@@ -389,7 +441,8 @@ impl Reader {
                                     ui.text(&mail.name)
                                         .font_semibold()
                                         .text_size(14.5)
-                                        .truncate();
+                                        .truncate()
+                                        .tooltip(&mail.name);
                                     if let Some((_, index, label)) = origin {
                                         account(ui, index, label);
                                     }
@@ -414,23 +467,31 @@ impl Reader {
                                             }
                                         });
                                     }
-                                    if !tight {
+                                    if !address_below {
                                         ui.text(&mail.address)
+                                            .tooltip(&mail.address)
                                             .text_sm()
                                             .muted()
                                             .truncate()
                                             .selectable();
                                     }
+                                    ui.spacer();
+                                    if let Some(time) = mail.date.split_whitespace().nth(4) {
+                                        ui.text(time.get(..5).unwrap_or(time))
+                                            .muted()
+                                            .text_sm()
+                                            .tooltip(&mail.date);
+                                    }
                                 });
-                                if tight {
+                                if address_below {
                                     ui.text(&mail.address)
                                         .text_sm()
                                         .muted()
-                                        .w_fill()
+                                        .w(sender_width)
                                         .selectable();
                                 }
                                 if ui
-                                    .button(format_args!("{}  {}", zh::TO, mail.recipient))
+                                    .button(recipient_summary(mail))
                                     .small()
                                     .ghost()
                                     .icon_end(if self.details {
@@ -444,30 +505,9 @@ impl Reader {
                                     self.details = !self.details;
                                 }
                                 if self.details {
-                                    for (label, value) in [
-                                        (zh::FROM, &mail.address),
-                                        (zh::TO, &mail.recipient),
-                                        (zh::CC, &mail.cc),
-                                        (zh::REPLY_TO, &mail.reply_to),
-                                    ] {
-                                        if !value.is_empty()
-                                            && (label != zh::REPLY_TO
-                                                || !value.eq_ignore_ascii_case(&mail.address))
-                                        {
-                                            ui.text(format_args!("{label}  {value}"))
-                                                .w_fill()
-                                                .text_size(12.5)
-                                                .line_height(20)
-                                                .selectable();
-                                        }
-                                    }
-                                    ui.text(&mail.date).w_fill().muted().text_sm().selectable();
+                                    header_fields(ui, mail, sender_width);
                                 }
                             });
-                            if !tight {
-                                let date = mail.date.split_whitespace().nth(4).unwrap_or("");
-                                ui.text(date.get(..5).unwrap_or(date)).muted().text_sm();
-                            }
                         });
                     rule(ui);
                     if mail.suspicious_sender {
@@ -478,13 +518,20 @@ impl Reader {
                             .bg(theme.muted)
                             .children(|ui| {
                                 ui.text(zh::WARNING)
-                                    .text_color(theme.danger)
+                                    .text_color(palette.warning)
                                     .font_semibold();
-                                ui.text(&mail.address).w_fill().selectable();
+                                ui.text(&mail.address).w(content_width - 20.).selectable();
                                 if !mail.reply_to.is_empty() {
                                     ui.text(format_args!("{}  {}", zh::REPLY_TO, mail.reply_to))
-                                        .w_fill()
+                                        .w(content_width - 20.)
+                                        .text_color(palette.warning)
                                         .selectable();
+                                }
+                                if !self.details
+                                    && ui.button(zh::SHOW_HEADERS).small().ghost().clicked()
+                                {
+                                    self.details = true;
+                                    ui.request_repaint();
                                 }
                             });
                     }

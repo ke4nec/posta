@@ -155,6 +155,53 @@ fn narrow_back_restores_the_filtered_row_scroll_and_keyboard_focus() {
 }
 
 #[test]
+fn header_details_close_before_leaving_the_message() {
+    let mut h = window(480);
+    let raw = concat!(
+        "From: Alice <alice@example.org>\r\n",
+        "To: alice.long.recipient.address.for.testing.a.narrow.reader@example.org, bob@example.org\r\n",
+        "Cc: sales@example.org\r\n",
+        "Reply-To: support@other.example\r\n",
+        "Date: Wed, 16 Dec 2026 10:42:00 +0800\r\n",
+        "Subject: Delivery\r\n\r\nRead the details."
+    );
+    h.app.local = Some(LocalMail::file(mail::parse(raw.as_bytes()).unwrap()));
+    h.app.reading = true;
+    h.settle();
+    h.click(Role::Button, zh::DETAILS);
+    h.settle();
+    assert!(h.find(Role::Label, zh::CC).is_some());
+    let recipient = &h.app.local.as_ref().unwrap().letter.recipient;
+    let field = h.find(Role::Label, recipient).unwrap().rect();
+    assert!(field.h >= 40. && field.x + field.w <= 456.);
+    h.click(Role::Label, "Read the details.");
+    h.settle();
+    assert!(h.find(Role::Label, zh::SENT_AT).is_some());
+    capture(&h, "header-details");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(
+        h.app.reading && h.app.local.is_some(),
+        "Escape should close the header first"
+    );
+    assert!(h.find(Role::Label, zh::SENT_AT).is_none());
+    assert!(h.find(Role::Label, "10:42").is_some());
+    capture(&h, "header-warning");
+    h.click(Role::Button, zh::SHOW_HEADERS);
+    h.settle();
+    assert!(h.find(Role::Label, zh::SENT_AT).is_some());
+    assert!(h.find(Role::Label, zh::REPLY_TO).is_some());
+    h.click(Role::Button, zh::DETAILS);
+    h.settle();
+    assert!(h.find(Role::Label, zh::SENT_AT).is_none());
+    h.move_to((220., 612.));
+    h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!h.app.reading && h.app.local.is_none());
+}
+
+#[test]
 fn find_tracks_the_visible_alternative_and_clears_when_switching() {
     let raw=b"From: a@example.org\r\nSubject: hi\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nplain\r\n--x\r\nContent-Type: text/html\r\n\r\n<p>unique <b>unique</b></p>\r\n--x--\r\n";
     let mut h = window(1280);
