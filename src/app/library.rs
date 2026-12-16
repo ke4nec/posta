@@ -55,7 +55,7 @@ impl Posta {
         let key = inbox.key();
         let mut refresh = false;
         let mut jump = None;
-        let mut show_tags = false;
+        let mut show_tags = std::mem::take(&mut inbox.library.create_tags);
         let mut contact = None;
         let selected = inbox
             .selected
@@ -298,6 +298,9 @@ impl Posta {
                 Err(e) => self.message = Some(e.message()),
                 _ => {}
             }
+        }
+        if !ui.is_dialog_open("advanced") {
+            lib.create_search = false;
         }
         if std::mem::take(&mut lib.backfill) {
             for a in &live.accounts {

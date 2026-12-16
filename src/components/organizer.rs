@@ -31,6 +31,13 @@ pub struct Organizer {
 }
 
 impl Organizer {
+    pub fn create_folder(&mut self, account: Option<&str>) {
+        self.folder_panel = true;
+        self.account = account.unwrap_or_default().to_owned();
+        self.folder.clear();
+        self.name.clear();
+    }
+
     pub fn toggle_folders(&mut self, record: Option<&Record>) {
         self.folder_panel = !self.folder_panel;
         if let Some(r) = record {
@@ -45,10 +52,11 @@ impl Organizer {
         let mut request = None;
         let mut confirmation = None;
         let mut map = None;
-        if self.account.is_empty()
+        if !profiles.iter().any(|p| p.id == self.account)
             && let Some(first) = profiles.first()
         {
-            self.account = first.id.clone();
+            self.account.clone_from(&first.id);
+            self.folder.clear();
         }
         ui.row().w_fill().px(12).gap(5).children(|ui| {
             for p in &profiles {
@@ -128,6 +136,9 @@ impl Organizer {
             return Ok(false);
         }
         ui.scroll().w_fill().max_h(86).px(12).children(|ui| {
+            if ui.button("收件箱").small().ghost().clicked() {
+                self.folder = "INBOX".into();
+            }
             for (a, name) in &folders {
                 if a == account && ui.button(decode_folder(name)).small().ghost().clicked() {
                     self.folder = name.clone();
@@ -135,6 +146,35 @@ impl Organizer {
             }
         });
         let folder = &self.folder;
+        if !folder.is_empty() {
+            let pinned: bool = store.0.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pins WHERE account=?1 AND name=?2)",
+                rusqlite::params![account, folder],
+                |row| row.get(0),
+            )?;
+            let change = ui.row().w_fill().px(12).gap(4).children(|ui| {
+                if ui
+                    .button(if pinned {
+                        "取消固定"
+                    } else {
+                        "固定文件夹"
+                    })
+                    .small()
+                    .ghost()
+                    .clicked()
+                {
+                    return Some(store.pin(account, folder, !pinned));
+                }
+                if pinned && ui.button("置顶").small().ghost().clicked() {
+                    return Some(store.reorder(None, Some((account, folder))));
+                }
+                None
+            });
+            if let Some(result) = change {
+                result?;
+                return Ok(true);
+            }
+        }
         let selected = !folder.is_empty() && folder != "INBOX";
         let custom = selected && !store.special(account, folder)?;
         let clearable = ["junk", "trash"]

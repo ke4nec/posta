@@ -22,6 +22,9 @@ pub struct Library {
     pub invalid: bool,
     pub smart: Option<i64>,
     pub advanced: bool,
+    pub create_search: bool,
+    pub create_tags: bool,
+    new_search_name: String,
     pub tags_open: bool,
     pub files_open: bool,
     pub contact_files: bool,
@@ -217,62 +220,75 @@ impl Library {
         let mut selected = None;
         let mut smart = None;
         if !self.catalog.pins.is_empty() {
-            ui.sidebar_label("常用文件夹");
-        }
-        for (id, folder) in &self.catalog.pins {
-            if let Some(a) = accounts.iter().find(|a| a.id == *id) {
-                let name = crate::sync::decode_folder(folder);
-                if ui
-                    .button(format!("{} · {}", a.label, name))
-                    .ghost()
-                    .w_fill()
-                    .clicked()
-                {
-                    selected = Some(Criteria {
-                        accounts: vec![id.clone()],
-                        folder: Some(name),
-                        include_deleted: true,
-                        ..Default::default()
-                    });
-                }
-            }
+            ui.key("pins", |ui| {
+                ui.collapsible("常用文件夹")
+                    .default_open(true)
+                    .children(|ui| {
+                        for (id, folder) in &self.catalog.pins {
+                            if let Some(a) = accounts.iter().find(|a| a.id == *id) {
+                                let name = crate::sync::decode_folder(folder);
+                                if ui
+                                    .button(format!("{} · {}", a.label, name))
+                                    .ghost()
+                                    .w_fill()
+                                    .clicked()
+                                {
+                                    selected = Some(Criteria {
+                                        accounts: vec![id.clone()],
+                                        folder: Some(name),
+                                        include_deleted: true,
+                                        ..Default::default()
+                                    });
+                                }
+                            }
+                        }
+                    })
+            });
         }
         if !self.catalog.tags.is_empty() || !self.catalog.groups.is_empty() {
-            ui.sidebar_label("标签");
-        }
-        let palette = super::Palette::new(ui.theme().is_dark());
-        for (id, name) in &self.catalog.groups {
-            if ui.button(name).ghost().w_fill().clicked() {
-                selected = Some(Criteria {
-                    group: Some(*id),
-                    ..Default::default()
-                });
-            }
-        }
-        for tag in &self.catalog.tags {
-            ui.row()
-                .w_fill()
-                .gap(5)
-                .px(8)
-                .items_center()
-                .children(|ui| {
-                    ui.text("●").text_color(palette.accounts[tag.color % 3]);
-                    if ui.button(&tag.name).ghost().w_fill().clicked() {
-                        selected = Some(Criteria {
-                            tags: vec![tag.id],
-                            ..Default::default()
-                        });
+            ui.key("tags-group", |ui| {
+                ui.collapsible("标签").default_open(true).children(|ui| {
+                    let palette = super::Palette::new(ui.theme().is_dark());
+                    for (id, name) in &self.catalog.groups {
+                        if ui.button(name).ghost().w_fill().clicked() {
+                            selected = Some(Criteria {
+                                group: Some(*id),
+                                ..Default::default()
+                            });
+                        }
                     }
-                });
+                    for tag in &self.catalog.tags {
+                        ui.row()
+                            .w_fill()
+                            .gap(5)
+                            .px(8)
+                            .items_center()
+                            .children(|ui| {
+                                ui.text("●").text_color(palette.accounts[tag.color % 3]);
+                                if ui.button(&tag.name).ghost().w_fill().clicked() {
+                                    selected = Some(Criteria {
+                                        tags: vec![tag.id],
+                                        ..Default::default()
+                                    });
+                                }
+                            });
+                    }
+                })
+            });
         }
         if !self.catalog.searches.is_empty() {
-            ui.sidebar_label("智能文件夹");
-        }
-        for (id, name, query) in &self.catalog.searches {
-            if ui.button(name).ghost().w_fill().clicked() {
-                selected = Some(query.clone());
-                smart = Some((*id, name.clone()));
-            }
+            ui.key("smart", |ui| {
+                ui.collapsible("智能文件夹")
+                    .default_open(true)
+                    .children(|ui| {
+                        for (id, name, query) in &self.catalog.searches {
+                            if ui.button(name).ghost().w_fill().clicked() {
+                                selected = Some(query.clone());
+                                smart = Some((*id, name.clone()));
+                            }
+                        }
+                    })
+            });
         }
         if let Some(criteria) = selected {
             self.start(criteria, query);
@@ -283,6 +299,12 @@ impl Library {
             return true;
         }
         false
+    }
+
+    pub fn new_search(&mut self) {
+        self.create_search = true;
+        self.new_search_name.clear();
+        self.advanced = true;
     }
 
     pub fn advanced(
@@ -297,12 +319,31 @@ impl Library {
         let mut remove = false;
         let mut close = false;
         let c = &mut self.editing;
+        let editing_id = self.smart.filter(|_| !self.create_search);
+        let name = if self.create_search {
+            &mut self.new_search_name
+        } else {
+            &mut self.search_name
+        };
         ui.sheet("advanced")
             .side(cpui::Side::Right)
             .size(414)
-            .title("高级搜索")
+            .title(if self.create_search {
+                "新建智能文件夹"
+            } else {
+                "高级搜索"
+            })
             .children(|ui| {
                 ui.scroll().fill().gap(8).children(|ui| {
+                    if self.create_search {
+                        ui.text_input(name)
+                            .placeholder("智能文件夹名称")
+                            .aria_label("智能文件夹名称")
+                            .w_fill();
+                        if ui.button("保存智能文件夹").primary().w_fill().clicked() {
+                            save = true;
+                        }
+                    }
                     ui.text("搜索范围").font_semibold();
                     if choice(ui, "全部账户", c.accounts.is_empty()) {
                         c.accounts.clear();
@@ -403,24 +444,24 @@ impl Library {
                         c.accounts.retain(|id| accounts.iter().any(|a| a.id == *id));
                         c.folder = None;
                     }
-                    ui.text_input(&mut self.search_name)
-                        .placeholder("智能文件夹名称")
-                        .w_fill();
-                    if ui
-                        .button(if self.smart.is_some() {
-                            "更新智能文件夹"
-                        } else {
-                            "保存搜索"
-                        })
-                        .w_fill()
-                        .clicked()
-                    {
-                        save = true;
-                    }
-                    if self.smart.is_some()
-                        && ui.button("删除智能文件夹").danger().w_fill().clicked()
-                    {
-                        remove = true;
+                    if !self.create_search {
+                        ui.text_input(name).placeholder("智能文件夹名称").w_fill();
+                        if ui
+                            .button(if editing_id.is_some() {
+                                "更新智能文件夹"
+                            } else {
+                                "保存搜索"
+                            })
+                            .w_fill()
+                            .clicked()
+                        {
+                            save = true;
+                        }
+                        if editing_id.is_some()
+                            && ui.button("删除智能文件夹").danger().w_fill().clicked()
+                        {
+                            remove = true;
+                        }
                     }
                     if !self.notice.is_empty() {
                         ui.text(&self.notice).text_sm();
@@ -433,12 +474,12 @@ impl Library {
                     if ui.button("取消").clicked() {
                         close = true;
                     }
-                    if ui.button("搜索").primary().clicked() {
+                    if !self.create_search && ui.button("搜索").primary().clicked() {
                         apply = true;
                     }
                 });
             });
-        if remove && let Some(id) = self.smart {
+        if remove && let Some(id) = editing_id {
             db.0.execute("DELETE FROM searches WHERE id=?1", [id])?;
             self.reset();
             query.clear();
@@ -456,12 +497,15 @@ impl Library {
                 return Ok(false);
             }
             if save {
-                match db.save_search(self.smart, &self.search_name, c) {
+                match db.save_search(editing_id, name, c) {
                     Ok(id) => self.smart = Some(id),
                     Err(_) => {
                         self.notice = "请填写唯一的文件夹名称".into();
                         return Ok(false);
                     }
+                }
+                if self.create_search {
+                    self.search_name = std::mem::take(&mut self.new_search_name);
                 }
                 self.catalog = db.catalog()?;
             }

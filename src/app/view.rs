@@ -93,13 +93,17 @@ impl Posta {
                 });
             });
             let inbox = self.inbox.as_mut().unwrap();
-            let previous = inbox.folder;
+            let previous = (!inbox.library.active()
+                && self.local.is_none()
+                && self.live.as_ref().is_none_or(|l| l.queue.is_none()))
+            .then_some(inbox.folder);
+            let mut current = previous;
             ui.with_theme(theme, |ui| {
                 ui.scroll().fill().px(10).gap(2).children(|ui| {
-                    ui.sidebar_item(&mut inbox.folder, Folder::Inbox, zh::INBOX)
+                    ui.sidebar_item(&mut current, Some(Folder::Inbox), zh::INBOX)
                         .icon(I::Inbox)
                         .badge(inbox.unread.iter().sum::<usize>());
-                    ui.sidebar_item(&mut inbox.folder, Folder::Starred, zh::STARS)
+                    ui.sidebar_item(&mut current, Some(Folder::Starred), zh::STARS)
                         .icon(I::Star);
                     if let Some(live) = &mut self.live {
                         let mut reminders = false;
@@ -180,9 +184,43 @@ impl Posta {
                         self.jump = Some(0);
                         ui.close_dialog("nav");
                     }
+                    if let Some(live) = &mut self.live {
+                        let trigger = ui
+                            .button("新建")
+                            .small()
+                            .ghost()
+                            .icon(I::Plus)
+                            .w_fill()
+                            .response();
+                        let chosen = ui.dropdown_menu(&trigger).children(|ui| {
+                            if ui.menu_item("新建文件夹").clicked() {
+                                let owner = match inbox.folder {
+                                    Folder::Account(i) => Some(live.accounts[i].id.as_str()),
+                                    Folder::Server(i) => Some(inbox.folders[i].0.as_str()),
+                                    _ => inbox.selected.map(|i| {
+                                        live.accounts[inbox.headers[i].account].id.as_str()
+                                    }),
+                                };
+                                live.actions.create_folder(owner);
+                            } else if ui.menu_item("新建标签或分组").clicked() {
+                                inbox.library.create_tags = true;
+                            } else if ui.menu_item("新建智能文件夹").clicked() {
+                                inbox.library.new_search();
+                            } else {
+                                return false;
+                            }
+                            true
+                        });
+                        if chosen == Some(true) {
+                            live.queue = None;
+                            self.local = None;
+                            ui.close_dialog("nav");
+                            ui.request_repaint();
+                        }
+                    }
                     ui.sidebar_label(zh::ACCOUNTS);
                     for (i, name) in inbox.labels.iter().enumerate() {
-                        ui.sidebar_item(&mut inbox.folder, Folder::Account(i), name)
+                        ui.sidebar_item(&mut current, Some(Folder::Account(i)), name)
                             .icon(I::Mail)
                             .badge(inbox.unread[i]);
                         if let Some(live) = &mut self.live {
@@ -221,17 +259,28 @@ impl Posta {
                                     ui.close_dialog("nav");
                                 }
                             });
-                            for (j, (owner, folder)) in inbox.folders.iter().enumerate() {
-                                if *owner == profile.id {
-                                    ui.sidebar_item(&mut inbox.folder, Folder::Server(j), folder)
-                                        .icon(I::FolderOpen);
-                                }
+                            if inbox.folders.iter().any(|(owner, _)| *owner == profile.id) {
+                                ui.key(("folders", &profile.id), |ui| {
+                                    ui.collapsible("文件夹").children(|ui| {
+                                        for (j, (owner, folder)) in inbox.folders.iter().enumerate()
+                                        {
+                                            if *owner == profile.id {
+                                                ui.sidebar_item(
+                                                    &mut current,
+                                                    Some(Folder::Server(j)),
+                                                    folder,
+                                                )
+                                                .icon(I::FolderOpen);
+                                            }
+                                        }
+                                    })
+                                });
                             }
                         }
                     }
                     if let Some(live) = &mut self.live {
                         if ui
-                            .button("文件夹")
+                            .button("管理文件夹")
                             .icon(I::Folder)
                             .ghost()
                             .w_fill()
@@ -271,7 +320,10 @@ impl Posta {
                     }
                 });
             });
-            if inbox.folder != previous {
+            if current != previous
+                && let Some(folder) = current
+            {
+                inbox.folder = folder;
                 inbox.library.reset();
                 inbox.library.return_to = None;
                 inbox.query.clear();

@@ -301,6 +301,14 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     assert!(h.app.live.as_ref().unwrap().body.is_some());
     capture(&h, "offline");
+    h.click(Role::Button, "新建");
+    h.settle();
+    h.click(Role::MenuItem, "新建智能文件夹");
+    h.settle();
+    capture(&h, "new-smart");
+    assert!(h.find(Role::TextInput, "智能文件夹名称").is_some());
+    h.click(Role::Button, "取消");
+    h.settle();
     h.shortcut(Shortcut::command('f'));
     h.settle();
     assert!(h.find(Role::Button, zh::NEXT).is_some());
@@ -451,6 +459,16 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     assert!(h.find(Role::Button, "整理").is_some());
     h.click(Role::Button, zh::BACK);
     h.settle();
+    h.click(Role::Button, zh::SHOW_NAV);
+    h.settle();
+    capture(&h, "navigation");
+    h.click(Role::Button, "新建");
+    h.settle();
+    h.click(Role::MenuItem, "新建标签或分组");
+    h.settle();
+    assert!(h.find(Role::TextInput, "标签名称").is_some());
+    h.click(Role::Button, "完成");
+    h.settle();
     h.secondary_click_at((170., 175.));
     h.settle();
     db.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
@@ -462,6 +480,33 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     let index = db.index().unwrap();
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(first));
     assert!(index.iter().all(|r| r.starred == (r.key == second)));
+    h.resize(1280, 800);
+    h.settle();
+    for name in ["常用条件", "另一组条件"] {
+        h.click(Role::Button, "新建");
+        h.settle();
+        h.click(Role::MenuItem, "新建智能文件夹");
+        h.settle();
+        h.click(Role::TextInput, "智能文件夹名称");
+        h.type_text(name);
+        h.click(Role::Button, "保存智能文件夹");
+        h.settle();
+        assert!(h.find(Role::Button, name).is_some());
+    }
+    assert_eq!(db.catalog().unwrap().searches.len(), 2);
+    h.click(Role::Button, "管理文件夹");
+    h.settle();
+    h.click(Role::Button, "收件箱");
+    h.settle();
+    h.click(Role::Button, "固定文件夹");
+    h.settle();
+    assert_eq!(
+        db.catalog().unwrap().pins,
+        vec![(profile.id.clone(), "INBOX".into())]
+    );
+    h.click(Role::Button, "取消固定");
+    h.settle();
+    assert!(db.catalog().unwrap().pins.is_empty());
 }
 
 #[test]
