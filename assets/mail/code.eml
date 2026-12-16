@@ -1,0 +1,9 @@
+From: 账户中心 <account@studio.example>
+To: 沐言 <mu@example.org>
+Date: Wed, 16 Dec 2026 07:40:00 +0800
+Subject: 登录验证码
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<p>本次登录验证码为 <b>083421</b>，五分钟内有效。</p><p>如果并非本人操作，请忽略此邮件。</p>

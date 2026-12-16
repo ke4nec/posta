@@ -1,0 +1,15 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod components;
+mod mail;
+mod platform;
+mod zh;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(desktop) = platform::Desktop::acquire()? else {
+        return Ok(());
+    };
+    cpui::run(app::options(), app::Posta::new(desktop))?;
+    Ok(())
+}

@@ -1,0 +1,472 @@
+use super::{
+    Posta,
+    inbox::{Filter, Folder},
+};
+use crate::{
+    components::{
+        Palette, action,
+        editor::Editor,
+        reader::{Command, Reader},
+        row::MailRow,
+        rule,
+    },
+    platform, zh,
+};
+use cpui::{Appearance, FileDialog, IconName as I, Key, Side, Ui};
+
+impl Posta {
+    pub(super) fn layout(&mut self, ui: &mut Ui<'_>) {
+        let width = ui.window_size().0;
+        if width >= 1080.0 && !self.collapsed {
+            let mut nav = self.nav;
+            ui.resizable(&mut nav)
+                .min(180)
+                .max(290)
+                .first(|ui| self.navigation(ui, false))
+                .second(|ui| self.work(ui, false));
+            self.nav = nav;
+        } else {
+            self.work(ui, true);
+        }
+        ui.sheet("nav")
+            .side(Side::Left)
+            .size(250)
+            .children(|ui| self.navigation(ui, true));
+    }
+
+    fn navigation(&mut self, ui: &mut Ui<'_>, drawer: bool) {
+        let mut theme = ui.theme();
+        let palette = Palette::new(theme.is_dark());
+        theme.background = palette.side;
+        theme.secondary = palette.nav;
+        theme.muted = palette.nav;
+        ui.column().fill().bg(palette.side).children(|ui| {
+            ui.row()
+                .h(52)
+                .w_fill()
+                .pl(18)
+                .pr(12)
+                .items_center()
+                .gap(9)
+                .drag_window()
+                .children(|ui| {
+                    ui.image(&self.art.logo).size(26, 26);
+                    ui.text(zh::APP).font_semibold().text_size(19);
+                    ui.spacer();
+                    if action(ui, I::Sidebar, zh::HIDE_NAV) {
+                        if drawer {
+                            ui.close_dialog("nav");
+                        } else {
+                            self.collapsed = true;
+                        }
+                    }
+                });
+            let compose_theme = cpui::Theme {
+                foreground: palette.accent,
+                border: theme.border.mix(palette.accent, 0.18),
+                surface: if theme.is_dark() {
+                    theme.background.mix(palette.accent, 0.13)
+                } else {
+                    theme.surface
+                },
+                ..theme
+            };
+            ui.column().w_fill().px(14).pt(6).pb(12).children(|ui| {
+                ui.with_theme(compose_theme, |ui| {
+                    if ui
+                        .button(zh::NEW)
+                        .outline()
+                        .icon(I::Edit)
+                        .large()
+                        .w_fill()
+                        .clicked()
+                    {
+                        ui.close_dialog("nav");
+                        self.compose(Editor::default());
+                    }
+                });
+            });
+            let inbox = self.inbox.as_mut().unwrap();
+            let previous = inbox.folder;
+            ui.with_theme(theme, |ui| {
+                ui.scroll().fill().px(10).gap(2).children(|ui| {
+                    ui.sidebar_item(&mut inbox.folder, Folder::Inbox, zh::INBOX)
+                        .icon(I::Inbox)
+                        .badge(inbox.unread.iter().sum::<usize>());
+                    ui.sidebar_item(&mut inbox.folder, Folder::Starred, zh::STARS)
+                        .icon(I::Star);
+                    if let Some(editor) = &mut self.editor
+                        && ui
+                            .button(zh::DRAFT)
+                            .ghost()
+                            .icon(I::FileText)
+                            .w_fill()
+                            .clicked()
+                    {
+                        editor.restore = true;
+                        editor.collapsed = false;
+                        ui.close_dialog("nav");
+                    }
+                    ui.sidebar_label(zh::ACCOUNTS);
+                    for (i, name) in zh::ACCOUNT_NAMES.iter().enumerate() {
+                        ui.sidebar_item(&mut inbox.folder, Folder::Account(i), name)
+                            .icon(I::Mail)
+                            .badge(inbox.unread[i]);
+                    }
+                    ui.sidebar_label(zh::DEMO);
+                    if ui
+                        .button(zh::FILES)
+                        .icon(I::FolderOpen)
+                        .ghost()
+                        .w_fill()
+                        .clicked()
+                    {
+                        ui.close_dialog("nav");
+                        ui.show_file_dialog("eml", FileDialog::open_file().filter("EML", &["eml"]));
+                    }
+                });
+            });
+            if inbox.folder != previous {
+                inbox.refresh();
+                self.back();
+                self.jump = Some(0);
+                ui.close_dialog("nav");
+            }
+            ui.row()
+                .w_fill()
+                .h(48)
+                .items_center()
+                .px(12)
+                .gap(3)
+                .children(|ui| {
+                    if action(ui, I::Bell, zh::NOTICE)
+                        && let Some(desktop) = &mut self.desktop
+                    {
+                        self.message = desktop.notify(ui.waker()).err();
+                    }
+                    if action(ui, I::PanelBottom, zh::HIDE) {
+                        if self.desktop.as_ref().is_some_and(|d| d.has_tray()) {
+                            ui.hide_window();
+                        } else {
+                            self.message = Some(zh::TRAY_FAILED);
+                        }
+                    }
+                    ui.spacer();
+                    if action(
+                        ui,
+                        if theme.is_dark() { I::Sun } else { I::Moon },
+                        zh::THEME,
+                    ) {
+                        ui.set_appearance(if theme.is_dark() {
+                            Appearance::Light
+                        } else {
+                            Appearance::Dark
+                        });
+                    }
+                });
+        });
+    }
+
+    fn work(&mut self, ui: &mut Ui<'_>, hidden: bool) {
+        let width = ui.window_size().0;
+        let narrow = width < 760.0;
+        ui.column().fill().children(|ui| {
+            ui.row()
+                .h(51)
+                .w_fill()
+                .px(12)
+                .items_center()
+                .gap(5)
+                .drag_window()
+                .children(|ui| {
+                    if hidden {
+                        if action(ui, I::Menu, zh::SHOW_NAV) {
+                            if width >= 1080.0 {
+                                self.collapsed = false;
+                            } else {
+                                ui.open_dialog("nav");
+                            }
+                        }
+                        if action(ui, I::Edit, zh::NEW) {
+                            self.compose(Editor::default());
+                        }
+                    }
+                    let inbox = self.inbox.as_mut().unwrap();
+                    let theme = ui.theme();
+                    let size = (width * 0.38).clamp(360.0, 620.0).min(width - 268.0);
+                    ui.row()
+                        .w(size)
+                        .h(34)
+                        .rounded(10)
+                        .bg(theme.muted)
+                        .items_center()
+                        .px(6)
+                        .focus_within(|s| s.border(1, theme.ring))
+                        .children(|ui| {
+                            let input = ui
+                                .text_input(&mut inbox.query)
+                                .placeholder(zh::SEARCH)
+                                .aria_label(zh::SEARCH)
+                                .unframed()
+                                .icon(I::Search)
+                                .clearable()
+                                .w_fill()
+                                .response();
+                            if self.focus_search {
+                                ui.focus(&input);
+                                self.focus_search = false;
+                            }
+                            if input.changed() {
+                                inbox.refresh();
+                                self.jump = Some(0);
+                                self.reading = false;
+                                self.local = None;
+                                self.loading = None;
+                                self.reader = Reader::default();
+                            }
+                            if size > 300.0 && inbox.query.is_empty() {
+                                ui.text("Ctrl K").text_sm().muted();
+                            }
+                        });
+                    ui.spacer();
+                    if width > 820.0 {
+                        ui.text(zh::DEMO).text_sm().muted();
+                    }
+                    if action(
+                        ui,
+                        if self.incoming.is_some() {
+                            I::Pause
+                        } else {
+                            I::Refresh
+                        },
+                        if self.incoming.is_some() {
+                            zh::SYNCING
+                        } else {
+                            zh::SYNC
+                        },
+                    ) {
+                        self.toggle_sync(ui);
+                    }
+                    if action(ui, I::Minus, zh::MIN) {
+                        ui.minimize_window();
+                    }
+                    let maximized = ui.window_maximized();
+                    if ui
+                        .button(zh::EXPAND)
+                        .icon(if maximized {
+                            I::WindowRestore
+                        } else {
+                            I::WindowMaximize
+                        })
+                        .icon_only()
+                        .tooltip(zh::EXPAND)
+                        .ghost()
+                        .maximize_button()
+                        .clicked()
+                    {
+                        ui.set_window_maximized(!maximized);
+                    }
+                    if action(ui, I::Close, zh::CLOSE) {
+                        ui.request_close();
+                    }
+                });
+            rule(ui);
+            if let Some(text) = self.message {
+                ui.row().w_fill().px(12).items_center().children(|ui| {
+                    ui.text(text).w_fill();
+                    if action(ui, I::Close, zh::CLEAR) {
+                        self.message = None;
+                    }
+                });
+            }
+            if narrow {
+                if self.reading {
+                    self.read(ui, true);
+                } else {
+                    self.list(ui);
+                }
+            } else {
+                let initial = (width * 0.28).clamp(336.0, 410.0) - 5.0;
+                let mut list = self.list.unwrap_or(initial);
+                ui.resizable(&mut list)
+                    .min(290)
+                    .min_rest(348)
+                    .max(510)
+                    .first(|ui| self.list(ui))
+                    .second(|ui| self.read(ui, false));
+                if list != initial {
+                    self.list = Some(list);
+                }
+            }
+        });
+    }
+
+    fn list(&mut self, ui: &mut Ui<'_>) {
+        let inbox = self.inbox.as_mut().unwrap();
+        ui.column().fill().children(|ui| {
+            ui.row()
+                .h(51)
+                .w_fill()
+                .pl(18)
+                .pr(14)
+                .items_center()
+                .children(|ui| {
+                    ui.text(inbox.folder.title()).font_semibold().text_size(17);
+                    ui.spacer();
+                    if action(ui, I::List, zh::COMPACT) {
+                        self.compact = !self.compact;
+                        self.restore_list = true;
+                    }
+                });
+            ui.row().w_fill().px(16).pb(9).children(|ui| {
+                if ui
+                    .segmented(&mut inbox.filter)
+                    .small()
+                    .w_fill()
+                    .children(|tabs| {
+                        tabs.item(Filter::All, zh::ALL);
+                        tabs.item(Filter::Unread, zh::UNREAD);
+                        tabs.item(Filter::Attachment, zh::WITH_FILES);
+                    })
+                {
+                    inbox.refresh();
+                    self.reader = Reader::default();
+                    self.jump = Some(0);
+                }
+            });
+            if inbox.pending > 0
+                && ui
+                    .button(format_args!("{} {}", inbox.pending, zh::NEW_MAIL))
+                    .w_fill()
+                    .clicked()
+            {
+                inbox.pending = 0;
+                inbox.refresh();
+                self.jump = Some(0);
+            }
+            if inbox.visible.is_empty() {
+                ui.text(zh::EMPTY).muted().self_center();
+                return;
+            }
+            let mut select = None;
+            let mut toggle = None;
+            let mut move_to = None;
+            let list = ui
+                .list(inbox.visible.len())
+                .row_height(if self.compact { 66 } else { 86 })
+                .fill()
+                .row_key(|row| inbox.visible[row])
+                .show(|ui, row| {
+                    let id = inbox.visible[row];
+                    let h = &inbox.headers[id];
+                    let letter = &inbox.samples[h.sample];
+                    let row_view = MailRow {
+                        name: &letter.name,
+                        subject: &letter.subject,
+                        preview: zh::SAMPLE_PREVIEW[h.sample],
+                        time: h.time,
+                        account: h.account,
+                        portrait: Some(h.sample),
+                        attachment: !letter.attachments.is_empty(),
+                        selected: inbox.selected == Some(id) && self.local.is_none(),
+                        unread: h.unread,
+                        starred: h.starred,
+                        compact: self.compact,
+                    };
+                    let (hit, starred) = row_view.show(ui, &self.art);
+                    if starred {
+                        toggle = Some(id);
+                    }
+                    if self.focus_row == Some(row) {
+                        ui.focus(&hit);
+                        self.focus_row = None;
+                    }
+                    if !starred && (hit.clicked() || ui.key_pressed_on(&hit, Key::Enter)) {
+                        select = Some(id);
+                    }
+                    if ui.key_pressed_on(&hit, Key::Down) {
+                        move_to = Some((row + 1).min(inbox.visible.len() - 1));
+                    }
+                    if ui.key_pressed_on(&hit, Key::Up) {
+                        move_to = Some(row.saturating_sub(1));
+                    }
+                    if ui.key_pressed_on(&hit, Key::Space) {
+                        toggle = Some(id);
+                    }
+                });
+            if let Some(row) = move_to {
+                select = Some(inbox.visible[row]);
+                self.focus_row = Some(row);
+                ui.scroll_to_row(&list, row);
+                ui.request_repaint();
+            }
+            if let Some(row) = self.jump.take() {
+                ui.set_top_row(&list, row, 0);
+                self.restore_list = false;
+            } else if self.restore_list {
+                ui.set_top_row(&list, self.top.0, self.top.1);
+                self.restore_list = false;
+            } else {
+                self.top = ui.top_row(&list);
+            }
+            if let Some(id) = toggle {
+                inbox.headers[id].starred = !inbox.headers[id].starred;
+                if inbox.folder == Folder::Starred {
+                    inbox.refresh();
+                }
+            }
+            if let Some(id) = select {
+                inbox.selected = Some(id);
+                self.reader = Reader::default();
+                self.reading = move_to.is_none() || ui.window_size().0 >= 760.0;
+                ui.request_repaint();
+                self.loading = None;
+                self.local = None;
+            }
+        });
+    }
+
+    fn read(&mut self, ui: &mut Ui<'_>, narrow: bool) {
+        let inbox = self.inbox.as_ref().unwrap();
+        if self.loading.is_some() {
+            ui.text(zh::OPENING);
+            return;
+        }
+        let Some(mail) = self.local.as_ref().or_else(|| inbox.current()) else {
+            return;
+        };
+        let origin = inbox.selected.filter(|_| self.local.is_none()).map(|id| {
+            let h = &inbox.headers[id];
+            (h.sample, h.account)
+        });
+        let command = ui.column().fill().children(|ui| {
+            ui.key((inbox.selected, self.local.is_some()), |ui| {
+                self.reader.show(ui, &self.art, mail, origin, narrow)
+            })
+        });
+        match command {
+            Some(Command::Back) => self.back(),
+            Some(Command::Reply | Command::Forward) => {
+                let reply = matches!(command, Some(Command::Reply));
+                let prefix = if reply {
+                    zh::REPLY_PREFIX
+                } else {
+                    zh::FWD_PREFIX
+                };
+                self.compose(Editor {
+                    account: origin.map(|o| o.1).unwrap_or_default(),
+                    to: if reply {
+                        mail.address.clone()
+                    } else {
+                        String::new()
+                    },
+                    subject: format!("{prefix}{}", mail.subject),
+                    body: format!("\n\n> {}", mail.plain.replace('\n', "\n> ")),
+                    ..Editor::default()
+                });
+            }
+            Some(Command::Visit(url)) => self.message = platform::browse(&url).err(),
+            None => {}
+        }
+    }
+}

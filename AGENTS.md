@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-`posta` is a new repository. When adding the first module, follow the chosen language’s standard layout. If the toolchain leaves placement open, use `src/` for source code, `tests/` for automated tests, and `assets/` for runtime resources. Keep test fixtures beside the tests that use them. Create directories as they become necessary.
+Posta targets Windows x64 with Rust and CPUI. `src/app/` owns the desktop application, `src/components/` the reusable UI, `src/mail/` message parsing and `src/platform.rs` Windows integration. Localized strings live in `src/zh.rs`. Bundled resources and prototype EMLs live in `assets/`. Keep unit tests beside the code and integration tests in `tests/`.
 
 ## Development Commands
 
@@ -13,7 +13,14 @@ Run these commands from the repository root.
 - `git diff --cached` shows the proposed commit, including newly staged files.
 - `git diff --cached --check` checks staged changes for whitespace errors and conflict markers.
 
-Build, local run, and test commands are pending toolchain selection. Document the exact commands and prerequisites here when introducing the first runnable module.
+Use Windows 10/11 x64, Rust 1.97.1 (stable MSVC, rustfmt and clippy), Visual Studio C++ build tools and the Windows SDK. Cargo resolves the pinned dependencies in Cargo.lock. Measurements below are from the M0 Windows 11 machine.
+
+- `cargo build --locked --release` builds `target/release/posta.exe` (79 s cold, 8.08 s incremental).
+- `cargo run --locked` launches Posta. `cargo run --release --locked -- assets/mail/trip.eml` opens an EML.
+- `cargo test --locked mail::tests` runs the parser subset (0.35 s warm).
+- `cargo test --locked` runs the quick regression suite (5.21 s build and 0.66 s tests after edits).
+- `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` check source quality.
+- `cargo test --locked --release -- --include-ignored --nocapture --test-threads=1` also measures scrolling, renders UI samples in target and exercises a session-only synthetic Windows credential that the test deletes.
 
 ## Coding Style and Naming
 
@@ -21,7 +28,7 @@ Follow the language’s standard formatter for indentation and spacing. Document
 
 ## Testing Guidelines
 
-The repository has no test framework or coverage threshold yet. Name tests after the behavior they verify, such as `rejects_empty_input`. For a bug fix, reproduce the failure and add a regression test when existing checks would miss it. For documentation changes, check paths, commands, and Markdown formatting.
+Use Rust tests and cpui-test. Name tests after the behavior they verify, such as `rejects_empty_input`. For a bug fix, reproduce the failure and add a regression test when existing checks would miss it. For documentation changes, check paths, commands, and Markdown formatting.
 
 ## Commits and Pull Requests
 

@@ -1,0 +1,221 @@
+use crate::zh;
+use cpui::{AppControl, Bitmap, Waker, Window};
+use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
+use cpui_notify::{Notification, Notifications};
+use std::ffi::OsString;
+use std::path::PathBuf;
+use url::Url;
+
+const ID: &str = "Posta.Desktop";
+
+pub fn logo() -> Bitmap {
+    Bitmap::from_png(include_bytes!("../assets/logo.png")).expect("design logo")
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Activation {
+    Open(PathBuf),
+    Compose {
+        to: String,
+        subject: String,
+        body: String,
+    },
+    Inbox,
+}
+
+fn activation(arg: OsString) -> Option<Activation> {
+    if let Some(s) = arg.to_str()
+        && let Ok(uri) = Url::parse(s)
+        && uri.scheme() == "mailto"
+    {
+        let mut subject = String::new();
+        let mut body = String::new();
+        for (key, value) in uri.query_pairs() {
+            match key.as_ref() {
+                "subject" => subject = value.replace(['\r', '\n'], " "),
+                "body" => body = value.into_owned(),
+                _ => {}
+            }
+        }
+        let encoded = format!("to={}", uri.path().replace('+', "%2B").replace('&', "%26"));
+        let (_, to) = url::form_urlencoded::parse(encoded.as_bytes()).next()?;
+        if to.contains(['\r', '\n', '\0']) {
+            return None;
+        }
+        return Some(Activation::Compose {
+            to: to.into_owned(),
+            subject,
+            body,
+        });
+    }
+    let path = PathBuf::from(arg);
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("eml"))
+        .then_some(Activation::Open(path))
+}
+
+pub struct Desktop {
+    instance: SingleInstance,
+    tray: Option<Tray>,
+    notifications: Option<Notifications>,
+    initial: Vec<Activation>,
+}
+
+impl Desktop {
+    pub fn acquire() -> Result<Option<Self>, cpui_desktop::Error> {
+        let instance = match SingleInstance::acquire(ID)? {
+            Acquired::Held(instance) => instance,
+            Acquired::Forwarded => return Ok(None),
+        };
+        let tray = Tray::new(ID, &logo()).ok();
+        if let Some(t) = &tray {
+            t.set_tooltip(zh::APP);
+            t.set_menu(
+                &TrayMenu::new()
+                    .item(TrayItem::new("open", zh::OPEN))
+                    .item(TrayItem::new("quit", zh::QUIT)),
+            );
+        }
+        Ok(Some(Self {
+            instance,
+            tray,
+            notifications: None,
+            initial: std::env::args_os().skip(1).filter_map(activation).collect(),
+        }))
+    }
+
+    pub fn notify(&mut self, waker: Waker) -> Result<(), &'static str> {
+        if self.notifications.is_none() {
+            self.notifications =
+                Some(Notifications::new(zh::APP, waker).map_err(|_| zh::NOTIFY_FAILED)?);
+        }
+        self.notifications
+            .as_ref()
+            .unwrap()
+            .send(
+                "inbox",
+                Notification::new(zh::APP)
+                    .body(zh::NOTIFIED)
+                    .show_in_front(true),
+            )
+            .map_err(|_| zh::NOTIFY_FAILED)
+    }
+
+    pub fn has_tray(&self) -> bool {
+        self.tray.is_some()
+    }
+
+    pub fn poll(&mut self, app: &mut AppControl<'_>) -> Vec<Activation> {
+        self.instance.wake_with(app.waker());
+        let mut events = std::mem::take(&mut self.initial);
+        let mut focus = false;
+        for launch in self.instance.activations() {
+            focus = true;
+            events.extend(
+                launch
+                    .args()
+                    .iter()
+                    .cloned()
+                    .filter_map(activation)
+                    .map(|event| match event {
+                        Activation::Open(path) => Activation::Open(launch.cwd().join(path)),
+                        event => event,
+                    }),
+            );
+        }
+        if let Some(tray) = &self.tray {
+            tray.wake_with(app.waker());
+            for event in tray.events() {
+                match event {
+                    TrayEvent::Menu(key) if key == "quit" => app.request_close(Window::MAIN),
+                    _ => focus = true,
+                }
+            }
+        }
+        if self
+            .notifications
+            .as_ref()
+            .is_some_and(|n| !n.clicked().is_empty())
+        {
+            events.push(Activation::Inbox);
+            focus = true;
+        }
+        if focus {
+            app.show_window(Window::MAIN);
+            app.focus_window(Window::MAIN);
+        }
+        events
+    }
+}
+
+pub fn browse(url: &Url) -> Result<(), &'static str> {
+    use std::ptr::null;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let wide: Vec<_> = url.as_str().encode_utf16().chain([0]).collect();
+    // Only explicit clicks on parsed HTTP(S) links reach the shell.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            null(),
+            wide.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as isize <= 32 {
+        Err(zh::BAD_LINK)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mailto_preserves_plus_and_rejects_header_breaks() {
+        assert_eq!(
+            activation(
+                "mailto:a+tag%40example.org?subject=%E8%AF%95&body=line%0A2&attach=file".into()
+            ),
+            Some(Activation::Compose {
+                to: "a+tag@example.org".into(),
+                subject: "试".into(),
+                body: "line\n2".into()
+            })
+        );
+        assert!(activation("mailto:a@x.test%0abcc:b@x.test".into()).is_none());
+    }
+
+    #[test]
+    #[ignore = "writes a process-specific, session-only synthetic Windows credential"]
+    fn credential_roundtrip() {
+        use windows_sys::Win32::Security::Credentials::*;
+        let target: Vec<_> = format!("Posta.M0.{}\0", std::process::id())
+            .encode_utf16()
+            .collect();
+        let mut dummy = *b"synthetic-probe";
+        // The target and blob live until CredWriteW returns. Read allocations belong to CredFree.
+        unsafe {
+            let mut item: CREDENTIALW = std::mem::zeroed();
+            item.Type = CRED_TYPE_GENERIC;
+            item.TargetName = target.as_ptr().cast_mut();
+            item.Persist = CRED_PERSIST_SESSION;
+            item.CredentialBlob = dummy.as_mut_ptr();
+            item.CredentialBlobSize = dummy.len() as u32;
+            assert_ne!(CredWriteW(&item, 0), 0);
+            let mut read = std::ptr::null_mut();
+            let found = CredReadW(target.as_ptr(), item.Type, 0, &mut read) != 0;
+            let matches = found
+                && (*read).CredentialBlobSize as usize == dummy.len()
+                && std::slice::from_raw_parts((*read).CredentialBlob, dummy.len()) == dummy;
+            if found {
+                CredFree(read.cast());
+            }
+            assert_ne!(CredDeleteW(target.as_ptr(), item.Type, 0), 0);
+            assert!(matches);
+        }
+    }
+}

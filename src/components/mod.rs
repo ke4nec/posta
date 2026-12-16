@@ -1,0 +1,122 @@
+pub mod editor;
+pub mod reader;
+pub mod row;
+
+use crate::{platform, zh};
+use cpui::{Bitmap, Color, IconName, Motion, Theme, Ui};
+
+pub struct Palette {
+    pub side: Color,
+    pub tint: Color,
+    pub accent: Color,
+    pub nav: Color,
+    pub star: Color,
+    pub line: Color,
+    pub indicator: Color,
+    pub accounts: [Color; 3],
+}
+
+impl Palette {
+    pub fn new(dark: bool) -> Self {
+        let pair = |light, night| Color::hex(if dark { night } else { light });
+        Self {
+            side: pair(0xf7f7f9, 0x18191b),
+            tint: pair(0xedf5ff, 0x1d334c),
+            accent: pair(0x005fc5, 0x73b6ff),
+            nav: pair(0xe7e8ec, 0x2e3035),
+            star: pair(0xc97700, 0xffb340),
+            line: pair(0xeff0f3, 0x292b30),
+            indicator: pair(0x0a7cff, 0x58adff),
+            accounts: [
+                pair(0x16834f, 0x58cf87),
+                pair(0x246bce, 0x7db8ff),
+                pair(0xb65d0b, 0xffb15f),
+            ],
+        }
+    }
+
+    pub fn theme(dark: bool) -> Theme {
+        let p = Self::new(dark);
+        let pair = |light, night| Color::hex(if dark { night } else { light });
+        let base = if dark { Theme::dark() } else { Theme::light() };
+        Theme {
+            background: pair(0xffffff, 0x1f2023),
+            surface: pair(0xffffff, 0x1f2023),
+            foreground: pair(0x1c1d20, 0xf2f3f5),
+            muted_foreground: pair(0x63656c, 0xa6a8b0),
+            muted: pair(0xf3f4f6, 0x28292d),
+            border: pair(0xe9eaee, 0x313338),
+            secondary: pair(0xf3f4f7, 0x2b2d31),
+            accent: pair(0x0068d6, 0x0c73db),
+            ring: p.accent,
+            font_size: 14.0,
+            font_size_sm: 12.0,
+            font_size_heading: 17.0,
+            font_size_title: 22.0,
+            radius_sm: 6.0,
+            radius: 8.0,
+            radius_lg: 13.0,
+            control_height: 32.0,
+            control_height_sm: 26.0,
+            control_height_lg: 38.0,
+            row_height: 32.0,
+            spacing: 8.0,
+            motion: 0.14,
+            ..base
+        }
+    }
+}
+
+pub fn transition() -> Motion {
+    Motion::new(0.14).cubic_bezier(0.25, 0.1, 0.25, 1.0)
+}
+
+pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
+    ui.button(name)
+        .ghost()
+        .icon(icon)
+        .icon_only()
+        .tooltip(name)
+        .clicked()
+}
+
+pub fn rule(ui: &mut Ui<'_>) {
+    let line = Palette::new(ui.theme().is_dark()).line;
+    ui.row().w_fill().h(1).bg(line);
+}
+
+pub struct Artwork {
+    pub logo: Bitmap,
+    portraits: [Bitmap; 2],
+}
+
+impl Default for Artwork {
+    fn default() -> Self {
+        Self {
+            logo: platform::logo(),
+            portraits: [
+                Bitmap::from_png(include_bytes!("../../assets/lin.png")).expect("portrait"),
+                Bitmap::from_png(include_bytes!("../../assets/chen.png")).expect("portrait"),
+            ],
+        }
+    }
+}
+
+impl Artwork {
+    pub fn portrait(&self, ui: &mut Ui<'_>, sample: Option<usize>, name: &str, size: u32) {
+        if let Some(bitmap) = sample.and_then(|i| self.portraits.get(i)) {
+            ui.image(bitmap).size(size, size).alt(name);
+        } else {
+            ui.avatar(name.chars().next().unwrap_or('?').to_string())
+                .size(size);
+        }
+    }
+}
+
+pub fn account(ui: &mut Ui<'_>, index: usize) {
+    let color = Palette::new(ui.theme().is_dark()).accounts[index];
+    ui.row().items_center().gap(4).children(|ui| {
+        ui.row().size(6, 6).rounded_full().bg(color);
+        ui.text(zh::ACCOUNT_NAMES[index]).text_size(11).muted();
+    });
+}

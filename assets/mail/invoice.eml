@@ -1,0 +1,9 @@
+From: 云行出行 <bill@trip.example>
+To: 沐言 <mu@example.org>
+Date: Wed, 16 Dec 2026 08:56:00 +0800
+Subject: 电子发票已开具
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<h2>行程电子发票</h2><p>您申请的 12 月行程电子发票已开具，请查收附件。</p><table><tr><td>发票详情<table><tr><th>日期</th><th>含税金额</th></tr><tr><td>2026-12-15</td><td><b>¥128.60</b></td></tr></table></td><td><a href="https://example.org/invoices/12">核对发票</a></td></tr></table>
