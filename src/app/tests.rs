@@ -264,6 +264,162 @@ fn capture(h: &Harness<Posta>, name: &str) {
 }
 
 #[test]
+fn wizard_cancels_active_connection_and_keeps_the_form_for_retry() {
+    use crate::{
+        account::{Account, Endpoint},
+        components::wizard::Wizard,
+    };
+    use std::{io::Read, net::TcpListener, time::Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let incoming = TcpListener::bind("127.0.0.1:0").unwrap();
+    let outgoing = TcpListener::bind("127.0.0.1:0").unwrap();
+    for listener in [&incoming, &outgoing] {
+        listener.set_nonblocking(true).unwrap();
+    }
+    let mut profile = Account::preset("mail@example.org");
+    profile.incoming = Endpoint::new(
+        "127.0.0.1",
+        incoming.local_addr().unwrap().port(),
+        &profile.email,
+    );
+    profile.incoming.proxy.clear();
+    profile.incoming.starttls = true;
+    profile.outgoing = Endpoint::new(
+        "127.0.0.1",
+        outgoing.local_addr().unwrap().port(),
+        &profile.email,
+    );
+    live.wizard = Some(Wizard::new(Some(&profile)));
+    let mut h = window(640);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::PasswordInput, "授权码或应用专用密码");
+    h.type_text("synthetic");
+    for _ in 0..2 {
+        h.click(Role::Button, "测试连接");
+        h.settle();
+        let started = Instant::now();
+        let mut peer = loop {
+            match incoming.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(started.elapsed() < Duration::from_secs(3));
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        h.click(Role::Button, "取消测试");
+        h.settle();
+        peer.set_nonblocking(false).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+        assert!(h.find(Role::Button, "测试连接").is_some());
+    }
+    assert_eq!(
+        outgoing.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(
+        Account::load(&h.app.live.as_ref().unwrap().store)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
+    fn wait_for_save(h: &mut Harness<Posta>, label: &str) {
+        let started = std::time::Instant::now();
+        loop {
+            h.frame();
+            if h.find(Role::Button, label).is_some() {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(12),
+                "missing action {label}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        h.settle();
+    }
+    use crate::{
+        account::{
+            Account,
+            loopback::{probe_smtp, serve_pop},
+        },
+        components::wizard::Wizard,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut account = Account::preset("mail@example.org");
+    account.pop = true;
+    account.paused = true;
+    account.can_send = true;
+    account.size = Some(800000);
+    let (incoming, receive) = serve_pop(4, 3);
+    let (outgoing, send) = probe_smtp(false);
+    account.incoming = incoming;
+    account.outgoing = outgoing;
+    live.wizard = Some(Wizard::new(Some(&account)));
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::PasswordInput, "授权码或应用专用密码");
+    h.type_text("synthetic");
+    h.click(Role::Button, "测试连接");
+    wait_for_save(&mut h, "仅保存收信");
+    receive.join().unwrap();
+    send.join().unwrap();
+    h.settle();
+    capture(&h, "wizard-receive-only");
+    h.click(Role::Button, "仅保存收信");
+    h.settle();
+    let live = h.app.live.as_ref().unwrap();
+    assert!(live.wizard.is_none());
+    assert!(live.workers[&account.id].secret.is_some());
+    let accounts = Account::load(&live.store).unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert!(accounts[0].pop && accounts[0].vault.is_none());
+    assert!(!accounts[0].can_send);
+    assert_eq!(accounts[0].size, None);
+    drop(h);
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    assert!(live.workers[&account.id].secret.is_none());
+    assert!(!live.accounts[0].can_send);
+
+    let mut restored = live.accounts[0].clone();
+    let (incoming, receive) = serve_pop(4, 3);
+    let (outgoing, send) = probe_smtp(true);
+    restored.incoming = incoming;
+    restored.outgoing = outgoing;
+    let mut live = live;
+    live.wizard = Some(Wizard::new(Some(&restored)));
+    let mut h = window(640);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::PasswordInput, "授权码或应用专用密码");
+    h.type_text("synthetic");
+    h.click(Role::Button, "测试连接");
+    wait_for_save(&mut h, "保存并同步");
+    receive.join().unwrap();
+    send.join().unwrap();
+    h.click(Role::Button, "保存并同步");
+    h.settle();
+    let saved = Account::load(&h.app.live.as_ref().unwrap().store).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].id, account.id);
+    assert!(saved[0].can_send);
+    assert_eq!(saved[0].size, Some(900000));
+}
+
+#[test]
 fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     let dir = tempfile::tempdir().unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();

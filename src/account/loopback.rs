@@ -449,6 +449,26 @@ pub(crate) fn serve_pop(first_uid: u32, total: u32) -> (Endpoint, thread::JoinHa
     (endpoint, worker)
 }
 
+pub(crate) fn probe_smtp(success: bool) -> (Endpoint, thread::JoinHandle<()>) {
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let worker = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        stream.get_mut().write_all(b"220 ready\r\n").unwrap();
+        command(
+            &mut stream,
+            "EHLO ",
+            "250-local\r\n250-SIZE 900000\r\n250 AUTH PLAIN\r\n",
+        );
+        if success {
+            command(&mut stream, "AUTH PLAIN ", "235 ready\r\n");
+            command(&mut stream, "QUIT", "221 bye\r\n");
+        } else {
+            command(&mut stream, "AUTH PLAIN ", "535 authentication failed\r\n");
+        }
+    });
+    (endpoint, worker)
+}
+
 pub(crate) fn failing_inbox(timeout: bool) -> (Endpoint, thread::JoinHandle<()>) {
     let (endpoint, server, acceptor) = fixture("localhost", false);
     let worker = thread::spawn(move || {

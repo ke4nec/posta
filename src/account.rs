@@ -172,7 +172,14 @@ impl Endpoint {
     }
 
     pub fn smtp(&self, secret: &str) -> Result<(Smtp<Secure>, Option<usize>)> {
-        let socket = self.connect()?;
+        self.smtp_socket(secret, self.connect()?)
+    }
+
+    pub(crate) fn smtp_socket(
+        &self,
+        secret: &str,
+        socket: TcpStream,
+    ) -> Result<(Smtp<Secure>, Option<usize>)> {
         let mut session = if self.starttls {
             let mut plain = Smtp(BufReader::new(socket));
             let hello = plain.hello(true)?;

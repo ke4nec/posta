@@ -6,7 +6,11 @@ use crate::{
 };
 use cpui::{FileDialog, IconName, Ui};
 use std::{
-    sync::mpsc::{self, Receiver},
+    net::TcpStream,
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver},
+    },
     thread,
     time::Duration,
 };
@@ -34,6 +38,68 @@ enum Stage {
 
 type Report = (Result<Option<usize>>, Result<Option<usize>>);
 
+// Cancellation may race a blocking connect. Register each socket before authenticating.
+#[derive(Default)]
+struct ProbeState {
+    cancelled: bool,
+    active: Option<TcpStream>,
+}
+
+struct ConnectionTest {
+    reports: Receiver<Report>,
+    state: Arc<Mutex<ProbeState>>,
+}
+
+impl ConnectionTest {
+    fn start(account: Account, secret: Zeroizing<String>) -> Self {
+        let (tx, reports) = mpsc::channel();
+        let state = Arc::new(Mutex::new(ProbeState::default()));
+        let probe = Arc::clone(&state);
+        thread::spawn(move || {
+            let open = |endpoint: &Endpoint| -> Result<TcpStream> {
+                if probe.lock().unwrap().cancelled {
+                    return Err(Error::Conflict);
+                }
+                let socket = endpoint.connect()?;
+                let mut state = probe.lock().unwrap();
+                if state.cancelled {
+                    return Err(Error::Conflict);
+                }
+                state.active = Some(socket.try_clone()?);
+                Ok(socket)
+            };
+            let incoming = &account.incoming;
+            let receive = open(incoming).and_then(|socket| {
+                if account.pop {
+                    crate::pop::probe(incoming, &secret, socket).map(Some)
+                } else {
+                    let mut session = incoming.imap_socket(&secret, socket)?;
+                    let _ = session.logout();
+                    Ok(None)
+                }
+            });
+            probe.lock().unwrap().active = None;
+            let send = open(&account.outgoing).and_then(|socket| {
+                let (mut smtp, limit) = account.outgoing.smtp_socket(&secret, socket)?;
+                let _ = smtp.command("QUIT");
+                Ok(limit)
+            });
+            let _ = tx.send((receive, send));
+        });
+        Self { reports, state }
+    }
+}
+
+impl Drop for ConnectionTest {
+    fn drop(&mut self) {
+        let mut state = self.state.lock().unwrap();
+        state.cancelled = true;
+        if let Some(socket) = state.active.take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
 pub struct Wizard {
     profile: Account,
     password: Zeroizing<String>,
@@ -48,7 +114,7 @@ pub struct Wizard {
     proxy: usize,
     address: String,
     results: Option<Report>,
-    testing: Option<Receiver<Report>>,
+    testing: Option<ConnectionTest>,
     details: bool,
     error: Option<Error>,
 }
@@ -258,28 +324,13 @@ impl Wizard {
         }
         profile.undo = self.buffer.value().ok_or(Error::Invalid)?;
         profile.position = self.order.parse().map_err(|_| Error::Invalid)?;
-        let config = profile.clone();
-        let secret = self.password.clone();
-        let (tx, rx) = mpsc::channel();
-        self.testing = Some(rx);
+        self.testing = Some(ConnectionTest::start(
+            profile.clone(),
+            self.password.clone(),
+        ));
         self.stage = Stage::Testing;
         self.results = None;
         self.error = None;
-        thread::spawn(move || {
-            let receive = if config.pop {
-                crate::pop::probe(&config.incoming, &secret).map(Some)
-            } else {
-                config.incoming.imap(&secret).map(|mut session| {
-                    let _ = session.logout();
-                    None
-                })
-            };
-            let send = config.outgoing.smtp(&secret).map(|(mut smtp, limit)| {
-                let _ = smtp.command("QUIT");
-                limit
-            });
-            let _ = tx.send((receive, send));
-        });
         Ok(())
     }
 
@@ -393,8 +444,8 @@ impl Wizard {
     }
 
     pub fn show(&mut self, ui: &mut Ui<'_>, art: &Artwork, store: &Store) -> Option<Outcome> {
-        if let Some(rx) = &self.testing {
-            match rx.try_recv() {
+        if let Some(test) = &self.testing {
+            match test.reports.try_recv() {
                 Ok(report) => {
                     self.results = Some(report);
                     self.stage = Stage::Results;
@@ -419,117 +470,272 @@ impl Wizard {
             Stage::Setup => 710.,
             _ => 452.,
         };
-        ui.column().fill().bg(palette.side).children(|ui|{
-            ui.row().w_fill().h(42).px(10).drag_window().items_center().children(|ui|{
-                ui.spacer();
-                if action(ui,IconName::Minus,"最小化"){ui.minimize_window();}
-                if action(ui,IconName::Close,"关闭"){ui.request_close();}
-            });
-            ui.column().fill().pb(28).center().children(|ui|{
-                ui.column().w((w-40.).min(600.)).h((h-80.).min(height)).rounded(13).bg(theme.surface).bordered().shadow_lg().children(|ui|{
-                    ui.row().w_fill().px(26).pt(18).items_center().gap(9).children(|ui|{
-                        ui.image(&art.logo).size(26,26);
-                        ui.text("Posta").text_size(19).font_semibold();
-                        ui.spacer();
-                        if self.stage!=Stage::Welcome{ui.text(if self.stage==Stage::Setup{"1 / 2"}else{"2 / 2"}).muted();}
-                    });
-                    ui.key(self.stage as u8,|ui|{
-                        ui.scroll().fill().px(26).pt(16).pb(14).gap(10).children(|ui|{
-                            match self.stage{
-                                Stage::Welcome=>{
-                                    ui.text("添加邮箱").text_size(24).font_semibold();
-                                    ui.text("选择你的邮箱服务商，或直接输入邮箱地址。").muted();
-                                    ui.text("邮箱地址").font_semibold();
-                                    ui.text_input(&mut self.profile.email).aria_label("邮箱地址").placeholder("name@example.com").w_fill();
-                                    let columns=if w<560.{2}else{3};
-                                    for (row_index,row) in PROVIDERS.chunks(columns).enumerate(){
-                                        ui.row().w_fill().gap(8).children(|ui|{
-                                            for (col,&(name,domain)) in row.iter().enumerate(){
-                                                let index=row_index*columns+col;
-                                                if ui.key(index,|ui|provider(ui,name,index)){
-                                                    self.enterprise=domain.is_empty();
-                                                    let input=&self.profile.email;
-                                                    let local=input.split('@').next().unwrap_or_default().to_owned();
-                                                    if self.enterprise{self.configure(true);}
-                                                    else{
-                                                        self.profile.email=format!("{local}@{domain}");
-                                                        if !local.is_empty(){self.configure(false);}
+        ui.column().fill().bg(palette.side).children(|ui| {
+            ui.row()
+                .w_fill()
+                .h(42)
+                .px(10)
+                .drag_window()
+                .items_center()
+                .children(|ui| {
+                    ui.spacer();
+                    if action(ui, IconName::Minus, "最小化") {
+                        ui.minimize_window();
+                    }
+                    if action(ui, IconName::Close, "关闭") {
+                        ui.request_close();
+                    }
+                });
+            ui.column().fill().pb(28).center().children(|ui| {
+                ui.column()
+                    .w((w - 40.).min(600.))
+                    .h((h - 80.).min(height))
+                    .rounded(13)
+                    .bg(theme.surface)
+                    .bordered()
+                    .shadow_lg()
+                    .children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .px(26)
+                            .pt(18)
+                            .items_center()
+                            .gap(9)
+                            .children(|ui| {
+                                ui.image(&art.logo).size(26, 26);
+                                ui.text("Posta").text_size(19).font_semibold();
+                                ui.spacer();
+                                if self.stage != Stage::Welcome {
+                                    ui.text(if self.stage == Stage::Setup {
+                                        "1 / 2"
+                                    } else {
+                                        "2 / 2"
+                                    })
+                                    .muted();
+                                }
+                            });
+                        ui.key(self.stage as u8, |ui| {
+                            ui.scroll().fill().px(26).pt(16).pb(14).gap(10).children(
+                                |ui| match self.stage {
+                                    Stage::Welcome => {
+                                        ui.text("添加邮箱").text_size(24).font_semibold();
+                                        ui.text("选择你的邮箱服务商，或直接输入邮箱地址。").muted();
+                                        ui.text("邮箱地址").font_semibold();
+                                        ui.text_input(&mut self.profile.email)
+                                            .aria_label("邮箱地址")
+                                            .placeholder("name@example.com")
+                                            .w_fill();
+                                        let columns = if w < 560. { 2 } else { 3 };
+                                        for (row_index, row) in
+                                            PROVIDERS.chunks(columns).enumerate()
+                                        {
+                                            ui.row().w_fill().gap(8).children(|ui| {
+                                                for (col, &(name, domain)) in row.iter().enumerate()
+                                                {
+                                                    let index = row_index * columns + col;
+                                                    if ui.key(index, |ui| provider(ui, name, index))
+                                                    {
+                                                        self.enterprise = domain.is_empty();
+                                                        let input = &self.profile.email;
+                                                        let local = input
+                                                            .split('@')
+                                                            .next()
+                                                            .unwrap_or_default()
+                                                            .to_owned();
+                                                        if self.enterprise {
+                                                            self.configure(true);
+                                                        } else {
+                                                            self.profile.email =
+                                                                format!("{local}@{domain}");
+                                                            if !local.is_empty() {
+                                                                self.configure(false);
+                                                            }
+                                                        }
                                                     }
                                                 }
+                                            });
+                                        }
+                                    }
+                                    Stage::Setup => self.setup(ui),
+                                    Stage::Testing => {
+                                        ui.text("正在测试连接").text_size(23).font_semibold();
+                                        ui.text("正在验证收信和发信身份，仅测试连接与认证。")
+                                            .muted();
+                                        ui.text(&self.profile.email);
+                                    }
+                                    Stage::Results => {
+                                        if let Some((receive, send)) = self.results {
+                                            ui.text(if receive.is_err() {
+                                                "收信连接失败"
+                                            } else if send.is_err() {
+                                                "收信已连接"
+                                            } else {
+                                                "邮箱已就绪"
+                                            })
+                                            .text_size(23)
+                                            .font_semibold();
+                                            for (name, endpoint, result) in [
+                                                (
+                                                    if self.profile.pop {
+                                                        "收信 · POP3"
+                                                    } else {
+                                                        "收信 · IMAP"
+                                                    },
+                                                    &self.profile.incoming,
+                                                    receive.map(|_| ()),
+                                                ),
+                                                (
+                                                    "发信 · SMTP",
+                                                    &self.profile.outgoing,
+                                                    send.map(|_| ()),
+                                                ),
+                                            ] {
+                                                ui.text(name).font_semibold();
+                                                ui.text(
+                                                    result
+                                                        .err()
+                                                        .map(Error::message)
+                                                        .unwrap_or("加密连接与认证通过"),
+                                                );
+                                                if self.details {
+                                                    ui.text(format!(
+                                                        "{} · {} · {:?}",
+                                                        endpoint.host, endpoint.port, result
+                                                    ))
+                                                    .text_sm()
+                                                    .muted();
+                                                }
                                             }
-                                        });
-                                    }
-                                }
-                                Stage::Setup=>self.setup(ui),
-                                Stage::Testing=>{
-                                    ui.text("正在测试连接").text_size(23).font_semibold();
-                                    ui.text("正在验证收信和发信身份，仅测试连接与认证。").muted();
-                                    ui.text(&self.profile.email);
-                                }
-                                Stage::Results=>{
-                                    if let Some((receive,send))=self.results{
-                                        ui.text(if receive.is_err(){"收信连接失败"}else if send.is_err(){"收信已连接"}else{"邮箱已就绪"}).text_size(23).font_semibold();
-                                        for (name,endpoint,result) in [(if self.profile.pop{"收信 · POP3"}else{"收信 · IMAP"},&self.profile.incoming,receive.map(|_|())),("发信 · SMTP",&self.profile.outgoing,send.map(|_|()))]{
-                                            ui.text(name).font_semibold();
-                                            ui.text(result.err().map(Error::message).unwrap_or("加密连接与认证通过"));
-                                            if self.details{ui.text(format!("{} · {} · {:?}",endpoint.host,endpoint.port,result)).text_sm().muted();}
+                                            if ui.button("脱敏技术详情").ghost().clicked() {
+                                                self.details = !self.details;
+                                            }
+                                            if let Ok(Some(count)) = receive {
+                                                ui.text(format!(
+                                                    "服务器待取 {count} 封 · 保留服务器副本"
+                                                ))
+                                                .font_semibold();
+                                                ui.text(
+                                                    "POP3 将完整下载邮件，整理和删除仅在本机生效。",
+                                                )
+                                                .muted();
+                                            } else if receive.is_ok() {
+                                                ui.text("同步范围").muted();
+                                                ui.segmented(&mut self.profile.days)
+                                                    .small()
+                                                    .children(|s| {
+                                                        s.item(30, "近 30 天");
+                                                        s.item(90, "近 90 天");
+                                                        s.item(365, "近 1 年");
+                                                        s.item(0, "全部");
+                                                    });
+                                            }
+                                            if receive.is_ok() && send.is_err() {
+                                                ui.text(
+                                                    "可先保存收信，之后从账户设置补全发信配置。",
+                                                )
+                                                .muted();
+                                            }
                                         }
-                                        if ui.button("脱敏技术详情").ghost().clicked(){self.details = !self.details;}
-                                        if let Ok(Some(count))=receive{
-                                            ui.text(format!("服务器待取 {count} 封 · 保留服务器副本")).font_semibold();
-                                            ui.text("POP3 将完整下载邮件，整理和删除仅在本机生效。").muted();
-                                        }else if receive.is_ok(){
-                                            ui.text("同步范围").muted();
-                                            ui.segmented(&mut self.profile.days).small().children(|s|{s.item(30,"近 30 天");s.item(90,"近 90 天");s.item(365,"近 1 年");s.item(0,"全部");});
-                                            if send.is_err(){ui.text("可先保存收信，之后从账户设置补全发信配置。").muted();}
-                                        }
                                     }
-                                }
-                            }
+                                },
+                            );
                         });
-                    });
-                    if let Some(error)=self.error{ui.text(error.message()).text_sm();}
-                    rule(ui);
-                    ui.row().w_fill().px(18).h(58).gap(8).items_center().children(|ui|{
-                        match self.stage{
-                            Stage::Welcome=>{
-                                if let Ok(accounts)=Account::load(store) && !accounts.is_empty() && ui.button("取消").ghost().clicked(){outcome=Some(Outcome::Close);}
-                                if ui.button("打开本地邮件").ghost().clicked(){
-                                    ui.show_file_dialog("eml",FileDialog::open_file().filter("EML",&["eml"]));
+                        if let Some(error) = self.error {
+                            ui.text(error.message()).text_sm();
+                        }
+                        rule(ui);
+                        ui.row()
+                            .w_fill()
+                            .px(18)
+                            .h(58)
+                            .gap(8)
+                            .items_center()
+                            .children(|ui| match self.stage {
+                                Stage::Welcome => {
+                                    if let Ok(accounts) = Account::load(store)
+                                        && !accounts.is_empty()
+                                        && ui.button("取消").ghost().clicked()
+                                    {
+                                        outcome = Some(Outcome::Close);
+                                    }
+                                    if ui.button("打开本地邮件").ghost().clicked() {
+                                        ui.show_file_dialog(
+                                            "eml",
+                                            FileDialog::open_file().filter("EML", &["eml"]),
+                                        );
+                                    }
+                                    ui.spacer();
+                                    if ui.button("手动配置").outline().clicked() {
+                                        self.configure(true);
+                                    }
+                                    if ui.button("继续").primary().clicked() {
+                                        self.configure(false);
+                                    }
                                 }
-                                ui.spacer();
-                                if ui.button("手动配置").outline().clicked(){self.configure(true);}
-                                if ui.button("继续").primary().clicked(){self.configure(false);}
-                            }
-                            Stage::Setup=>{
-                                ui.spacer();
-                                if ui.button(if self.existing{"取消"}else{"上一步"}).clicked(){
-                                    if self.existing{outcome=Some(Outcome::Close);}else{self.stage=Stage::Welcome;self.error=None;self.enterprise=false;}
+                                Stage::Setup => {
+                                    ui.spacer();
+                                    if ui
+                                        .button(if self.existing { "取消" } else { "上一步" })
+                                        .clicked()
+                                    {
+                                        if self.existing {
+                                            outcome = Some(Outcome::Close);
+                                        } else {
+                                            self.stage = Stage::Welcome;
+                                            self.error = None;
+                                            self.enterprise = false;
+                                        }
+                                    }
+                                    if ui.button("测试连接").primary().clicked() {
+                                        self.error = self.test().err();
+                                    }
                                 }
-                                if ui.button("测试连接").primary().clicked(){self.error=self.test().err();}
-                            }
-                            Stage::Testing=>{
-                                ui.spacer();
-                                if ui.button("取消测试").clicked(){self.testing=None;self.stage=Stage::Setup;}
-                            }
-                            Stage::Results=>{
-                                ui.spacer();
-                                if ui.button("返回修改").clicked(){self.stage=Stage::Setup;self.error=None;}
-                                if let Some((Ok(_),send))=self.results{
-                                    let session=self.error==Some(Error::Vault);
-                                    if ui.button(if session{"仅本次使用"}else if send.is_ok(){"保存并同步"}else{"仅保存收信"}).primary().clicked(){
-                                        self.profile.can_send=send.is_ok();
-                                        self.profile.size=send.ok().flatten();
-                                        match self.profile.save(store,&self.password,self.remember && !session){
-                                            Ok(())=>outcome=Some(Outcome::Ready(self.profile.id.clone(),self.password.clone())),
-                                            Err(e)=>self.error=Some(e)
+                                Stage::Testing => {
+                                    ui.spacer();
+                                    if ui.button("取消测试").clicked() {
+                                        self.testing = None;
+                                        self.stage = Stage::Setup;
+                                    }
+                                }
+                                Stage::Results => {
+                                    ui.spacer();
+                                    if ui.button("返回修改").clicked() {
+                                        self.stage = Stage::Setup;
+                                        self.error = None;
+                                    }
+                                    if let Some((Ok(_), send)) = self.results {
+                                        let session = self.error == Some(Error::Vault);
+                                        if ui
+                                            .button(if session {
+                                                "仅本次使用"
+                                            } else if send.is_ok() {
+                                                "保存并同步"
+                                            } else {
+                                                "仅保存收信"
+                                            })
+                                            .primary()
+                                            .clicked()
+                                        {
+                                            self.profile.can_send = send.is_ok();
+                                            self.profile.size = send.ok().flatten();
+                                            match self.profile.save(
+                                                store,
+                                                &self.password,
+                                                self.remember && !session,
+                                            ) {
+                                                Ok(()) => {
+                                                    outcome = Some(Outcome::Ready(
+                                                        self.profile.id.clone(),
+                                                        self.password.clone(),
+                                                    ))
+                                                }
+                                                Err(e) => self.error = Some(e),
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
+                            });
                     });
-                });
             });
         });
         outcome

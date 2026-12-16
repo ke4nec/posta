@@ -7,6 +7,7 @@ use rusqlite::params;
 use std::{
     collections::HashSet,
     io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
 };
 use zeroize::Zeroizing;
 
@@ -125,8 +126,7 @@ impl<S: Read + Write> Pop<S> {
     }
 }
 
-fn login(server: &Endpoint, password: &str) -> Result<Pop<Secure>> {
-    let mut socket = server.connect()?;
+fn login(server: &Endpoint, password: &str, mut socket: TcpStream) -> Result<Pop<Secure>> {
     if server.starttls {
         let mut plain = Pop(BufReader::new(socket));
         plain.response()?;
@@ -151,8 +151,8 @@ fn login(server: &Endpoint, password: &str) -> Result<Pop<Secure>> {
     Ok(session)
 }
 
-pub fn probe(server: &Endpoint, password: &str) -> Result<usize> {
-    let mut session = login(server, password)?;
+pub fn probe(server: &Endpoint, password: &str, socket: TcpStream) -> Result<usize> {
+    let mut session = login(server, password, socket)?;
     let count = session.list()?.len();
     let _ = session.send("QUIT");
     Ok(count)
@@ -165,7 +165,11 @@ impl Store {
         secret: &str,
         progress: impl FnMut(crate::sync::SyncProgress) -> bool,
     ) -> Result<()> {
-        login(&account.incoming, secret)?.receive(self, &account.id, progress)
+        login(&account.incoming, secret, account.incoming.connect()?)?.receive(
+            self,
+            &account.id,
+            progress,
+        )
     }
 
     fn import_pop(&mut self, id: &str, uidl: &str, raw: &[u8]) -> Result<()> {
