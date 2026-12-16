@@ -204,7 +204,7 @@ impl Editor {
         }
         if let Some(index) = current {
             let color = accounts.get(index).and_then(|p| p.color).unwrap_or(index);
-            let palette = super::Palette::new(ui.theme().is_dark());
+            let palette = super::Palette::for_theme(ui.theme());
             ui.row()
                 .size(7, 7)
                 .rounded_full()

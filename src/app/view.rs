@@ -42,7 +42,7 @@ impl Posta {
 
     fn navigation(&mut self, ui: &mut Ui<'_>, drawer: bool) {
         let mut theme = ui.theme();
-        let palette = Palette::new(theme.is_dark());
+        let palette = Palette::for_theme(theme);
         theme.background = palette.side;
         theme.secondary = palette.nav;
         theme.muted = palette.nav;

@@ -25,7 +25,7 @@ pub struct MailRow<'a> {
 impl MailRow<'_> {
     pub fn show(&self, ui: &mut Ui<'_>, art: &Artwork) -> (Response, bool) {
         let theme = ui.theme();
-        let palette = Palette::new(theme.is_dark());
+        let palette = Palette::for_theme(theme);
         let priority = match self.priority {
             1 => "高优先级",
             -1 => "低优先级",
@@ -73,7 +73,10 @@ impl MailRow<'_> {
                 .px(10)
                 .gap(8)
                 .items_start()
-                .when(hit.focus_ring() > 0.0, |r| r.border(2, palette.accent))
+                .when(
+                    hit.focus_ring() > 0.0 || (self.selected && palette.tint == theme.background),
+                    |r| r.border(2, palette.accent),
+                )
                 .children(|ui| {
                     ui.column().w(1).children(|ui| {
                         if self.unread {

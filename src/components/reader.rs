@@ -81,7 +81,7 @@ fn recipient_summary(mail: &Letter) -> String {
 fn header_fields(ui: &mut Ui<'_>, mail: &Letter, width: f32) {
     const LABEL: f32 = 51.;
     const GAP: f32 = 12.;
-    let palette = Palette::new(ui.theme().is_dark());
+    let palette = Palette::for_theme(ui.theme());
     ui.column().w_fill().pt(4).gap(2).children(|ui| {
         for (label, value) in [
             (zh::TO, &mail.recipient),
@@ -264,7 +264,7 @@ impl Reader {
         let width = ui.available_width();
         let tight = width < 560.0;
         let theme = ui.theme();
-        let palette = Palette::new(theme.is_dark());
+        let palette = Palette::for_theme(theme);
         ui.row()
             .w_fill()
             .px(12)

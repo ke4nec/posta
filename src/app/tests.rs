@@ -155,6 +155,73 @@ fn narrow_back_restores_the_filtered_row_scroll_and_keyboard_focus() {
 }
 
 #[test]
+fn windows_visual_preferences_preserve_the_current_message_and_draft() {
+    use crate::platform::{ContrastColors, VisualPreferences};
+    use cpui::Color;
+    let mut h = window(1280);
+    h.settle();
+    let apply = |h: &mut Harness<Posta>, preferences| {
+        let (light, dark) = Palette::themes(preferences);
+        h.ctx.set_themes(light, dark);
+        h.settle();
+    };
+    let normal = *h.ctx.theme();
+    apply(
+        &mut h,
+        VisualPreferences {
+            reduce_motion: true,
+            contrast: None,
+        },
+    );
+    assert_eq!(h.ctx.theme().motion, 0.);
+    assert_eq!(h.ctx.theme().background, normal.background);
+    let system = ContrastColors {
+        background: Color::hex(0x000000),
+        text: Color::hex(0xffffff),
+        highlight: Color::hex(0x00ffff),
+        highlighted_text: Color::hex(0x000000),
+    };
+    let contrast = VisualPreferences {
+        reduce_motion: false,
+        contrast: Some(system),
+    };
+    apply(&mut h, contrast);
+    assert_eq!(h.ctx.theme().background, system.background);
+    assert_eq!(h.ctx.theme().ring, system.highlight);
+    capture(&h, "high-contrast");
+    let frame = h.snapshot();
+    let border = frame
+        .pixels
+        .chunks_exact(frame.width as usize)
+        .skip(136)
+        .take(90)
+        .any(|row| row[235..550].iter().all(|p| p & 0xffffff == 0x00ffff));
+    assert!(border, "selected row needs the Windows highlight outline");
+    let filter_colors = |h: &Harness<Posta>| {
+        let frame = h.snapshot();
+        let at = |x: usize| frame.pixels[115 * frame.width as usize + x] & 0xffffff;
+        (at(250), at(361))
+    };
+    let (on, off) = filter_colors(&h);
+    assert_ne!(on, off);
+    h.click_at((390., 115.));
+    h.settle();
+    assert_eq!(filter_colors(&h), (off, on));
+    h.click_at((290., 115.));
+    h.settle();
+    let selected = h.app.inbox.as_ref().unwrap().selected;
+    h.click(Role::Button, zh::NEW);
+    h.settle();
+    h.click_at((790., 380.));
+    h.type_text("外观切换");
+    h.settle();
+    apply(&mut h, VisualPreferences::default());
+    assert_eq!(*h.ctx.theme(), normal);
+    assert_eq!(h.app.inbox.as_ref().unwrap().selected, selected);
+    assert_eq!(h.app.editor.as_ref().unwrap().body, "外观切换");
+}
+
+#[test]
 fn header_details_close_before_leaving_the_message() {
     let mut h = window(480);
     let raw = concat!(

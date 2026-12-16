@@ -248,7 +248,7 @@ impl Library {
         if !self.catalog.tags.is_empty() || !self.catalog.groups.is_empty() {
             ui.key("tags-group", |ui| {
                 ui.collapsible("标签").default_open(true).children(|ui| {
-                    let palette = super::Palette::new(ui.theme().is_dark());
+                    let palette = super::Palette::for_theme(ui.theme());
                     for (id, name) in &self.catalog.groups {
                         if ui.button(name).ghost().w_fill().clicked() {
                             selected = Some(Criteria {

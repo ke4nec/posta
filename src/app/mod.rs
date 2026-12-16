@@ -88,6 +88,8 @@ pub struct Posta {
     confirmed: bool,
     timer: bool,
     last_tick: i64,
+    visual_check: Option<std::time::Instant>,
+    visuals: platform::VisualPreferences,
     due_tokens: std::collections::HashSet<String>,
     preferences: crate::components::preferences::Preferences,
 }
@@ -126,6 +128,8 @@ impl Default for Posta {
             confirmed: false,
             timer: false,
             last_tick: 0,
+            visual_check: None,
+            visuals: Default::default(),
             due_tokens: Default::default(),
             preferences: Default::default(),
         }
@@ -547,6 +551,19 @@ impl App for Posta {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if self.desktop.is_some()
+            && self
+                .visual_check
+                .is_none_or(|last| last.elapsed() >= Duration::from_secs(1))
+        {
+            self.visual_check = Some(std::time::Instant::now());
+            let next = platform::visual_preferences();
+            if next != self.visuals {
+                self.visuals = next;
+                let (light, dark) = Palette::themes(next);
+                ui.set_themes(light, dark);
+            }
+        }
         if let Some(result) = self.transfers.update(ui) {
             self.message = Some(result);
         }

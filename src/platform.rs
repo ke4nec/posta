@@ -37,6 +37,74 @@ use url::Url;
 
 const ID: &str = "Posta.Desktop";
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct VisualPreferences {
+    pub reduce_motion: bool,
+    pub contrast: Option<ContrastColors>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct ContrastColors {
+    pub background: cpui::Color,
+    pub text: cpui::Color,
+    pub highlight: cpui::Color,
+    pub highlighted_text: cpui::Color,
+}
+
+pub fn visual_preferences() -> VisualPreferences {
+    use windows_sys::Win32::{
+        Graphics::Gdi::{
+            COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor,
+        },
+        UI::{
+            Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+            WindowsAndMessaging::{
+                SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SystemParametersInfoW,
+            },
+        },
+    };
+
+    let mut animation = 1i32;
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        dwFlags: 0,
+        lpszDefaultScheme: std::ptr::null_mut(),
+    };
+    // Both GET actions write to the caller's buffer. Only HIGHCONTRASTW needs its byte count.
+    let reduce_motion = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&raw mut animation).cast(),
+            0,
+        ) != 0
+            && animation == 0
+    };
+    let high_contrast = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            (&raw mut contrast).cast(),
+            0,
+        ) != 0
+            && contrast.dwFlags & HCF_HIGHCONTRASTON != 0
+    };
+    let color = |index| {
+        // COLORREF stores red in the low byte.
+        let [r, g, b, _] = unsafe { GetSysColor(index) }.to_le_bytes();
+        cpui::Color::hex(u32::from_be_bytes([0, r, g, b]))
+    };
+    VisualPreferences {
+        reduce_motion,
+        contrast: high_contrast.then(|| ContrastColors {
+            background: color(COLOR_WINDOW),
+            text: color(COLOR_WINDOWTEXT),
+            highlight: color(COLOR_HIGHLIGHT),
+            highlighted_text: color(COLOR_HIGHLIGHTTEXT),
+        }),
+    }
+}
+
 pub fn logo() -> Bitmap {
     Bitmap::from_png(include_bytes!("../assets/logo.png")).expect("design logo")
 }

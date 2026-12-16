@@ -32,7 +32,7 @@ pub struct MailActions<'a> {
 impl MailActions<'_> {
     pub fn headline(self, ui: &mut Ui<'_>) -> Option<MailAction> {
         let r = self.record;
-        let palette = Palette::new(ui.theme().is_dark());
+        let palette = Palette::for_theme(ui.theme());
         let mut theme = ui.theme();
         if r.starred {
             theme.foreground = palette.star;

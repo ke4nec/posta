@@ -175,7 +175,7 @@ fn provider(ui: &mut Ui<'_>, name: &str, index: usize) -> bool {
     let colors = [
         0x1964a7, 0xb82d36, 0xb63d34, 0xb7333e, 0xa34f0b, 0x246696, 0x1d6998, 0x196893, 0xb6392d,
     ];
-    let palette = Palette::new(theme.is_dark());
+    let palette = Palette::for_theme(theme);
     ui.stack().w_fill().h(62).children(|ui| {
         let hit = ui
             .canvas(Sizing::Grow(1.), Sizing::Grow(1.))
@@ -464,7 +464,7 @@ impl Wizard {
         let mut outcome = None;
         let (w, h) = ui.window_size();
         let theme = ui.theme();
-        let palette = Palette::new(theme.is_dark());
+        let palette = Palette::for_theme(theme);
         let height = match self.stage {
             Stage::Welcome => 482.,
             Stage::Setup => 710.,

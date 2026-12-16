@@ -31,7 +31,64 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub fn new(dark: bool) -> Self {
+    pub fn for_theme(theme: Theme) -> Self {
+        // Windows contrast themes give secondary text the same ink as primary text.
+        if theme.muted_foreground != theme.foreground {
+            return Self::new(theme.is_dark());
+        }
+        Self {
+            side: theme.background,
+            tint: theme.background,
+            accent: theme.ring,
+            nav: theme.secondary,
+            star: theme.foreground,
+            success: theme.foreground,
+            warning: theme.foreground,
+            danger: theme.foreground,
+            line: theme.border,
+            indicator: theme.ring,
+            accounts: [theme.foreground; 3],
+        }
+    }
+
+    pub fn themes(prefs: platform::VisualPreferences) -> (Theme, Theme) {
+        let theme = |dark| {
+            let mut theme = Self::theme(dark);
+            if prefs.reduce_motion || prefs.contrast.is_some() {
+                theme.motion = 0.;
+            }
+            if let Some(colors) = prefs.contrast {
+                return Theme {
+                    background: colors.background,
+                    surface: colors.background,
+                    foreground: colors.text,
+                    muted: colors.background.mix(colors.text, 0.30),
+                    muted_foreground: colors.text,
+                    border: colors.text,
+                    border_strong: colors.text,
+                    secondary: colors.background.mix(colors.text, 0.26),
+                    secondary_foreground: colors.text,
+                    accent: colors.highlight,
+                    accent_hover: colors.highlight,
+                    accent_active: colors.highlight,
+                    accent_foreground: colors.highlighted_text,
+                    danger: colors.highlight,
+                    danger_hover: colors.highlight,
+                    danger_active: colors.highlight,
+                    danger_foreground: colors.highlighted_text,
+                    ring: colors.highlight,
+                    tooltip: colors.text,
+                    tooltip_foreground: colors.background,
+                    selection: colors.background.mix(colors.text, 0.25),
+                    ..theme
+                };
+            }
+            theme
+        };
+        (theme(false), theme(true))
+    }
+
+    fn new(dark: bool) -> Self {
         let pair = |light, night| Color::hex(if dark { night } else { light });
         Self {
             side: pair(0xf7f7f9, 0x18191b),
@@ -98,7 +155,7 @@ pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
 }
 
 pub fn sync_progress(ui: &mut Ui<'_>, progress: &crate::sync::SyncProgress) {
-    let palette = Palette::new(ui.theme().is_dark());
+    let palette = Palette::for_theme(ui.theme());
     ui.column().w_fill().gap(4).px(10).pb(6).children(|ui| {
         let fraction = progress
             .total
@@ -125,7 +182,7 @@ pub fn sync_progress(ui: &mut Ui<'_>, progress: &crate::sync::SyncProgress) {
 }
 
 pub fn rule(ui: &mut Ui<'_>) {
-    let line = Palette::new(ui.theme().is_dark()).line;
+    let line = Palette::for_theme(ui.theme()).line;
     ui.row().w_fill().h(1).bg(line);
 }
 
@@ -158,7 +215,7 @@ impl Artwork {
 }
 
 pub fn account(ui: &mut Ui<'_>, index: usize, name: &str) {
-    let color = Palette::new(ui.theme().is_dark()).accounts[index % 3];
+    let color = Palette::for_theme(ui.theme()).accounts[index % 3];
     ui.row().max_w(110).items_center().gap(4).children(|ui| {
         ui.row().size(6, 6).rounded_full().bg(color);
         ui.text(name).text_size(11).muted().truncate();

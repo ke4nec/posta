@@ -451,7 +451,7 @@ impl Queue {
         ui.row().w_fill().gap(8).items_center().children(|ui| {
             ui.text(&r.address).w_fill();
             let theme = ui.theme();
-            let palette = super::Palette::new(theme.is_dark());
+            let palette = super::Palette::for_theme(theme);
             let color = match r.state.as_str() {
                 "submitted" => palette.success,
                 "unknown" => palette.warning,
