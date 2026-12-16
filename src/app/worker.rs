@@ -2,7 +2,6 @@ use crate::{
     account::Account,
     outbox::{Error, Result, Store, now},
     platform::vault,
-    sync::encode_folder,
 };
 use std::{
     path::Path,
@@ -24,6 +23,7 @@ pub(super) struct Worker {
     pub status: &'static str,
     sync: Option<Receiver<Event>>,
     sending: Option<Receiver<Result<()>>>,
+    copying: Option<Receiver<Result<()>>>,
     next_sync: i64,
     next_send: i64,
     failures: usize,
@@ -61,6 +61,7 @@ impl Worker {
             status: "本地邮件",
             sync: None,
             sending: None,
+            copying: None,
             next_sync: if account.interval == u32::MAX {
                 i64::MAX
             } else {
@@ -77,7 +78,9 @@ impl Worker {
     }
 
     pub fn busy(&self) -> bool {
-        self.sending.is_some() || self.sync.is_some() && self.idle.is_none()
+        self.sending.is_some()
+            || self.copying.is_some()
+            || self.sync.is_some() && self.idle.is_none()
     }
 
     pub fn refresh(&mut self) {
@@ -87,7 +90,9 @@ impl Worker {
         }
         self.stop();
         self.next_sync = 0;
-        self.next_send = 0;
+        if self.next_send != i64::MAX {
+            self.next_send = 0;
+        }
     }
 
     pub fn poll(&mut self, root: &Path, account: &Account, db: &Store, exit: bool) -> Result<bool> {
@@ -157,6 +162,14 @@ impl Worker {
                 }
             };
         }
+        if let Some(rx) = &self.copying
+            && let Ok(result) = rx.try_recv()
+        {
+            self.copying = None;
+            if let Err(error) = result {
+                self.status = error.message();
+            }
+        }
         if account.paused {
             self.status = "已暂停";
             if self.idle.is_some() {
@@ -182,18 +195,29 @@ impl Worker {
                 }
             });
         }
-        if self.sending.is_none() && account.can_send && stamp >= self.next_send && !exit {
-            let task = db.ready(&account.id, stamp)?;
-            let copy:bool=db.0.query_row("SELECT EXISTS(SELECT 1 FROM letters WHERE account=?1 AND copy='pending' AND retry_copy<=?2)",
-                rusqlite::params![account.id,stamp],|r|r.get(0))?;
-            if task.is_some() || copy {
-                let (tx, rx) = mpsc::channel();
-                self.sending = Some(rx);
-                let (root, profile, password) = (root.to_owned(), account.clone(), secret.clone());
-                thread::spawn(move || {
-                    let _ = tx.send(deliver(&root, &profile, &password, task));
+        if !exit
+            && self.sending.is_none()
+            && account.can_send
+            && stamp >= self.next_send
+            && let Some(id) = db.ready(&account.id, stamp)?
+        {
+            let (tx, rx) = mpsc::channel();
+            self.sending = Some(rx);
+            let (root, profile, password) = (root.to_owned(), account.clone(), secret.clone());
+            thread::spawn(move || {
+                let _ = tx.send(deliver(&root, &profile, &password, &id));
+            });
+        }
+        if !exit && self.copying.is_none() && db.copy_due(&account.id, stamp)? {
+            let (tx, rx) = mpsc::channel();
+            self.copying = Some(rx);
+            let (root, profile, password) = (root.to_owned(), account.clone(), secret.clone());
+            thread::spawn(move || {
+                let result = Store::open(&root).and_then(|db| {
+                    db.save_copy(&profile.id, |wire| profile.save_sent(&password, wire))
                 });
-            }
+                let _ = tx.send(result.map(|_| ()));
+            });
         }
         Ok(changed)
     }
@@ -240,40 +264,70 @@ fn receive(root: &Path, account: &Account, password: &str, tx: &Sender<Event>) -
     Ok(())
 }
 
-fn deliver(root: &Path, account: &Account, password: &str, task: Option<String>) -> Result<()> {
+fn deliver(root: &Path, account: &Account, password: &str, id: &str) -> Result<()> {
     let mut db = Store::open(root)?;
-    if let Some(id) = task {
-        let (mut smtp, limit) = account.outgoing.smtp(password)?;
-        if !Account::load(&db)?
-            .iter()
-            .any(|a| a == account && !a.paused)
-        {
-            return Err(Error::Conflict);
-        }
-        db.submit(&mut smtp, &id, &account.id, now(), limit)?;
+    let (mut smtp, limit) = account.outgoing.smtp(password)?;
+    if !Account::load(&db)?
+        .iter()
+        .any(|a| a == account && !a.paused)
+    {
+        return Err(Error::Conflict);
     }
-    db.save_copy(&account.id, |wire| {
-        if account.auto_sent || account.pop {
-            return Ok(());
-        }
-        let mut session = account.incoming.imap(password)?;
-        let folder = encode_folder(&account.sent);
-        session
-            .append(&folder, wire)
-            .flag(imap::types::Flag::Seen)
-            .finish()
-            .map_err(|e| match e {
-                imap::Error::No(_) | imap::Error::Bad(_) => Error::Rejected,
-                _ => Error::Conflict,
-            })?;
-        Ok(())
-    })?;
-    Ok(())
+    db.submit(&mut smtp, id, &account.id, now(), limit)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn outbox_copy_progresses_during_smtp_auth_pause_and_never_reopens_the_envelope() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path()).unwrap();
+        let mut profile = Account::preset("me@example.org");
+        profile.interval = u32::MAX;
+        profile.can_send = true;
+        profile.auto_sent = true;
+        let mut draft = crate::outbox::Draft::default();
+        draft.content.account = profile.id.clone();
+        draft.content.from = profile.email.clone();
+        draft.content.to = "done@example.org, queued@example.org".into();
+        db.save(&draft, Some(0)).unwrap();
+        db.0.execute_batch(
+            "UPDATE recipients SET state='submitted' WHERE address='done@example.org';
+            UPDATE letters SET copy='pending',retry_copy=unixepoch()+60;",
+        )
+        .unwrap();
+        let mut worker = Worker::new(&profile);
+        worker.secret = Some(Zeroizing::new("test".into()));
+        worker.next_send = i64::MAX;
+        worker.refresh();
+        assert_eq!(worker.next_send, i64::MAX);
+        worker.next_sync = i64::MAX;
+        db.retry_copy(&draft.id).unwrap();
+        profile.paused = true;
+        worker.poll(dir.path(), &profile, &db, false).unwrap();
+        assert!(!worker.busy());
+        profile.paused = false;
+        worker.poll(dir.path(), &profile, &db, true).unwrap();
+        assert!(!worker.busy());
+        worker.poll(dir.path(), &profile, &db, false).unwrap();
+        assert!(worker.sending.is_none());
+        assert!(worker.busy());
+        worker
+            .copying
+            .take()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        let task = db.entries().unwrap().pop().unwrap();
+        assert_eq!(task.copy, "saved");
+        assert_eq!(task.recipients[0].state, "submitted");
+        assert_eq!(task.recipients[1].state, "queued");
+        assert_eq!(task.recipients[1].attempts, 0);
+        assert!(!db.copy_due(&profile.id, i64::MAX).unwrap());
+    }
+
     #[test]
     fn one_failed_or_stalled_account_does_not_block_eight_others() {
         let dir = tempfile::tempdir().unwrap();

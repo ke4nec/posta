@@ -1,5 +1,13 @@
 use super::*;
 
+pub struct Recipient {
+    pub address: String,
+    pub state: String,
+    pub code: Option<u16>,
+    pub attempts: u32,
+    pub due: i64,
+}
+
 pub struct Entry {
     pub id: String,
     pub account: String,
@@ -7,37 +15,45 @@ pub struct Entry {
     pub draft: bool,
     pub hold: Option<i64>,
     pub copy: String,
-    pub recipients: Vec<(String, String, Option<u16>, u32)>,
+    pub retry_copy: i64,
+    pub recipients: Vec<Recipient>,
 }
 
 pub enum Decision {
     Confirm,
     Resend,
     Retry,
-    Cancel,
 }
 
 impl Entry {
     pub fn pending(&self) -> bool {
         self.recipients
             .iter()
-            .any(|r| !matches!(r.1.as_str(), "submitted" | "cancelled"))
+            .any(|r| !matches!(r.state.as_str(), "submitted" | "cancelled"))
     }
 }
 
 impl Store {
     pub fn entries(&self) -> Result<Vec<Entry>> {
         let mut query = self.0.prepare(
-            "SELECT id,account,json_extract(content,'$.subject'),wire IS NULL,hold_until,copy
+            "SELECT id,account,json_extract(content,'$.subject'),wire IS NULL,hold_until,copy,retry_copy
             FROM letters ORDER BY updated DESC",
         )?;
         let mut members = self.0.prepare(
-            "SELECT address,state,code,attempts FROM recipients WHERE letter=?1 ORDER BY rowid",
+            "SELECT address,state,code,attempts,due FROM recipients WHERE letter=?1 ORDER BY rowid",
         )?;
         let rows = query.query_map([], |row| {
             let id: String = row.get(0)?;
             let recipients = members
-                .query_map([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .query_map([&id], |r| {
+                    Ok(Recipient {
+                        address: r.get(0)?,
+                        state: r.get(1)?,
+                        code: r.get(2)?,
+                        attempts: r.get(3)?,
+                        due: r.get(4)?,
+                    })
+                })?
                 .collect::<rusqlite::Result<_>>()?;
             Ok(Entry {
                 id,
@@ -46,6 +62,7 @@ impl Store {
                 draft: row.get(3)?,
                 hold: row.get(4)?,
                 copy: row.get(5)?,
+                retry_copy: row.get(6)?,
                 recipients,
             })
         })?;
@@ -57,20 +74,71 @@ impl Store {
             Decision::Confirm => ("unknown", "submitted"),
             Decision::Resend => ("unknown", "queued"),
             Decision::Retry => ("failed", "queued"),
-            Decision::Cancel => ("failed", "cancelled"),
         };
         let tx = self.0.transaction()?;
-        if tx.execute("UPDATE recipients SET state=?1,due=0,attempts=CASE WHEN ?1='queued' THEN 0 ELSE attempts END,
-            code=NULL WHERE letter=?2 AND address=?3 AND (state=?4 OR (?1='cancelled' AND state='queued'))",
-            params![new,id,address,old])?!=1{return Err(Error::Conflict);}
+        let changed = tx.execute(
+            "UPDATE recipients SET state=?1,due=0,code=NULL,
+             attempts=CASE WHEN ?1='queued' THEN 0 ELSE attempts END
+             WHERE letter=?2 AND address=?3 AND state=?4",
+            params![new, id, address, old],
+        )?;
+        if changed != 1 {
+            return Err(Error::Conflict);
+        }
         if new == "submitted" {
             tx.execute(
                 "UPDATE letters SET copy='pending' WHERE id=?1 AND copy='none'",
                 [id],
             )?;
         }
-        tx.execute("DELETE FROM letters WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM recipients WHERE letter=?1 AND state!='cancelled')",[id])?;
         tx.commit()?;
+        Ok(())
+    }
+
+    pub fn retry_failed(&self, id: &str) -> Result<()> {
+        if self.0.execute(
+            "UPDATE recipients SET state='queued',attempts=0,due=0,code=NULL
+             WHERE letter=?1 AND state='failed'",
+            [id],
+        )? == 0
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
+    pub fn cancel_pending(&mut self, id: &str, address: Option<&str>) -> Result<()> {
+        let tx = self.0.transaction()?;
+        let changed = tx.execute(
+            "UPDATE recipients SET state='cancelled',due=0
+             WHERE letter=?1 AND (?2 IS NULL OR address=?2) AND state IN ('queued','failed')",
+            params![id, address],
+        )?;
+        if changed == 0 {
+            return Err(Error::Conflict);
+        }
+        Self::remove_cancelled(&tx, id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn remove_cancelled(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
+        tx.execute(
+            "DELETE FROM letters WHERE id=?1 AND NOT EXISTS(
+                SELECT 1 FROM recipients WHERE letter=?1 AND state!='cancelled')",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    pub fn retry_copy(&self, id: &str) -> Result<()> {
+        if self.0.execute(
+            "UPDATE letters SET retry_copy=0 WHERE id=?1 AND copy='pending' AND retry_copy>0",
+            [id],
+        )? != 1
+        {
+            return Err(Error::Conflict);
+        }
         Ok(())
     }
 
@@ -84,8 +152,14 @@ impl Store {
     }
 
     pub fn release(&self, id: &str) -> Result<()> {
-        self.0
-            .execute("UPDATE letters SET hold_until=NULL WHERE id=?1", [id])?;
+        if self.0.execute(
+            "UPDATE letters SET hold_until=NULL WHERE id=?1 AND wire IS NOT NULL
+             AND (hold_until=-1 OR hold_until>?2)",
+            params![id, millis()],
+        )? != 1
+        {
+            return Err(Error::Conflict);
+        }
         Ok(())
     }
 
@@ -163,7 +237,7 @@ impl Store {
                 params![new, id],
             )?;
             tx.execute("UPDATE recipients SET state='cancelled' WHERE letter=?1 AND state IN ('queued','failed')",[id])?;
-            tx.execute("UPDATE letters SET hold_until=NULL WHERE id=?1", [id])?;
+            Self::remove_cancelled(tx, id)?;
             new
         };
         Ok(target)
@@ -177,17 +251,34 @@ impl Store {
         )?)
     }
 
+    pub fn copy_due(&self, account: &str, at: i64) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM letters WHERE account=?1 AND copy='pending' AND retry_copy<=?2)",
+            params![account,at],|r|r.get(0),
+        )?)
+    }
+
     pub fn save_copy(
         &self,
         account: &str,
         append: impl FnOnce(&[u8]) -> Result<()>,
     ) -> Result<bool> {
-        let Some(id)=self.0.query_row("SELECT id FROM letters WHERE account=?1 AND copy='pending' AND retry_copy<=?2 LIMIT 1",
-            params![account,now()],|r|r.get::<_,String>(0)).optional()? else{return Ok(false);};
+        let Some(id) = self
+            .0
+            .query_row(
+                "SELECT id FROM letters WHERE account=?1 AND copy='pending' AND retry_copy<=?2
+             ORDER BY retry_copy,updated LIMIT 1",
+                params![account, now()],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        else {
+            return Ok(false);
+        };
         let wire = self.sent(&id)?;
         if self.0.execute(
-            "UPDATE letters SET copy='appending' WHERE id=?1 AND copy='pending'",
-            [&id],
+            "UPDATE letters SET copy='appending' WHERE id=?1 AND copy='pending' AND retry_copy<=?2",
+            params![id, now()],
         )? != 1
         {
             return Ok(false);

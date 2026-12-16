@@ -126,7 +126,7 @@ fn encrypted_submission_recovers_attachment_and_checks_final_reply() {
             .submit(&mut smtp, &draft.id, "work", 0, limit)
             .unwrap();
         worker.join().unwrap();
-        assert_eq!(store.entries().unwrap()[0].recipients[0].1, "submitted");
+        assert_eq!(store.entries().unwrap()[0].recipients[0].state, "submitted");
     }
 }
 
@@ -141,6 +141,83 @@ fn certificate_name_mismatch_aborts_before_authentication() {
     });
     assert!(matches!(endpoint.smtp("test"), Err(Error::Tls)));
     worker.join().unwrap();
+}
+
+#[test]
+fn outbox_append_distinguishes_server_rejection_from_lost_confirmation() {
+    for final_reply in [Some("NO full"), Some("OK stored"), None] {
+        let (endpoint, server, acceptor) = fixture("localhost", false);
+        let mut profile = Account::preset("me@example.org");
+        profile.incoming = endpoint;
+        profile.auto_sent = false;
+        profile.sent = "已发送".into();
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path()).unwrap();
+        let mut draft = Draft::default();
+        draft.content.account = profile.id.clone();
+        draft.content.from = profile.email.clone();
+        draft.content.to = "lin@example.org".into();
+        draft.content.bcc = "hidden@example.org".into();
+        draft.content.body = "工作安排".into();
+        db.save(&draft, Some(0)).unwrap();
+        db.0.execute_batch(
+            "UPDATE recipients SET state='submitted'; UPDATE letters SET copy='pending';",
+        )
+        .unwrap();
+        let expected = db.sent(&draft.id).unwrap();
+        let mapped = crate::sync::encode_folder(&profile.sent);
+        let worker = thread::spawn(move || {
+            let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+            stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+            command(
+                &mut stream,
+                "P3 CAPABILITY",
+                "* CAPABILITY IMAP4rev1\r\nP3 OK done\r\n",
+            );
+            let mut line = String::new();
+            stream.read_line(&mut line).unwrap();
+            let (tag, login) = line.split_once(' ').unwrap();
+            assert!(login.starts_with("LOGIN "));
+            write!(stream.get_mut(), "{tag} OK logged in\r\n").unwrap();
+            line.clear();
+            stream.read_line(&mut line).unwrap();
+            let (tag, append) = line.split_once(' ').unwrap();
+            assert!(append.starts_with("APPEND ") && append.contains(&mapped));
+            assert!(append.contains(&format!("{{{}}}", expected.len())));
+            stream.get_mut().write_all(b"+ continue\r\n").unwrap();
+            let mut wire = vec![0; expected.len() + 2];
+            stream.read_exact(&mut wire).unwrap();
+            assert_eq!(&wire[..expected.len()], expected);
+            assert!(!String::from_utf8_lossy(&wire).contains("hidden@example.org"));
+            if let Some(reply) = final_reply {
+                write!(stream.get_mut(), "{tag} {reply}\r\n").unwrap();
+            }
+        });
+        let result = db.save_copy(&profile.id, |wire| profile.save_sent("test", wire));
+        worker.join().unwrap();
+        db.recover().unwrap();
+        assert!(db.ready(&profile.id, i64::MAX).unwrap().is_none());
+        let entry = db.entries().unwrap().pop().unwrap();
+        match final_reply {
+            Some("NO full") => {
+                assert_eq!(result, Err(Error::Rejected));
+                assert_eq!(entry.copy, "pending");
+                assert!(!db.copy_due(&profile.id, crate::outbox::now()).unwrap());
+                db.retry_copy(&draft.id).unwrap();
+                assert!(db.copy_due(&profile.id, crate::outbox::now()).unwrap());
+            }
+            Some(_) => {
+                assert_eq!(result, Ok(true));
+                assert_eq!(entry.copy, "saved");
+            }
+            None => {
+                assert_eq!(result, Err(Error::Conflict));
+                assert_eq!(entry.copy, "uncertain");
+                assert_eq!(db.retry_copy(&draft.id), Err(Error::Conflict));
+                assert!(!db.copy_due(&profile.id, i64::MAX).unwrap());
+            }
+        }
+    }
 }
 
 #[test]

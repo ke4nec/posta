@@ -199,10 +199,9 @@ fn partial_undo_and_copy_failure_never_requeue_confirmed_delivery() {
     );
     store.recover().unwrap();
     assert!(store.ready("work", i64::MAX).unwrap().is_none());
-    store
-        .0
-        .execute("UPDATE letters SET retry_copy=0", [])
-        .unwrap();
+    store.retry_copy(&draft.id).unwrap();
+    assert_eq!(store.retry_copy(&draft.id), Err(Error::Conflict));
+    assert!(store.ready("work", i64::MAX).unwrap().is_none());
     assert!(store.save_copy("work", |_| Ok(())).unwrap());
     assert!(!store.save_copy("work", |_| panic!()).unwrap());
 }
@@ -223,7 +222,7 @@ fn crash_before_and_after_data_boundary_only_holds_accepted_addresses() {
         entry
             .recipients
             .iter()
-            .map(|r| r.1.as_str())
+            .map(|r| r.state.as_str())
             .collect::<Vec<_>>(),
         ["unknown", "queued", "failed"]
     );
@@ -232,6 +231,80 @@ fn crash_before_and_after_data_boundary_only_holds_accepted_addresses() {
     let commands = String::from_utf8_lossy(&server.0.get_ref().wire);
     assert_eq!(commands.matches("RCPT TO").count(), 1);
     assert!(commands.contains("RCPT TO:<b@example.com>"));
+}
+
+#[test]
+fn outbox_changes_only_definite_failures_and_rechecks_in_flight_addresses() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let draft = draft();
+    db.save(&draft, Some(0)).unwrap();
+    db.submit(
+        &mut smtp(&[250, 250, 451, 550, 354, 250]),
+        &draft.id,
+        "work",
+        100,
+        None,
+    )
+    .unwrap();
+    db.retry_failed(&draft.id).unwrap();
+    let mut next = smtp(&[250, 250, 354]);
+    db.submit(&mut next, &draft.id, "work", 101, None).unwrap();
+    let commands = String::from_utf8_lossy(&next.0.get_ref().wire);
+    assert_eq!(commands.matches("RCPT TO:").count(), 1);
+    assert!(commands.contains("RCPT TO:<c@example.com>"));
+    assert!(
+        !commands
+            .split("DATA\r\n")
+            .nth(1)
+            .unwrap()
+            .contains("c@example.com")
+    );
+    db.0.execute(
+        "UPDATE recipients SET state='sending' WHERE address='b@example.com'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(db.cancel_pending(&draft.id, None), Err(Error::Conflict));
+    assert_eq!(db.retry_failed(&draft.id), Err(Error::Conflict));
+    db.recover().unwrap();
+    db.cancel_pending(&draft.id, None).unwrap();
+    let task = db.entries().unwrap().pop().unwrap();
+    assert_eq!(task.recipients[0].state, "submitted");
+    assert_eq!(task.recipients[1].state, "cancelled");
+    assert_eq!(task.recipients[2].state, "unknown");
+    assert_eq!(db.pending_letters().unwrap(), 1);
+    db.decide(&draft.id, "c@example.com", Decision::Confirm)
+        .unwrap();
+    assert_eq!(db.pending_letters().unwrap(), 0);
+    assert!(db.sent(&draft.id).is_ok());
+    assert!(db.ready("work", i64::MAX).unwrap().is_none());
+}
+
+#[test]
+fn outbox_undo_after_single_cancellation_retains_only_the_filtered_draft() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = Store::open(root.path()).unwrap();
+    let mut d = draft();
+    d.files
+        .push(Attachment::new("work.txt", b"report".to_vec()));
+    db.save(&d, Some(60)).unwrap();
+    db.cancel_pending(&d.id, Some("b@example.com")).unwrap();
+    assert_eq!(
+        db.cancel_pending(&d.id, Some("b@example.com")),
+        Err(Error::Conflict)
+    );
+    let filtered = db.undo(&d.id).unwrap();
+    assert_eq!(filtered.content.to, "A <a@example.com>");
+    assert_eq!(filtered.content.bcc, "c@example.com");
+    assert_eq!(&*filtered.files[0].data, b"report");
+    assert_eq!(db.entries().unwrap().len(), 1);
+    assert_eq!(
+        db.0.query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert!(db.holds().unwrap().is_empty());
 }
 
 #[test]
@@ -352,7 +425,7 @@ fn process_termination_keeps_last_committed_draft_and_isolates_final_delivery() 
     assert_eq!(
         task.recipients
             .iter()
-            .map(|r| r.1.as_str())
+            .map(|r| r.state.as_str())
             .collect::<Vec<_>>(),
         ["unknown", "queued", "failed"]
     );

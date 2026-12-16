@@ -290,7 +290,7 @@ impl Draft {
 
 pub struct Store(pub(crate) Connection);
 mod management;
-pub use management::{Decision, Entry};
+pub use management::{Decision, Entry, Recipient};
 
 impl Store {
     pub fn open(root: &Path) -> Result<Self> {

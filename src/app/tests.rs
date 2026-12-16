@@ -645,7 +645,7 @@ fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
     let entries = store.entries().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].id, id);
-    assert_eq!(entries[0].recipients[0].0, "recipient@example.org");
+    assert_eq!(entries[0].recipients[0].address, "recipient@example.org");
     assert_eq!(entries[0].subject, "测试");
     assert_eq!(entries[0].account, profile.id);
     assert!(entries[0].pending());
@@ -753,6 +753,91 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
     let profiles = crate::account::Account::load(&store).unwrap();
     assert_eq!(profiles[0].undo, 0);
     assert_eq!(profiles[1].undo, 60);
+}
+
+#[test]
+fn outbox_keeps_mixed_results_open_and_confirms_only_the_selected_address() {
+    use crate::components::queue::{Folder, Queue};
+    use crate::outbox::{Draft, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("sender@example.org");
+    account.can_send = true;
+    account.save(&store, "", false).unwrap();
+    let mut draft = Draft::default();
+    draft.content.account = account.id.clone();
+    draft.content.from = account.email.clone();
+    draft.content.subject = "项目评审安排".into();
+    draft.content.to = "chen@example.org, an@example.org, yao@example.org, lin@example.org".into();
+    draft.content.body = "下午三点".into();
+    store.save(&draft, Some(0)).unwrap();
+    store.0.execute_batch("
+        UPDATE letters SET copy='pending',retry_copy=1;
+        UPDATE recipients SET attempts=1,state='submitted',code=250;
+        UPDATE recipients SET state='queued',code=451,due=unixepoch()+30 WHERE address='an@example.org';
+        UPDATE recipients SET state='failed',code=550 WHERE address='yao@example.org';
+        UPDATE recipients SET state='finishing',code=NULL WHERE address='lin@example.org';
+    ").unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    live.queue = Some(Queue::new(Folder::Outbox));
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    assert!(h.find(Role::Label, "待处理 · 1 个任务").is_some());
+    assert!(
+        h.find(
+            Role::Label,
+            "已提交 1 · 待重试 1 · 失败 1 · 发送结果待确认 1"
+        )
+        .is_some()
+    );
+    assert!(h.find(Role::Button, "确认已发").is_none());
+    capture(&h, "outbox-summary");
+    h.click(Role::Button, "重试保存");
+    h.settle();
+    assert_eq!(store.entries().unwrap()[0].retry_copy, 0);
+    assert!(store.ready(&account.id, 0).unwrap().is_none());
+    h.click(Role::Button, "查看结果");
+    h.settle();
+    capture(&h, "outbox-results");
+    h.click(Role::Button, "选择重发");
+    h.settle();
+    capture(&h, "outbox-resend");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::Button, "确认重发").is_none());
+    assert_eq!(store.entries().unwrap()[0].recipients[3].state, "unknown");
+    h.click(Role::Button, "仅重试失败地址");
+    h.settle();
+    assert!(h.find(Role::Button, "收起结果").is_some());
+    let entry = store.entries().unwrap().pop().unwrap();
+    assert_eq!(entry.recipients[0].state, "submitted");
+    assert!(entry.recipients[1].due > 0);
+    assert_eq!(entry.recipients[2].state, "queued");
+    assert_eq!(entry.recipients[2].attempts, 0);
+    assert_eq!(entry.recipients[3].state, "unknown");
+    h.click(Role::Button, "取消发送");
+    h.settle();
+    h.click(Role::Button, "确认取消");
+    h.settle();
+    assert_eq!(store.pending_letters().unwrap(), 1);
+    assert!(store.ready(&account.id, i64::MAX).unwrap().is_none());
+    h.resize(480, 800);
+    h.settle();
+    capture(&h, "outbox-narrow");
+    h.click(Role::Button, "选择重发");
+    h.settle();
+    h.click(Role::Button, "确认重发");
+    h.settle();
+    let entry = store.entries().unwrap().pop().unwrap();
+    let states = entry
+        .recipients
+        .iter()
+        .map(|r| r.state.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(states, ["submitted", "cancelled", "cancelled", "queued"]);
+    assert_eq!(store.ready(&account.id, 0).unwrap(), Some(draft.id));
 }
 
 #[test]

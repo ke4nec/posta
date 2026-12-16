@@ -545,11 +545,14 @@ impl Posta {
         let Some(queue) = &mut live.queue else {
             return false;
         };
-        match queue.show(ui, &mut live.store, &live.entries) {
+        match queue.show(ui, &mut live.store, &live.entries, &live.accounts) {
             Ok(Some(open)) => {
-                live.queue = None;
+                if !matches!(open, Open::Updated) {
+                    live.queue = None;
+                }
                 live.next_check = 0;
                 match open {
+                    Open::Updated => ui.request_repaint(),
                     Open::Draft(draft) => self.compose(Editor::resume(*draft)),
                     Open::Remind(key) => {
                         self.center.focus = Some(key);

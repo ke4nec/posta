@@ -24,9 +24,9 @@ impl Recipients {
         self.account = account.to_owned();
         self.recent.clear();
         for entry in entries.iter().filter(|e| e.account == account) {
-            for (address, state, _, _) in &entry.recipients {
-                if state == "submitted" && !self.recent.contains(address) {
-                    self.recent.push(address.clone());
+            for recipient in &entry.recipients {
+                if recipient.state == "submitted" && !self.recent.contains(&recipient.address) {
+                    self.recent.push(recipient.address.clone());
                     if self.recent.len() == 100 {
                         return;
                     }
@@ -165,19 +165,22 @@ fn switching_senders_replaces_recent_addresses_with_successful_deliveries() {
         draft: false,
         hold: None,
         copy: String::new(),
+        retry_copy: 0,
         recipients: vec![
-            (
-                "alex-rejected@example.org".into(),
-                "failed".into(),
-                Some(550),
-                1,
-            ),
-            (
-                format!("alex-{account}@example.org"),
-                "submitted".into(),
-                Some(250),
-                1,
-            ),
+            crate::outbox::Recipient {
+                address: "alex-rejected@example.org".into(),
+                state: "failed".into(),
+                code: Some(550),
+                attempts: 1,
+                due: 0,
+            },
+            crate::outbox::Recipient {
+                address: format!("alex-{account}@example.org"),
+                state: "submitted".into(),
+                code: Some(250),
+                attempts: 1,
+                due: 0,
+            },
         ],
     });
     let mut recipients = Recipients::default();

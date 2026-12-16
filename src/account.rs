@@ -318,6 +318,23 @@ impl Account {
         Ok(())
     }
 
+    pub fn save_sent(&self, password: &str, wire: &[u8]) -> Result<()> {
+        if self.auto_sent || self.pop {
+            return Ok(());
+        }
+        let mut session = self.incoming.imap(password)?;
+        let folder = crate::sync::encode_folder(&self.sent);
+        session
+            .append(&folder, wire)
+            .flag(imap::types::Flag::Seen)
+            .finish()
+            .map_err(|error| match error {
+                imap::Error::No(_) | imap::Error::Bad(_) => Error::Rejected,
+                _ => Error::Conflict,
+            })?;
+        Ok(())
+    }
+
     pub fn sender(&self) -> String {
         match self.email.parse() {
             Ok(address) if !self.display.is_empty() => {
