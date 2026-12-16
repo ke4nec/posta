@@ -939,7 +939,11 @@ impl Posta {
             .or_else(|| inbox.current())
         else {
             let empty = inbox.selected.is_none();
-            let error = self.live.as_ref().and_then(|l| l.body_error);
+            let error = self
+                .live
+                .as_ref()
+                .filter(|l| l.loaded == inbox.key())
+                .and_then(|l| l.body_error);
             ui.column().fill().center().children(|ui| {
                 ui.text(error.map(|e| e.message()).unwrap_or(if empty {
                     zh::EMPTY
@@ -947,6 +951,13 @@ impl Posta {
                     zh::OPENING
                 }))
                 .muted();
+                if error.is_some()
+                    && let Some(live) = &mut self.live
+                    && ui.button("重试读取正文").clicked()
+                {
+                    live.loaded = None;
+                    ui.request_repaint();
+                }
                 if narrow && ui.button(zh::BACK).clicked() {
                     self.back();
                 }

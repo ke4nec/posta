@@ -176,7 +176,13 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn fetch_body(&self, key: i64, profile: &Account, secret: Option<&str>) -> Result<Vec<u8>> {
+    pub fn fetch_body(
+        &self,
+        key: i64,
+        profile: &Account,
+        root: &std::path::Path,
+        secret: Option<&str>,
+    ) -> Result<Vec<u8>> {
         let (folder, validity, uid, cached): (String, u32, u32, Option<Vec<u8>>) =
             self.0.query_row(
                 "SELECT folder,validity,uid,body FROM messages WHERE key=?1 AND account=?2",
@@ -186,8 +192,17 @@ impl Store {
         if let Some(cached) = cached {
             return Ok(cached);
         }
-        let mut session = profile.incoming.imap(secret.ok_or(Error::Auth)?)?;
-        let selected = session.examine(folder).map_err(|_| Error::Rejected)?;
+        if profile.pop {
+            return Err(Error::Storage);
+        }
+        if profile.paused {
+            return Err(Error::Paused);
+        }
+        if !crate::storage::enough_space(root) {
+            return Err(Error::LowSpace);
+        }
+        let mut session = profile.incoming.imap(secret.ok_or(Error::SignIn)?)?;
+        let selected = session.examine(&folder).map_err(|_| Error::Rejected)?;
         if selected.uid_validity != Some(validity) {
             return Err(Error::Conflict);
         }
@@ -211,8 +226,8 @@ impl Store {
             .take(180)
             .collect::<String>();
         let tx = self.0.unchecked_transaction()?;
-        if tx.execute("UPDATE messages SET body=?1,preview=?2,attachment=?3 WHERE key=?4 AND account=?5 AND validity=?6 AND uid=?7",
-            params![raw,preview,mail.attachment_count()>0,key,profile.id,validity,uid])?!=1{return Err(Error::Conflict);}
+        if tx.execute("UPDATE messages SET body=?1,preview=?2,attachment=?3 WHERE key=?4 AND account=?5 AND validity=?6 AND uid=?7 AND folder=?8",
+            params![raw,preview,mail.attachment_count()>0,key,profile.id,validity,uid,folder])?!=1{return Err(Error::Conflict);}
         crate::catalog::index_mail(&tx, key, &mail, Some(raw.len() as u64), true)?;
         tx.commit()?;
         Ok(raw.to_vec())

@@ -165,6 +165,21 @@ fn arrivals_follow_the_view_and_preserve_scroll_and_selection() {
             ..Default::default()
         },
     );
+    wait_until(&mut h, |app| {
+        app.live.as_ref().unwrap().body_error.is_some()
+    });
+    assert_eq!(
+        h.app.live.as_ref().unwrap().body_error,
+        Some(crate::outbox::Error::Paused)
+    );
+    h.settle();
+    db.0.execute(
+        "UPDATE messages SET body=?1 WHERE uid=32",
+        [include_bytes!("../../../assets/mail/ride.eml").as_slice()],
+    )
+    .unwrap();
+    h.click(Role::Button, "重试读取正文");
+    wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
     h.settle();
     h.scroll_at((365., 460.), 0., 820.);
     h.settle();

@@ -20,6 +20,9 @@ pub enum Error {
     Storage,
     Invalid,
     Network,
+    Paused,
+    LowSpace,
+    SignIn,
     Auth,
     Tls,
     OAuth,
@@ -35,6 +38,9 @@ impl Error {
     pub fn message(self) -> &'static str {
         match self {
             Self::Uidl => "此服务器缺少有效 UIDL，无法自动增量收取，请切换到 IMAP",
+            Self::Paused => "此邮件尚未缓存，请恢复账户同步后重试",
+            Self::LowSpace => "磁盘可用空间不足，请释放空间后重试",
+            Self::SignIn => "此邮件尚未缓存，请先在账户设置中登录",
             Self::Auth => "认证失败，请核对用户名和授权码，确认已开启邮箱服务",
             Self::Tls => "无法建立安全连接，请核对加密方式、主机名和证书",
             Self::Network => "无法连接，请检查网络、服务器地址和端口",
