@@ -54,6 +54,7 @@ pub(super) struct Worker {
     sync: Option<Receiver<Event>>,
     sending: Option<Receiver<Result<()>>>,
     copying: Option<Receiver<Result<()>>>,
+    proxy: String,
     next_sync: i64,
     next_send: i64,
     failures: usize,
@@ -95,6 +96,7 @@ impl Worker {
             sync: None,
             sending: None,
             copying: None,
+            proxy: account.incoming.proxy.clone(),
             next_sync: if account.interval == u32::MAX {
                 i64::MAX
             } else {
@@ -129,6 +131,12 @@ impl Worker {
 
     pub fn poll(&mut self, root: &Path, account: &Account, db: &Store, exit: bool) -> Result<bool> {
         let stamp = now();
+        if self.proxy != account.incoming.proxy {
+            self.proxy.clone_from(&account.incoming.proxy);
+            if !account.paused && account.interval != u32::MAX {
+                self.refresh();
+            }
+        }
         self.completed_sync = false;
         let mut changed = false;
         if let Some(rx) = &self.sync {
@@ -695,6 +703,81 @@ mod tests {
                 assert!(worker.last_success.is_some());
                 assert!(worker.completed_sync);
             }
+        }
+    }
+
+    #[test]
+    fn proxy_change_reconnects_idle_with_the_session_secret_and_respects_manual_sync() {
+        use std::io::{ErrorKind, Read, Write};
+        use std::net::{TcpListener, TcpStream};
+        use std::time::Instant;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let mut account = Account::preset("mail@example.org");
+        account.incoming.host = "imap.example".into();
+        account.interval = 0;
+        account.save(&store, "", false).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut worker = Worker::new(&account);
+        worker.secret = Some(Zeroizing::new("session".into()));
+        let old = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        worker.idle = Some(MailSocket::from(old));
+        worker.next_sync = now() + 300;
+        let mut previous = listener.accept().unwrap().0;
+        previous
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        listener.set_nonblocking(true).unwrap();
+        account.incoming.proxy = format!("http://{}", listener.local_addr().unwrap());
+        account.outgoing.proxy.clone_from(&account.incoming.proxy);
+        account.update(&store).unwrap();
+        worker.poll(dir.path(), &account, &store, false).unwrap();
+        assert_eq!(previous.read(&mut [0u8]).unwrap(), 0);
+        let started = Instant::now();
+        let mut proxy = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                    assert!(
+                        started.elapsed() < Duration::from_secs(5),
+                        "{}",
+                        worker.status
+                    );
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => panic!("{err}"),
+            }
+        };
+        proxy.set_nonblocking(false).unwrap();
+        proxy
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let request = b"CONNECT imap.example:993 HTTP/1.1\r\nHost: imap.example:993\r\n\r\n";
+        let mut bytes = vec![0; request.len()];
+        proxy.read_exact(&mut bytes).unwrap();
+        assert_eq!(bytes, request);
+        proxy.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").unwrap();
+        while worker.busy() {
+            worker.poll(dir.path(), &account, &store, false).unwrap();
+            assert!(started.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(worker.status, Error::Proxy.message());
+        assert!(worker.secret.is_some());
+
+        for (paused, interval) in [(false, u32::MAX), (true, 5)] {
+            account.paused = paused;
+            account.interval = interval;
+            account.incoming.proxy = "system".into();
+            let mut inactive = Worker::new(&account);
+            inactive.secret = Some(Zeroizing::new("session".into()));
+            inactive.next_sync = i64::MAX;
+            account.incoming.proxy = format!("http://{}", listener.local_addr().unwrap());
+            inactive.poll(dir.path(), &account, &store, false).unwrap();
+            assert!(!inactive.busy());
+            assert_eq!(inactive.next_sync, i64::MAX);
         }
     }
 

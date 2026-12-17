@@ -3,6 +3,7 @@ pub mod library;
 pub mod mail_actions;
 pub mod organizer;
 pub mod preferences;
+mod proxy;
 pub mod queue;
 pub mod reader;
 mod recipients;

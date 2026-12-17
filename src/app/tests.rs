@@ -1295,6 +1295,128 @@ fn one_time_sender_selection_on_a_narrow_window_keeps_the_previous_draft() {
 }
 
 #[test]
+fn proxy_preferences_isolate_accounts_and_recover_from_failed_writes() {
+    use crate::{account::Account, outbox::Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let mut work = Account::preset("work@example.org");
+    work.label = "工作".into();
+    work.paused = true;
+    work.save(&store, "", false).unwrap();
+    let mut other = Account::preset("other@example.org");
+    other.label = "个人".into();
+    other.paused = true;
+    other.incoming.proxy = "legacy.example:8080".into();
+    other.outgoing.proxy.clone_from(&other.incoming.proxy);
+    other.save(&store, "", false).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    let open = |h: &mut Harness<Posta>| {
+        h.settle();
+        h.click(Role::Button, zh::SETTINGS);
+        h.settle();
+        h.click(Role::Link, zh::NETWORK_DATA);
+        h.settle();
+    };
+    let pick = |h: &mut Harness<Posta>, field: &str, option: &str| {
+        h.click(Role::ComboBox, field);
+        h.settle();
+        h.click(Role::ListBoxOption, option);
+        h.settle();
+    };
+    let fill = |h: &mut Harness<Posta>, label: &str, value: &str| {
+        h.click(Role::TextInput, label);
+        h.shortcut(Shortcut::command('a'));
+        h.type_text(value);
+        h.settle();
+    };
+    open(&mut h);
+    pick(&mut h, zh::CONNECTION_MODE, zh::PROXY_HTTP);
+    assert!(h.get(Role::Button, zh::SAVE_SETTINGS).node.is_disabled());
+    fill(&mut h, zh::PROXY_SERVER, "proxy.example");
+    fill(&mut h, zh::PROXY_PORT, "65536");
+    assert!(h.get(Role::Button, zh::SAVE_SETTINGS).node.is_disabled());
+    pick(&mut h, zh::ACCOUNTS, "个人 · other@example.org");
+    assert_eq!(
+        h.get(Role::TextInput, zh::PROXY_PORT).node.value(),
+        Some("65536")
+    );
+    h.click(Role::Button, zh::RESET_PROXY);
+    h.settle();
+    assert!(h.find(Role::TextInput, zh::PROXY_SERVER).is_none());
+    pick(&mut h, zh::CONNECTION_MODE, zh::PROXY_SOCKS);
+    fill(&mut h, zh::PROXY_SERVER, "proxy.example");
+    fill(&mut h, zh::PROXY_PORT, "1080");
+    capture(&h, "settings-proxy");
+    let original = Account::load(&store).unwrap();
+    h.app
+        .live
+        .as_ref()
+        .unwrap()
+        .store
+        .0
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_proxy BEFORE UPDATE ON profiles BEGIN
+            SELECT RAISE(ABORT, 'simulated write failure');
+        END;",
+        )
+        .unwrap();
+    h.click(Role::Button, zh::SAVE_SETTINGS);
+    h.settle();
+    assert!(h.app.preferences.open);
+    assert!(h.app.live.as_ref().unwrap().accounts == original);
+    assert!(Account::load(&store).unwrap() == original);
+    h.app
+        .live
+        .as_ref()
+        .unwrap()
+        .store
+        .0
+        .execute_batch("DROP TRIGGER reject_proxy")
+        .unwrap();
+    pick(&mut h, zh::ACCOUNTS, "个人 · other@example.org");
+    assert_eq!(
+        h.get(Role::TextInput, zh::PROXY_SERVER).node.value(),
+        Some("legacy.example")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, zh::PROXY_PORT).node.value(),
+        Some("8080")
+    );
+    let saved = Account::load(&store).unwrap();
+    assert_eq!(saved[0].incoming.proxy, "socks5://proxy.example:1080");
+    assert_eq!(saved[0].outgoing.proxy, saved[0].incoming.proxy);
+    assert!(saved[1] == original[1]);
+    pick(&mut h, zh::CONNECTION_MODE, zh::PROXY_DIRECT);
+    h.click(Role::Link, zh::GENERAL);
+    h.settle();
+    h.click(Role::Button, zh::SAVE_SETTINGS);
+    h.settle();
+    let saved = Account::load(&store).unwrap();
+    assert!(saved[1].incoming.proxy.is_empty() && saved[1].outgoing.proxy.is_empty());
+    h.app.live = Some(live::Live::open(dir.path().to_owned()).unwrap());
+    open(&mut h);
+    pick(&mut h, zh::ACCOUNTS, "工作 · work@example.org");
+    assert_eq!(
+        h.get(Role::TextInput, zh::PROXY_SERVER).node.value(),
+        Some("proxy.example")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, zh::PROXY_PORT).node.value(),
+        Some("1080")
+    );
+    pick(&mut h, zh::CONNECTION_MODE, zh::PROXY_SYSTEM);
+    h.click(Role::Button, zh::SAVE_SETTINGS);
+    h.settle();
+    let saved = Account::load(&store).unwrap();
+    assert_eq!(saved[0].incoming.proxy, "system");
+    assert_eq!(saved[0].outgoing.proxy, "system");
+    assert!(saved[1].incoming.proxy.is_empty());
+}
+
+#[test]
 fn settings_navigation_preserves_view_and_account_preferences() {
     use crate::{account::Account, outbox::Store};
     let dir = tempfile::tempdir().unwrap();
@@ -1361,8 +1483,26 @@ fn settings_navigation_preserves_view_and_account_preferences() {
     narrow.settle();
     capture(&narrow, "settings-network-narrow");
     assert!(narrow.find(Role::Button, "清理缓存").is_some());
+    narrow.click(Role::ComboBox, zh::CONNECTION_MODE);
+    narrow.settle();
+    narrow.click(Role::ListBoxOption, zh::PROXY_HTTP);
+    narrow.settle();
+    for (label, value) in [
+        (zh::PROXY_SERVER, "proxy.example"),
+        (zh::PROXY_PORT, "8080"),
+    ] {
+        let field = narrow.get(Role::TextInput, label).rect();
+        assert!(field.x > 0. && field.x + field.w <= 480., "{field:?}");
+        narrow.click(Role::TextInput, label);
+        narrow.type_text(value);
+        narrow.settle();
+    }
+    capture(&narrow, "settings-proxy-narrow");
     narrow.click(Role::Button, zh::RETURN_MAIL);
     narrow.settle();
+    let saved = Account::load(&store).unwrap();
+    assert_eq!(saved[0].incoming.proxy, "http://proxy.example:8080");
+    assert_eq!(saved[0].outgoing.proxy, saved[0].incoming.proxy);
     assert!(narrow.find(Role::Button, zh::SHOW_NAV).is_some());
 }
 

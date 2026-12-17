@@ -1,4 +1,4 @@
-use super::{rule, send_buffer::SendBuffer};
+use super::{proxy::ProxyEditor, rule, send_buffer::SendBuffer};
 use crate::{
     account::Account,
     outbox::{Error, Result, Store},
@@ -174,7 +174,6 @@ fn privacy(ui: &mut Ui<'_>, settings: &mut Settings) {
 }
 
 enum DataAction {
-    Configure(usize),
     Clean,
     Reindex,
     Export,
@@ -200,6 +199,7 @@ pub struct Preferences {
     pub busy: Option<Receiver<Result<()>>>,
     selected: String,
     buffer: Option<SendBuffer>,
+    proxy: Option<ProxyEditor>,
     usage: Option<Usage>,
     pending: Option<(String, Usage)>,
     pub message: String,
@@ -229,19 +229,27 @@ impl Preferences {
         }
     }
 
-    fn apply_buffer(&mut self, accounts: &mut [Account], db: &Store) -> bool {
-        let Some(buffer) = &self.buffer else {
+    fn apply_account(&mut self, accounts: &mut [Account], db: &Store) -> bool {
+        let Some(account) = accounts.iter_mut().find(|a| a.id == self.selected) else {
             return true;
         };
-        let Some(seconds) = buffer.value() else {
-            return false;
-        };
-        let Some(account) = accounts.iter_mut().find(|p| p.id == self.selected) else {
-            return false;
-        };
-        if account.undo != seconds {
-            let mut changed = account.clone();
+        let mut changed = account.clone();
+        if let Some(buffer) = &self.buffer {
+            let Some(seconds) = buffer.value() else {
+                return false;
+            };
             changed.undo = seconds;
+        }
+        if let Some(proxy) = &self.proxy
+            && *proxy != ProxyEditor::new(&account.incoming.proxy)
+        {
+            let Some(value) = proxy.value() else {
+                return false;
+            };
+            changed.incoming.proxy.clone_from(&value);
+            changed.outgoing.proxy = value;
+        }
+        if changed != *account {
             if let Err(e) = changed.update(db) {
                 self.message = e.message().into();
                 return false;
@@ -251,14 +259,19 @@ impl Preferences {
         true
     }
 
+    fn clear_fields(&mut self) {
+        self.buffer = None;
+        self.proxy = None;
+        self.usage = None;
+        self.message.clear();
+    }
+
     pub fn enter(&mut self, sort: i32) {
         self.open = true;
         self.page = Page::General;
         self.sort = sort;
-        self.buffer = None;
+        self.clear_fields();
         self.pending = None;
-        self.usage = None;
-        self.message.clear();
     }
 
     fn notifications(
@@ -425,12 +438,10 @@ impl Preferences {
             .w_fill()
             .disabled(self.busy.is_some())
             .changed()
-            && self.apply_buffer(accounts, db)
+            && self.apply_account(accounts, db)
         {
             self.selected = selected;
-            self.usage = None;
-            self.buffer = None;
-            self.message.clear();
+            self.clear_fields();
             ui.request_repaint();
         }
     }
@@ -445,20 +456,20 @@ impl Preferences {
         let mut action = None;
 
         self.select_account(ui, accounts, db);
-        if let Some(index) = accounts.iter().position(|a| a.id == self.selected) {
-            section(ui, "网络代理");
+        if let Some(account) = accounts.iter().find(|a| a.id == self.selected) {
+            section(ui, zh::NETWORK_PROXY);
             group(ui, |ui| {
-                ui.row().w_fill().items_center().children(|ui| {
-                    let mode = match accounts[index].incoming.proxy.as_str() {
-                        "system" => "跟随 Windows",
-                        "" => "直连",
-                        _ => "手动代理",
-                    };
-                    ui.text(mode).w_fill();
-                    if ui.button("配置代理").clicked() {
-                        action = Some(DataAction::Configure(index));
-                    }
-                });
+                let proxy = self
+                    .proxy
+                    .get_or_insert_with(|| ProxyEditor::new(&account.incoming.proxy));
+                proxy.show(ui);
+                if *proxy != ProxyEditor::new(&account.incoming.proxy)
+                    && ui.button(zh::RESET_PROXY).small().ghost().clicked()
+                {
+                    *proxy = ProxyEditor::new(&account.incoming.proxy);
+                    self.message.clear();
+                    ui.request_repaint();
+                }
             });
             section(ui, "本机数据");
             if self.usage.is_none() {
@@ -595,8 +606,7 @@ impl Preferences {
         desktop: Option<&mut crate::platform::Desktop>,
     ) -> Result<Option<PreferencesAction>> {
         if !accounts.iter().any(|a| a.id == self.selected) {
-            self.buffer = None;
-            self.usage = None;
+            self.clear_fields();
             self.selected = accounts.first().map(|a| a.id.clone()).unwrap_or_default();
         }
         let mut job = None;
@@ -619,11 +629,9 @@ impl Preferences {
         let layout = if narrow { ui.column() } else { ui.row() };
         layout.fill().bg(background).children(|ui| {
             close = self.navigation(ui, narrow, &mut next);
-            if next != self.page && self.apply_buffer(accounts, db) {
+            if next != self.page && self.apply_account(accounts, db) {
                 self.page = next;
-                self.buffer = None;
-                self.usage = None;
-                self.message.clear();
+                self.clear_fields();
             }
             let padding = if narrow {
                 14.
@@ -650,7 +658,10 @@ impl Preferences {
                             } else if ui
                                 .button(zh::SAVE_SETTINGS)
                                 .primary()
-                                .disabled(self.buffer.as_ref().is_some_and(|b| b.value().is_none()))
+                                .disabled(
+                                    self.buffer.as_ref().is_some_and(|b| b.value().is_none())
+                                        || self.proxy.as_ref().is_some_and(|p| p.value().is_none()),
+                                )
                                 .clicked()
                             {
                                 close = true;
@@ -718,9 +729,6 @@ impl Preferences {
                                 self.notifications(ui, settings, accounts, db, desktop)
                             }
                             Page::Data => match self.network_and_data(ui, accounts, db, root) {
-                                Some(DataAction::Configure(index)) => {
-                                    action = Some(PreferencesAction::Configure(Some(index)))
-                                }
                                 Some(DataAction::Clean) => job = Some("clean"),
                                 Some(DataAction::Reindex) => job = Some("index"),
                                 Some(DataAction::Export) => export = true,
@@ -743,7 +751,7 @@ impl Preferences {
         {
             close = true;
         }
-        if close && self.apply_buffer(accounts, db) {
+        if close && self.apply_account(accounts, db) {
             action = Some(PreferencesAction::Close);
         }
         if old != (settings.autostart, settings.silent)

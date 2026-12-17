@@ -1,4 +1,4 @@
-use super::{Artwork, Palette, action, rule, send_buffer::SendBuffer};
+use super::{Artwork, Palette, action, proxy::ProxyEditor, rule, send_buffer::SendBuffer};
 use crate::{
     account::{Account, Endpoint, MailSocket},
     outbox::{Error, Result, Store},
@@ -110,8 +110,7 @@ pub struct Wizard {
     order: String,
     manual: bool,
     enterprise: bool,
-    proxy: usize,
-    address: String,
+    proxy: ProxyEditor,
     results: Option<Report>,
     testing: Option<ConnectionTest>,
     details: bool,
@@ -225,11 +224,6 @@ impl Wizard {
             .as_deref()
             .and_then(vault::read)
             .unwrap_or_default();
-        let proxy = match profile.incoming.proxy.as_str() {
-            "system" => 0,
-            "" => 1,
-            _ => 2,
-        };
         Self {
             password,
             existing: existing.is_some(),
@@ -247,12 +241,7 @@ impl Wizard {
             buffer: SendBuffer::new(profile.undo),
             manual: existing.is_some(),
             enterprise: false,
-            proxy,
-            address: if proxy == 2 {
-                profile.incoming.proxy.clone()
-            } else {
-                String::new()
-            },
+            proxy: ProxyEditor::new(&profile.incoming.proxy),
             profile,
             testing: None,
             results: None,
@@ -299,6 +288,7 @@ impl Wizard {
         if profile.label.trim().is_empty() {
             profile.label = profile.email.clone();
         }
+        let proxy = self.proxy.value().ok_or(Error::Proxy)?;
         for (endpoint, port) in [
             (&mut profile.incoming, &self.ports[0]),
             (&mut profile.outgoing, &self.ports[1]),
@@ -314,12 +304,7 @@ impl Wizard {
             if endpoint.user.contains(['\r', '\n', '\0']) {
                 return Err(Error::Invalid);
             }
-            endpoint.proxy = match self.proxy {
-                0 => "system".into(),
-                1 => String::new(),
-                _ if self.address.trim().is_empty() => return Err(Error::Proxy),
-                _ => self.address.trim().to_string(),
-            };
+            endpoint.proxy.clone_from(&proxy);
         }
         profile.undo = self.buffer.value().ok_or(Error::Invalid)?;
         profile.position = self.order.parse().map_err(|_| Error::Invalid)?;
@@ -401,19 +386,8 @@ impl Wizard {
                 .text_sm();
         }
         rule(ui);
-        ui.text("网络代理").font_semibold();
-        ui.segmented(&mut self.proxy).small().children(|s| {
-            s.item(0, "跟随系统");
-            s.item(1, "直连");
-            s.item(2, "手动指定");
-        });
-        if self.proxy == 2 {
-            field(
-                ui,
-                "HTTP 或 SOCKS5 代理地址（含协议及端口）",
-                &mut self.address,
-            );
-        }
+        ui.text(crate::zh::NETWORK_PROXY).font_semibold();
+        self.proxy.show(ui);
         field(ui, "账户排序（数字小的在前）", &mut self.order);
         field(ui, "发件显示名", &mut profile.display);
         field(ui, "签名", &mut profile.signature);
@@ -685,7 +659,12 @@ impl Wizard {
                                             self.enterprise = false;
                                         }
                                     }
-                                    if ui.button("测试连接").primary().clicked() {
+                                    if ui
+                                        .button("测试连接")
+                                        .primary()
+                                        .disabled(self.proxy.value().is_none())
+                                        .clicked()
+                                    {
                                         self.error = self.test().err();
                                     }
                                 }

@@ -60,6 +60,94 @@ fn system_proxy(host: &str) -> Result<String> {
         .to_owned())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProxyProtocol {
+    Http,
+    Socks5,
+}
+
+pub struct ManualProxy {
+    pub protocol: ProxyProtocol,
+    pub host: String,
+    pub port: u16,
+}
+
+fn valid_proxy_domain(name: &str) -> bool {
+    let domain = name.strip_suffix('.').unwrap_or(name);
+    domain.len() <= 253
+        && domain.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+}
+
+impl ManualProxy {
+    pub fn new(protocol: ProxyProtocol, host: &str, port: &str) -> Result<Self> {
+        let host = host.trim();
+        let port = port.trim();
+        if !port.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Error::Proxy);
+        }
+        let port = port
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p != 0)
+            .ok_or(Error::Proxy)?;
+        let host = if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
+            ip.to_string()
+        } else {
+            if host.contains(['%', '@', '/', '\\', '?', '#']) || host.chars().any(char::is_control)
+            {
+                return Err(Error::Proxy);
+            }
+            match url::Host::parse(host).map_err(|_| Error::Proxy)? {
+                url::Host::Ipv6(ip) => ip.to_string(),
+                url::Host::Ipv4(ip) => ip.to_string(),
+                url::Host::Domain(name) if valid_proxy_domain(&name) => name,
+                _ => return Err(Error::Proxy),
+            }
+        };
+        Ok(Self {
+            protocol,
+            host,
+            port,
+        })
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        let (scheme, authority) = value.split_once("://").unwrap_or(("http", value));
+        let protocol = match scheme.to_ascii_lowercase().as_str() {
+            "http" => ProxyProtocol::Http,
+            "socks5" => ProxyProtocol::Socks5,
+            _ => return Err(Error::Proxy),
+        };
+        let authority = authority.strip_suffix('/').unwrap_or(authority);
+        let (host, port) = match authority.rsplit_once(':') {
+            _ if authority.ends_with(']') && protocol == ProxyProtocol::Http => (authority, "80"),
+            Some((host, port)) if !host.contains(':') || host.ends_with(']') => (host, port),
+            None if protocol == ProxyProtocol::Http => (authority, "80"),
+            _ => return Err(Error::Proxy),
+        };
+        Self::new(protocol, host, port)
+    }
+
+    pub fn address(&self) -> String {
+        let scheme = match self.protocol {
+            ProxyProtocol::Http => "http",
+            ProxyProtocol::Socks5 => "socks5",
+        };
+        if self.host.contains(':') {
+            format!("{scheme}://[{}]:{}", self.host, self.port)
+        } else {
+            format!("{scheme}://{}:{}", self.host, self.port)
+        }
+    }
+}
+
 fn tcp(host: &str, port: u16) -> Result<TcpStream> {
     let timeout = Duration::from_secs(12);
     let socket = (host, port)
@@ -89,24 +177,11 @@ pub fn connect(host: &str, port: u16, mode: &str) -> Result<TcpStream> {
     if proxy.is_empty() {
         return tcp(host, port);
     }
-    let uri = if proxy.contains("://") {
-        proxy
-    } else {
-        format!("http://{proxy}")
-    };
-    let url = url::Url::parse(&uri).map_err(|_| Error::Proxy)?;
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(Error::Proxy);
-    }
-    let stream = tcp(
-        url.host_str().ok_or(Error::Proxy)?,
-        url.port_or_known_default().ok_or(Error::Proxy)?,
-    )
-    .map_err(|_| Error::Proxy)?;
-    match url.scheme() {
-        "http" => tunnel(stream, host, port),
-        "socks5" => socks(stream, host, port),
-        _ => Err(Error::Proxy),
+    let proxy = ManualProxy::parse(&proxy)?;
+    let stream = tcp(&proxy.host, proxy.port).map_err(|_| Error::Proxy)?;
+    match proxy.protocol {
+        ProxyProtocol::Http => tunnel(stream, host, port),
+        ProxyProtocol::Socks5 => socks(stream, host, port),
     }
     .map_err(|_| Error::Proxy)
 }
@@ -163,4 +238,96 @@ fn socks(mut stream: TcpStream, host: &str, port: u16) -> Result<TcpStream> {
     };
     stream.read_exact(&mut vec![0; len + 2])?;
     Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proxy_validation_handles_legacy_addresses_and_rejects_ambiguous_input() {
+        for (address, expected) in [
+            ("Proxy.example:3128", "http://proxy.example:3128"),
+            ("http://localhost/", "http://localhost:80"),
+            ("SOCKS5://[::1]:1080", "socks5://[::1]:1080"),
+            ("[::1]", "http://[::1]:80"),
+        ] {
+            assert_eq!(ManualProxy::parse(address).unwrap().address(), expected);
+        }
+        for invalid in [
+            "",
+            "http://",
+            "user:pass@proxy:80",
+            "http://@proxy:80",
+            "http://proxy/path",
+            "http://proxy?auth",
+            "proxy:0",
+            "proxy:65536",
+            "proxy:+80",
+            "proxy:80#abc",
+            "ftp://proxy:23",
+            "http://proxy:",
+            "socks5://proxy",
+            "socks5://[::1]:-1",
+            "bad host",
+            "127.0.0.1:80:8080",
+            "proxy\r\nother:80",
+            "proxy..org",
+        ] {
+            assert!(ManualProxy::parse(invalid).is_err(), "{invalid}");
+        }
+        assert_eq!(
+            ManualProxy::new(ProxyProtocol::Http, "::1", "80")
+                .unwrap()
+                .address(),
+            "http://[::1]:80"
+        );
+        for host in [
+            "http://proxy",
+            "user@proxy",
+            "proxy:80",
+            "proxy/example",
+            "",
+        ] {
+            assert!(ManualProxy::new(ProxyProtocol::Http, host, "80").is_err());
+        }
+    }
+
+    #[test]
+    fn proxy_tunnels_forward_mail_host_and_preserve_the_server_greeting() {
+        for protocol in ["http", "socks5"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = format!("{protocol}://{}", listener.local_addr().unwrap());
+            let peer = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                if protocol == "http" {
+                    let request =
+                        b"CONNECT imap.example:993 HTTP/1.1\r\nHost: imap.example:993\r\n\r\n";
+                    let mut wire = vec![0; request.len()];
+                    stream.read_exact(&mut wire).unwrap();
+                    assert_eq!(wire, request);
+                    stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n* OK").unwrap();
+                } else {
+                    let mut greeting = [0; 3];
+                    stream.read_exact(&mut greeting).unwrap();
+                    assert_eq!(greeting, [5, 1, 0]);
+                    stream.write_all(&[5, 0]).unwrap();
+                    let mut wire = [0; 19];
+                    stream.read_exact(&mut wire).unwrap();
+                    assert_eq!(&wire, b"\x05\x01\x00\x03\x0cimap.example\x03\xe1");
+                    stream
+                        .write_all(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x03\xe1* OK")
+                        .unwrap();
+                }
+            });
+            let mut client = connect("imap.example", 993, &address).unwrap();
+            let mut greeting = [0; 4];
+            client.read_exact(&mut greeting).unwrap();
+            assert_eq!(&greeting, b"* OK");
+            peer.join().unwrap();
+        }
+    }
 }
