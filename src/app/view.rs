@@ -21,8 +21,53 @@ use crate::{
 };
 use cpui::{FileDialog, IconName as I, Key, Side, Ui};
 
+fn window_controls(ui: &mut Ui<'_>) {
+    if action(ui, I::Minus, zh::MIN) {
+        ui.minimize_window();
+    }
+    let maximized = ui.window_maximized();
+    if ui
+        .button(zh::EXPAND)
+        .icon(if maximized {
+            I::WindowRestore
+        } else {
+            I::WindowMaximize
+        })
+        .icon_only()
+        .tooltip(zh::EXPAND)
+        .ghost()
+        .maximize_button()
+        .clicked()
+    {
+        ui.set_window_maximized(!maximized);
+    }
+    if action(ui, I::Close, zh::CLOSE) {
+        ui.request_close();
+    }
+}
+
 impl Posta {
     pub(super) fn layout(&mut self, ui: &mut Ui<'_>) {
+        if self.preferences.open {
+            ui.column().fill().children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .h(42)
+                    .px(12)
+                    .gap(5)
+                    .items_center()
+                    .drag_window()
+                    .children(|ui| {
+                        ui.text(zh::APP).font_semibold();
+                        ui.spacer();
+                        window_controls(ui);
+                    });
+                rule(ui);
+                self.preferences(ui);
+                self.buffers(ui);
+            });
+            return;
+        }
         let width = ui.window_size().0;
         if width >= 1080.0 && !self.collapsed {
             let mut nav = self.nav;
@@ -221,14 +266,12 @@ impl Posta {
                                     ui,
                                     if profile.paused { I::Refresh } else { I::Pause },
                                     if profile.paused { "恢复" } else { "暂停" },
+                                ) && let Err(error) = super::system::toggle_pause(
+                                    profile,
+                                    &live.store,
+                                    &mut live.workers,
                                 ) {
-                                    profile.paused = !profile.paused;
-                                    if let Err(e) = profile.update(&live.store) {
-                                        profile.paused = !profile.paused;
-                                        self.message = Some(e.message());
-                                    } else if let Some(worker) = live.workers.get_mut(&profile.id) {
-                                        worker.refresh();
-                                    }
+                                    self.message = Some(error.message());
                                 }
                                 if action(ui, I::Edit, "账户设置") {
                                     if let Some(editor) = &mut self.editor
@@ -328,7 +371,14 @@ impl Posta {
                         let action = crate::components::library::navigation_footer(ui);
                         match action {
                             Some(NavigationAction::Settings) => {
-                                self.preferences.open = true;
+                                if let Some(editor) = &mut self.editor
+                                    && !editor.save(&mut live.store)
+                                {
+                                    return;
+                                }
+                                live.actions.interrupt_reading();
+                                self.preferences.enter(inbox.library.criteria.sort);
+                                ui.request_repaint();
                                 ui.close_dialog("nav");
                                 return;
                             }
@@ -500,28 +550,7 @@ impl Posta {
                     if action(ui, icon, label) {
                         self.toggle_sync(ui);
                     }
-                    if action(ui, I::Minus, zh::MIN) {
-                        ui.minimize_window();
-                    }
-                    let maximized = ui.window_maximized();
-                    if ui
-                        .button(zh::EXPAND)
-                        .icon(if maximized {
-                            I::WindowRestore
-                        } else {
-                            I::WindowMaximize
-                        })
-                        .icon_only()
-                        .tooltip(zh::EXPAND)
-                        .ghost()
-                        .maximize_button()
-                        .clicked()
-                    {
-                        ui.set_window_maximized(!maximized);
-                    }
-                    if action(ui, I::Close, zh::CLOSE) {
-                        ui.request_close();
-                    }
+                    window_controls(ui);
                 });
             rule(ui);
             if self.contact_transfers.busy()
@@ -553,7 +582,6 @@ impl Posta {
                     }
                 });
             }
-            self.preferences(ui);
             self.buffers(ui);
             self.library(ui);
             self.reminder_panel(ui);
@@ -607,20 +635,9 @@ impl Posta {
                             .clicked()
                         {
                             let mode = (sort + 1) % 3;
-                            inbox.library.criteria.sort = mode;
-                            if (!inbox.library.active() || inbox.library.smart.is_some())
-                                && live
-                                    .store
-                                    .0
-                                    .execute(
-                                        "INSERT OR REPLACE INTO sorts VALUES(?1,?2)",
-                                        rusqlite::params![inbox.view_id(&live.accounts), mode],
-                                    )
-                                    .is_err()
-                            {
-                                self.message = Some("无法保存排序");
+                            if let Err(error) = inbox.change_sort(live, mode) {
+                                self.message = Some(error.message());
                             }
-                            inbox.refresh();
                         }
                     }
                     if let Some(live) = &mut self.live {

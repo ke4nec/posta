@@ -713,19 +713,25 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.click(Role::RadioButton, "紧凑 · 2 行");
     h.settle();
     assert!(h.app.settings.compact);
-    h.click(Role::RadioButton, "纯文本优先");
     h.settle();
     h.click(Role::ComboBox, zh::DEFAULT_ZOOM);
     h.settle();
     h.click(Role::ListBoxOption, "160%");
     h.settle();
+    h.click(Role::Link, zh::READING_PRIVACY);
+    h.settle();
+    h.click(Role::RadioButton, "纯文本优先");
+    h.settle();
     assert_eq!(h.app.settings.zoom, 6);
     assert!(h.app.settings.prefer_plain);
+    capture(&h, "privacy-dark");
+    h.click(Role::Link, zh::GENERAL);
+    h.settle();
     capture(&h, "preferences-dark");
     h.click(Role::RadioButton, "浅色");
     h.settle();
     assert!(!h.ctx.theme().is_dark());
-    h.click(Role::Button, "完成设置");
+    h.click(Role::Button, "保存设置");
     h.settle();
     h.click(Role::Button, zh::MORE);
     h.settle();
@@ -747,13 +753,16 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.click(Role::Button, "设置");
     h.settle();
     h.click(Role::RadioButton, zh::COMFORTABLE_ROWS);
-    h.click(Role::RadioButton, zh::HTML_FIRST);
     h.click(Role::ComboBox, zh::DEFAULT_ZOOM);
     h.settle();
     h.click(Role::ListBoxOption, "100%");
     h.settle();
+    h.click(Role::Link, zh::READING_PRIVACY);
+    h.settle();
+    h.click(Role::RadioButton, zh::HTML_FIRST);
+    h.settle();
     assert_eq!(h.app.settings.zoom, 0);
-    h.click(Role::Button, "完成设置");
+    h.click(Role::Button, "保存设置");
     h.settle();
     h.click(Role::Button, "稍后提醒");
     h.settle();
@@ -1155,7 +1164,7 @@ fn default_sender_follows_explicit_choice_and_preserves_account_identity() {
     h.settle();
     h.click(Role::Button, "设置");
     h.settle();
-    h.scroll_at((1050., 475.), 0., 310.);
+    h.click(Role::Link, zh::ACCOUNT_SETTINGS);
     h.settle();
     capture(&h, "default-sender");
     h.click(Role::ComboBox, "默认发件账户");
@@ -1188,7 +1197,7 @@ fn default_sender_follows_explicit_choice_and_preserves_account_identity() {
     h.settle();
     h.click(Role::ListBoxOption, "每次选择");
     h.settle();
-    h.click(Role::Button, "完成设置");
+    h.click(Role::Button, "返回邮箱");
     h.settle();
     let mut live = live::Live::open(dir.path().to_owned()).unwrap();
     assert!(live.sender(None, None).is_none());
@@ -1286,6 +1295,78 @@ fn one_time_sender_selection_on_a_narrow_window_keeps_the_previous_draft() {
 }
 
 #[test]
+fn settings_navigation_preserves_view_and_account_preferences() {
+    use crate::{account::Account, outbox::Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("work@example.org");
+    account.paused = true;
+    account.label = "工作".into();
+    account.save(&store, "", false).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Button, "设置");
+    h.settle();
+    assert!(h.find(Role::Button, "返回邮箱").is_some());
+    h.app.save_settings = true;
+    h.click(Role::Link, zh::REMINDER_SETTINGS);
+    h.settle();
+    h.click(Role::Switch, zh::DUE_NOTIFY);
+    h.settle();
+    assert!(!h.app.settings.due_notify);
+    h.shortcut(Shortcut::command('n'));
+    h.settle();
+    assert!(h.app.editor.is_none());
+    h.click(Role::Link, "通知");
+    h.settle();
+    h.click(Role::Switch, "工作新信");
+    h.settle();
+    assert!(!Account::load(&store).unwrap()[0].notify);
+    h.click(Role::Link, "整理与检索");
+    h.settle();
+    h.click(Role::ComboBox, "当前视图排序");
+    h.settle();
+    h.click(Role::ListBoxOption, "星标优先");
+    h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::Button, "设置").is_some());
+    assert_eq!(h.app.inbox.as_ref().unwrap().library.criteria.sort, 1);
+    assert_eq!(store.view_sort("inbox").unwrap(), 1);
+    let config = std::fs::read(dir.path().join("config/window.json")).unwrap();
+    let saved: crate::settings::Settings = serde_json::from_slice(&config).unwrap();
+    assert!(!saved.due_notify);
+    let mut narrow = window(480);
+    narrow.app.live = h.app.live.take();
+    narrow.app.inbox = h.app.inbox.take();
+    narrow.settle();
+    narrow.click(Role::Button, zh::SHOW_NAV);
+    narrow.settle();
+    narrow.click(Role::Button, zh::SETTINGS);
+    narrow.settle();
+    capture(&narrow, "preferences-narrow");
+    narrow.click(Role::Button, zh::ACCOUNT_SETTINGS);
+    narrow.settle();
+    capture(&narrow, "settings-accounts-narrow");
+    assert!(narrow.find(Role::Button, "编辑账户工作").is_some());
+    let tabs = narrow.get(Role::Button, zh::ACCOUNT_SETTINGS).rect();
+    narrow.scroll_at((280., tabs.y + 10.), 690., 0.);
+    narrow.settle();
+    let last = narrow.get(Role::Button, zh::NETWORK_DATA).rect();
+    assert!(last.x > 0. && last.x + last.w <= 480., "{last:?}");
+    narrow.click(Role::Button, zh::NETWORK_DATA);
+    narrow.settle();
+    capture(&narrow, "settings-network-narrow");
+    assert!(narrow.find(Role::Button, "清理缓存").is_some());
+    narrow.click(Role::Button, zh::RETURN_MAIL);
+    narrow.settle();
+    assert!(narrow.find(Role::Button, zh::SHOW_NAV).is_some());
+}
+
+#[test]
 fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_existing_hold() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::outbox::Store::open(dir.path()).unwrap();
@@ -1306,14 +1387,10 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
     h.click(Role::Button, "设置");
     h.settle();
     let reveal_buffer = |h: &mut Harness<Posta>| {
+        h.click(Role::Link, "写信与发送");
+        h.settle();
         let field = h.get(Role::TextInput, "缓冲秒数").rect();
-        let footer = h.get(Role::Button, "完成设置").rect();
-        if field.y + field.h > footer.y - 16. {
-            h.scroll_at((1050., 475.), 0., 310.);
-            h.settle();
-        }
-        let field = h.get(Role::TextInput, "缓冲秒数").rect();
-        assert!(field.y > 60. && field.y + field.h < footer.y, "{field:?}");
+        assert!(field.y > 60. && field.y + field.h < 800., "{field:?}");
     };
     reveal_buffer(&mut h);
     assert!(h.get(Role::TextInput, "缓冲秒数").node.is_disabled());
@@ -1326,18 +1403,22 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
         h.type_text(input);
         h.settle();
         assert_eq!(
-            h.get(Role::Button, "完成设置").node.is_disabled(),
+            h.get(Role::Button, "保存设置").node.is_disabled(),
             input != "10"
         );
     }
     capture(&h, "send-buffer");
-    h.click(Role::Button, "个人");
+    h.click(Role::ComboBox, zh::ACCOUNTS);
+    h.settle();
+    h.click(Role::ListBoxOption, "个人 · other@example.org");
     h.settle();
     assert_eq!(h.get(Role::TextInput, "缓冲秒数").node.value(), Some("60"));
-    h.click(Role::Button, "工作");
+    h.click(Role::ComboBox, zh::ACCOUNTS);
+    h.settle();
+    h.click(Role::ListBoxOption, "工作 · sender@example.org");
     h.settle();
     assert_eq!(h.get(Role::TextInput, "缓冲秒数").node.value(), Some("10"));
-    h.click(Role::Button, "完成设置");
+    h.click(Role::Button, "保存设置");
     h.settle();
     assert_eq!(crate::account::Account::load(&store).unwrap()[0].undo, 10);
     h.app.compose(Editor::mailto(
@@ -1357,7 +1438,7 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
     reveal_buffer(&mut h);
     assert_eq!(h.get(Role::TextInput, "缓冲秒数").node.value(), Some("10"));
     h.click(Role::Switch, "启用发送前撤销缓冲");
-    h.click(Role::Button, "完成设置");
+    h.click(Role::Button, "保存设置");
     h.settle();
     assert_eq!(store.holds().unwrap(), holds);
     let profiles = crate::account::Account::load(&store).unwrap();

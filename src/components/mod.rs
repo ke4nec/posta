@@ -122,6 +122,7 @@ impl Palette {
             border: pair(0xe9eaee, 0x313338),
             secondary: pair(0xf3f4f7, 0x2b2d31),
             accent: pair(0x0068d6, 0x0c73db),
+            accent_foreground: Color::hex(0xffffff),
             ring: p.accent,
             font_size: 14.0,
             font_size_sm: 12.0,

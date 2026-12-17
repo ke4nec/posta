@@ -32,6 +32,11 @@ pub struct Organizer {
 }
 
 impl Organizer {
+    pub fn interrupt_reading(&mut self) {
+        self.viewing = None;
+        self.since = None;
+    }
+
     pub fn create_folder(&mut self, account: Option<&str>) {
         self.folder_panel = true;
         self.account = account.unwrap_or_default().to_owned();

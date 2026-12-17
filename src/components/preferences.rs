@@ -1,4 +1,4 @@
-use super::send_buffer::SendBuffer;
+use super::{rule, send_buffer::SendBuffer};
 use crate::{
     account::Account,
     outbox::{Error, Result, Store},
@@ -6,62 +6,197 @@ use crate::{
     storage::Usage,
     zh,
 };
-use cpui::{FileDialog, Side, Ui};
+use cpui::{Color, FileDialog, IconName as I, Key, Ui};
 use std::{
     path::Path,
     sync::mpsc::{self, Receiver},
 };
 
-fn reading_preferences(ui: &mut Ui<'_>, settings: &mut Settings) {
-    ui.text(zh::DENSITY).text_sm().muted();
-    ui.segmented(&mut settings.compact)
-        .aria_label(zh::DENSITY)
-        .small()
-        .w_fill()
-        .children(|s| {
-            s.item(false, zh::COMFORTABLE_ROWS);
-            s.item(true, zh::COMPACT_ROWS);
-        });
-    ui.row().w_fill().items_center().children(|ui| {
-        ui.text(zh::DEFAULT_ZOOM).w_fill();
-        ui.select(
-            &mut settings.zoom,
-            &[
-                (-2, "80%"),
-                (-1, "90%"),
-                (0, "100%"),
-                (1, "110%"),
-                (2, "120%"),
-                (3, "130%"),
-                (4, "140%"),
-                (5, "150%"),
-                (6, "160%"),
-            ],
-        )
-        .aria_label(zh::DEFAULT_ZOOM);
-    });
-    super::rule(ui);
-    ui.text(zh::READING_PRIVACY).font_semibold();
-    ui.segmented(&mut settings.prefer_plain)
-        .aria_label(zh::VIEW_MODE)
-        .small()
-        .w_fill()
-        .children(|s| {
-            s.item(false, zh::HTML_FIRST);
-            s.item(true, zh::PLAIN_FIRST);
-        });
-    ui.text(zh::REMOTE_POLICY).text_sm().muted();
-    ui.text(zh::RECEIPT_POLICY).text_sm().muted();
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Page {
+    #[default]
+    General,
+    Accounts,
+    Privacy,
+    Organize,
+    Reminders,
+    Writing,
+    Notifications,
+    Data,
 }
 
-pub enum AccountAction {
+impl Page {
+    const ALL: [Self; 8] = [
+        Self::General,
+        Self::Accounts,
+        Self::Privacy,
+        Self::Organize,
+        Self::Reminders,
+        Self::Writing,
+        Self::Notifications,
+        Self::Data,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::General => zh::GENERAL,
+            Self::Accounts => zh::ACCOUNT_SETTINGS,
+            Self::Privacy => zh::READING_PRIVACY,
+            Self::Organize => zh::ORGANIZE_SETTINGS,
+            Self::Reminders => zh::REMINDER_SETTINGS,
+            Self::Writing => zh::WRITING_SETTINGS,
+            Self::Notifications => zh::NOTIFICATIONS,
+            Self::Data => zh::NETWORK_DATA,
+        }
+    }
+
+    fn icon(self) -> I {
+        match self {
+            Self::General => I::Monitor,
+            Self::Accounts => I::User,
+            Self::Privacy => I::Shield,
+            Self::Organize => I::Tag,
+            Self::Reminders => I::Clock,
+            Self::Writing => I::Send,
+            Self::Notifications => I::Bell,
+            Self::Data => I::Database,
+        }
+    }
+}
+
+fn group(ui: &mut Ui<'_>, content: impl FnOnce(&mut Ui<'_>)) {
+    let theme = ui.theme();
+    ui.column()
+        .w_fill()
+        .gap(12)
+        .px(18)
+        .py(16)
+        .rounded(11)
+        .border(1, theme.border)
+        .bg(theme.surface)
+        .children(content);
+}
+
+fn section(ui: &mut Ui<'_>, title: &str) {
+    ui.text(title).font_semibold().text_size(15.);
+}
+
+fn general(ui: &mut Ui<'_>, settings: &mut Settings) {
+    section(ui, zh::APPEARANCE);
+    group(ui, |ui| {
+        ui.text("主题").text_sm().muted();
+        if ui
+            .segmented(&mut settings.mode)
+            .aria_label("主题")
+            .w_fill()
+            .children(|s| {
+                s.item(Mode::System, zh::FOLLOW_SYSTEM);
+                s.item(Mode::Light, zh::LIGHT);
+                s.item(Mode::Dark, zh::DARK);
+            })
+        {
+            ui.set_appearance(settings.mode.appearance());
+        }
+        ui.text(zh::DENSITY).text_sm().muted();
+        ui.segmented(&mut settings.compact)
+            .aria_label(zh::DENSITY)
+            .small()
+            .w_fill()
+            .children(|s| {
+                s.item(false, zh::COMFORTABLE_ROWS);
+                s.item(true, zh::COMPACT_ROWS);
+            });
+        ui.row().w_fill().items_center().children(|ui| {
+            ui.text(zh::DEFAULT_ZOOM).w_fill();
+            ui.select(
+                &mut settings.zoom,
+                &[
+                    (-2, "80%"),
+                    (-1, "90%"),
+                    (0, "100%"),
+                    (1, "110%"),
+                    (2, "120%"),
+                    (3, "130%"),
+                    (4, "140%"),
+                    (5, "150%"),
+                    (6, "160%"),
+                ],
+            )
+            .aria_label(zh::DEFAULT_ZOOM);
+        });
+    });
+    section(ui, zh::STARTUP);
+    group(ui, |ui| {
+        ui.row().w_fill().items_center().children(|ui| {
+            ui.text("关闭主窗口时").w_fill();
+            ui.select(
+                &mut settings.to_tray,
+                &[(false, "直接退出"), (true, "最小化到系统托盘")],
+            )
+            .aria_label("关闭主窗口时");
+        });
+        rule(ui);
+        ui.switch(&mut settings.autostart, "登录 Windows 时启动");
+        if settings.autostart {
+            ui.switch(&mut settings.silent, "静默启动到托盘");
+        }
+    });
+}
+
+fn privacy(ui: &mut Ui<'_>, settings: &mut Settings) {
+    group(ui, |ui| {
+        ui.row().w_fill().items_center().children(|ui| {
+            ui.text(zh::AUTO_READ).w_fill();
+            ui.select(
+                &mut settings.auto_read,
+                &[(255, "关闭"), (0, "立即"), (2, "完整显示 2 秒后")],
+            )
+            .aria_label(zh::AUTO_READ);
+        });
+        rule(ui);
+        ui.text(zh::VIEW_MODE).text_sm().muted();
+        ui.segmented(&mut settings.prefer_plain)
+            .aria_label(zh::VIEW_MODE)
+            .small()
+            .w_fill()
+            .children(|s| {
+                s.item(false, zh::HTML_FIRST);
+                s.item(true, zh::PLAIN_FIRST);
+            });
+        rule(ui);
+        ui.text(zh::REMOTE_POLICY).text_sm().muted();
+        ui.text(zh::RECEIPT_POLICY).text_sm().muted();
+    });
+    section(ui, "本地隐私");
+    group(ui, |ui| {
+        ui.text("已保存的凭据由当前用户的 Windows 凭据管理器保管。");
+    });
+}
+
+enum DataAction {
+    Configure(usize),
+    Clean,
+    Reindex,
+    Export,
+    Diagnostic,
+}
+
+pub enum PreferencesAction {
     MoveUp(usize),
     Remove(String, Usage),
+    Configure(Option<usize>),
+    Pause(usize),
+    Sort(i32),
+    Tags,
+    Reminders,
+    Close,
 }
 
 #[derive(Default)]
 pub struct Preferences {
     pub open: bool,
+    page: Page,
+    pub sort: i32,
     pub busy: Option<Receiver<Result<()>>>,
     selected: String,
     buffer: Option<SendBuffer>,
@@ -116,6 +251,340 @@ impl Preferences {
         true
     }
 
+    pub fn enter(&mut self, sort: i32) {
+        self.open = true;
+        self.page = Page::General;
+        self.sort = sort;
+        self.buffer = None;
+        self.pending = None;
+        self.usage = None;
+        self.message.clear();
+    }
+
+    fn notifications(
+        &mut self,
+        ui: &mut Ui<'_>,
+        settings: &mut Settings,
+        accounts: &mut [Account],
+        db: &Store,
+        desktop: Option<&mut crate::platform::Desktop>,
+    ) {
+        group(ui, |ui| {
+            ui.switch(&mut settings.notify, "Windows 系统通知");
+            ui.switch(&mut settings.due_notify, zh::DUE_NOTIFY);
+            if let Some(desktop) = desktop {
+                ui.row().w_fill().gap(8).children(|ui| {
+                    if ui.button(crate::zh::NOTICE).small().clicked() {
+                        self.message = desktop.notify(ui.waker()).err().unwrap_or_default().into();
+                    }
+                    if ui.button(crate::zh::HIDE).small().clicked() {
+                        if desktop.has_tray() {
+                            ui.hide_window();
+                        } else {
+                            self.message = crate::zh::TRAY_FAILED.into();
+                        }
+                    }
+                });
+            }
+        });
+        section(ui, "按账户设置");
+        group(ui, |ui| {
+            for (index, account) in accounts.iter_mut().enumerate() {
+                if index > 0 {
+                    rule(ui);
+                }
+                let mut notify = account.notify;
+                let mut preview = account.preview;
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text(&account.email)
+                        .truncate()
+                        .w_fill()
+                        .tooltip(&account.email);
+                    ui.select(
+                        &mut preview,
+                        &[(false, "仅账户与数量"), (true, "发件人与主题")],
+                    )
+                    .aria_label(format!("{}通知预览", account.email));
+                    ui.switch(&mut notify, zh::NEW_MAIL_SWITCH)
+                        .aria_label(format!("{}{}", account.label, zh::NEW_MAIL_SWITCH));
+                });
+                if (notify, preview) != (account.notify, account.preview) {
+                    let mut changed = account.clone();
+                    changed.notify = notify;
+                    changed.preview = preview;
+                    match changed.update(db) {
+                        Ok(()) => *account = changed,
+                        Err(error) => self.message = error.message().into(),
+                    }
+                }
+            }
+        });
+    }
+
+    fn accounts_page(
+        &mut self,
+        ui: &mut Ui<'_>,
+        accounts: &mut [Account],
+        db: &Store,
+    ) -> Option<PreferencesAction> {
+        if accounts.len() > 1 {
+            group(ui, |ui| self.default_sender(ui, accounts, db));
+        }
+        section(ui, zh::MAILBOXES);
+        let palette = super::Palette::for_theme(ui.theme());
+        let mut action = None;
+        group(ui, |ui| {
+            for (index, account) in accounts.iter().enumerate() {
+                if index > 0 {
+                    rule(ui);
+                }
+                let label = account.short_name(accounts);
+                let color = account.color.unwrap_or(index) % palette.accounts.len();
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.row()
+                        .size(8, 8)
+                        .rounded_full()
+                        .bg(palette.accounts[color]);
+                    ui.column().w_fill().gap(2).children(|ui| {
+                        ui.text(&account.label).font_semibold().truncate();
+                        let protocol = if account.pop { "POP3" } else { "IMAP" };
+                        ui.text(format!("{} · {protocol}", account.email))
+                            .text_sm()
+                            .muted()
+                            .truncate()
+                            .tooltip(&account.email);
+                    });
+                    let pause = if account.paused {
+                        "恢复同步"
+                    } else {
+                        "暂停"
+                    };
+                    if ui
+                        .button(pause)
+                        .small()
+                        .ghost()
+                        .aria_label(format!("{pause}{label}"))
+                        .clicked()
+                    {
+                        action = Some(PreferencesAction::Pause(index));
+                    }
+                    if super::action(ui, I::Edit, &format!("{}{label}", zh::EDIT_ACCOUNT)) {
+                        action = Some(PreferencesAction::Configure(Some(index)));
+                    }
+                    let name = format!("{}{label}", zh::MOVE_ACCOUNT_UP);
+                    if ui
+                        .button(&name)
+                        .icon(I::ChevronUp)
+                        .icon_only()
+                        .ghost()
+                        .tooltip(&name)
+                        .disabled(index == 0 || self.busy.is_some())
+                        .clicked()
+                    {
+                        action = Some(PreferencesAction::MoveUp(index));
+                    }
+                    let remove = format!("移除账户{label}");
+                    if ui
+                        .button(&remove)
+                        .icon(I::Trash)
+                        .icon_only()
+                        .ghost()
+                        .tooltip(&remove)
+                        .disabled(self.busy.is_some())
+                        .clicked()
+                    {
+                        match db.usage(&account.id) {
+                            Ok(usage) if usage.pending > 0 => {
+                                self.message = "请先在发件箱处理待发任务".into()
+                            }
+                            Ok(usage) => {
+                                self.pending = Some((account.id.clone(), usage));
+                                ui.open_dialog("remove-account");
+                            }
+                            Err(e) => self.message = e.message().into(),
+                        }
+                    }
+                });
+            }
+        });
+        ui.text("账户排序同步应用到导航区。暂停后仍可阅读和检索本机邮件。")
+            .text_sm()
+            .muted();
+        action
+    }
+
+    fn select_account(&mut self, ui: &mut Ui<'_>, accounts: &mut [Account], db: &Store) {
+        let mut selected = self.selected.clone();
+        let choices: Vec<_> = accounts
+            .iter()
+            .map(|a| (a.id.clone(), a.sender_label()))
+            .collect();
+        if ui
+            .select(&mut selected, &choices)
+            .aria_label(zh::ACCOUNTS)
+            .w_fill()
+            .disabled(self.busy.is_some())
+            .changed()
+            && self.apply_buffer(accounts, db)
+        {
+            self.selected = selected;
+            self.usage = None;
+            self.buffer = None;
+            self.message.clear();
+            ui.request_repaint();
+        }
+    }
+
+    fn network_and_data(
+        &mut self,
+        ui: &mut Ui<'_>,
+        accounts: &mut [Account],
+        db: &Store,
+        root: &Path,
+    ) -> Option<DataAction> {
+        let mut action = None;
+
+        self.select_account(ui, accounts, db);
+        if let Some(index) = accounts.iter().position(|a| a.id == self.selected) {
+            section(ui, "网络代理");
+            group(ui, |ui| {
+                ui.row().w_fill().items_center().children(|ui| {
+                    let mode = match accounts[index].incoming.proxy.as_str() {
+                        "system" => "跟随 Windows",
+                        "" => "直连",
+                        _ => "手动代理",
+                    };
+                    ui.text(mode).w_fill();
+                    if ui.button("配置代理").clicked() {
+                        action = Some(DataAction::Configure(index));
+                    }
+                });
+            });
+            section(ui, "本机数据");
+            if self.usage.is_none() {
+                match db.usage(&self.selected) {
+                    Ok(usage) => self.usage = Some(usage),
+                    Err(error) => self.message = error.message().into(),
+                }
+            }
+            if let Some(u) = &self.usage {
+                group(ui, |ui| {
+                    ui.text(format!(
+                        "缓存 {:.2} MB · 本地邮件和草稿 {:.2} MB",
+                        u.cache as f64 / 1048576.,
+                        u.protected as f64 / 1048576.
+                    ))
+                    .text_sm();
+                    ui.text(format!(
+                        "POP3 {} 封 · 草稿 {} 封 · 已发送 {} 封 · 待处理 {} 封",
+                        u.local, u.drafts, u.sent, u.pending
+                    ))
+                    .text_sm();
+                    ui.text(format!(
+                        "标签关联 {} 条 · 活动提醒 {} 项",
+                        u.tags, u.reminders
+                    ))
+                    .text_sm();
+                    if !crate::storage::enough_space(root) {
+                        ui.text("空间不足 200 MB，已暂停自动下载").text_sm();
+                    }
+                    if self.busy.is_none() {
+                        ui.row().w_fill().gap(5).children(|ui| {
+                            if ui.button("清理缓存").small().clicked() {
+                                action = Some(DataAction::Clean);
+                            }
+                            if ui.button("重建索引").small().clicked() {
+                                action = Some(DataAction::Reindex);
+                            }
+                            if ui.button("导出 EML").small().clicked() {
+                                action = Some(DataAction::Export);
+                            }
+                        });
+                        ui.text("EML 仅包含邮件和附件。移除账户会删除本机副本、标签关联和提醒。")
+                            .text_sm()
+                            .muted();
+                    }
+                });
+            }
+        }
+        if ui
+            .button("导出脱敏诊断")
+            .ghost()
+            .disabled(self.busy.is_some())
+            .clicked()
+        {
+            action = Some(DataAction::Diagnostic);
+        }
+        ui.text("安装后可在 Windows 默认应用中为 .eml 和 mailto 选择 Posta。")
+            .muted()
+            .text_sm();
+
+        action
+    }
+
+    fn navigation(&self, ui: &mut Ui<'_>, narrow: bool, next: &mut Page) -> bool {
+        let mut theme = ui.theme();
+        let palette = super::Palette::for_theme(theme);
+        theme.secondary = palette.nav;
+        theme.background = palette.side;
+        theme.row_height = 34.;
+        ui.with_theme(theme, |ui| {
+            if narrow {
+                return ui
+                    .row()
+                    .w_fill()
+                    .h(44)
+                    .px(6)
+                    .items_center()
+                    .gap(6)
+                    .bg(palette.side)
+                    .children(|ui| {
+                        let back = ui
+                            .button(zh::RETURN_MAIL)
+                            .icon(I::ArrowLeft)
+                            .ghost()
+                            .clicked();
+                        ui.scroll().flex_row().h(36).w_fill().gap(3).children(|ui| {
+                            for page in Page::ALL {
+                                let button = ui.button(page.label());
+                                let button = if page == self.page {
+                                    button
+                                } else {
+                                    button.ghost()
+                                };
+                                if button.clicked() {
+                                    *next = page;
+                                }
+                            }
+                        });
+                        back
+                    });
+            }
+            let side = if ui.window_size().0 < 1080. { 192 } else { 216 };
+            ui.column()
+                .w(side)
+                .h_fill()
+                .bg(palette.side)
+                .px(12)
+                .py(16)
+                .gap(4)
+                .children(|ui| {
+                    let back = ui
+                        .button(zh::RETURN_MAIL)
+                        .icon(I::ArrowLeft)
+                        .ghost()
+                        .clicked();
+                    ui.row().px(10).py(12).children(|ui| {
+                        ui.text(zh::SETTINGS).text_size(18.).font_semibold();
+                    });
+                    for page in Page::ALL {
+                        ui.sidebar_item(next, page, page.label()).icon(page.icon());
+                    }
+                    back
+                })
+        })
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
@@ -124,230 +593,159 @@ impl Preferences {
         db: &Store,
         root: &Path,
         desktop: Option<&mut crate::platform::Desktop>,
-    ) -> Result<Option<AccountAction>> {
-        if self.open {
-            self.open = false;
-            self.usage = None;
-            self.buffer = None;
-            self.pending = None;
-            ui.open_dialog("preferences");
-        }
-        if !ui.is_dialog_open("preferences") {
-            return Ok(None);
-        }
+    ) -> Result<Option<PreferencesAction>> {
         if !accounts.iter().any(|a| a.id == self.selected) {
             self.buffer = None;
             self.usage = None;
             self.selected = accounts.first().map(|a| a.id.clone()).unwrap_or_default();
-        }
-        if self.buffer.is_none() {
-            self.buffer = accounts
-                .iter()
-                .find(|a| a.id == self.selected)
-                .map(|a| SendBuffer::new(a.undo));
-        }
-        if self.usage.is_none() && !self.selected.is_empty() {
-            self.usage = Some(db.usage(&self.selected)?);
         }
         let mut job = None;
         let mut action = None;
         let mut export = false;
         let mut diagnostic = false;
         let old = (settings.autostart, settings.silent);
-        ui.sheet("preferences")
-            .side(Side::Right)
-            .size(440)
-            .title("设置")
-            .children(|ui| {
-                ui.scroll().fill().gap(9).children(|ui| {
-                    ui.text(crate::zh::APPEARANCE).font_semibold();
-                    if ui
-                        .segmented(&mut settings.mode)
-                        .small()
-                        .w_fill()
-                        .children(|s| {
-                            s.item(Mode::Light, crate::zh::LIGHT);
-                            s.item(Mode::Dark, crate::zh::DARK);
-                            s.item(Mode::System, crate::zh::FOLLOW_SYSTEM);
-                        })
-                    {
-                        ui.set_appearance(settings.mode.appearance());
-                    }
-                    reading_preferences(ui, settings);
-                    ui.text("自动已读").font_semibold();
-                    ui.segmented(&mut settings.auto_read)
-                        .small()
-                        .w_fill()
-                        .children(|s| {
-                            s.item(255, "关闭");
-                            s.item(0, "立即");
-                            s.item(2, "2 秒");
-                        });
-                    super::rule(ui);
-                    ui.text("常规与通知").font_semibold();
-                    ui.checkbox(&mut settings.to_tray, "关闭窗口时最小化到托盘");
-                    ui.checkbox(&mut settings.autostart, "登录 Windows 时启动");
-                    if settings.autostart {
-                        ui.checkbox(&mut settings.silent, "静默启动到托盘");
-                    }
-                    ui.checkbox(&mut settings.notify, "系统通知");
-                    ui.checkbox(&mut settings.due_notify, "到期提醒通知");
-                    if let Some(desktop) = desktop {
-                        ui.row().w_fill().gap(8).children(|ui| {
-                            if ui.button(crate::zh::NOTICE).small().clicked() {
-                                self.message =
-                                    desktop.notify(ui.waker()).err().unwrap_or_default().into();
-                            }
-                            if ui.button(crate::zh::HIDE).small().clicked() {
-                                if desktop.has_tray() {
-                                    ui.hide_window();
-                                } else {
-                                    self.message = crate::zh::TRAY_FAILED.into();
+        let width = ui.window_size().0;
+        let narrow = width < 760.;
+        let theme = ui.theme();
+        let background = if theme.foreground == theme.muted_foreground {
+            theme.background
+        } else if theme.is_dark() {
+            Color::hex(0x121315)
+        } else {
+            Color::hex(0xf1f2f5)
+        };
+        let mut next = self.page;
+        let mut close = false;
+        let layout = if narrow { ui.column() } else { ui.row() };
+        layout.fill().bg(background).children(|ui| {
+            close = self.navigation(ui, narrow, &mut next);
+            if next != self.page && self.apply_buffer(accounts, db) {
+                self.page = next;
+                self.buffer = None;
+                self.usage = None;
+                self.message.clear();
+            }
+            let padding = if narrow {
+                14.
+            } else {
+                (width * 0.045).clamp(20., 64.)
+            };
+            ui.scroll().fill().items_center().children(|ui| {
+                ui.column()
+                    .max_w(920)
+                    .w_fill()
+                    .px(padding)
+                    .py(if narrow { 18 } else { 26 })
+                    .gap(14)
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().children(|ui| {
+                            ui.text(self.page.label())
+                                .text_size(22.)
+                                .font_semibold()
+                                .w_fill();
+                            if self.page == Page::Accounts {
+                                if ui.button(zh::ADD_ACCOUNT).icon(I::Plus).primary().clicked() {
+                                    action = Some(PreferencesAction::Configure(None));
                                 }
-                            }
-                        });
-                    }
-                    ui.text("账户与存储").font_semibold();
-                    self.default_sender(ui, accounts, db);
-                    let mut choose = None;
-                    if accounts.len() > 1 {
-                        let palette = super::Palette::for_theme(ui.theme());
-                        for (index, account) in accounts.iter().enumerate() {
-                            let label = account.short_name(accounts);
-                            let color = account.color.unwrap_or(index) % palette.accounts.len();
-                            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                                ui.row()
-                                    .size(7, 7)
-                                    .rounded_full()
-                                    .bg(palette.accounts[color]);
-                                let button = ui
-                                    .button(account.sender_label())
-                                    .aria_label(label)
-                                    .tooltip(&account.email)
-                                    .w_fill()
-                                    .disabled(self.busy.is_some());
-                                let button = if self.selected == account.id {
-                                    button
-                                } else {
-                                    button.ghost()
-                                };
-                                if button.clicked() {
-                                    choose = Some(account.id.clone());
-                                }
-                                let name = format!("{}{}", zh::MOVE_ACCOUNT_UP, label);
-                                if ui
-                                    .button(&name)
-                                    .icon(cpui::IconName::ChevronUp)
-                                    .icon_only()
-                                    .ghost()
-                                    .tooltip(&name)
-                                    .disabled(index == 0 || self.busy.is_some())
-                                    .clicked()
-                                {
-                                    action = Some(AccountAction::MoveUp(index));
-                                }
-                            });
-                        }
-                    }
-                    if let Some(id) = choose
-                        && id != self.selected
-                        && self.apply_buffer(accounts, db)
-                    {
-                        self.selected = id;
-                        self.buffer = None;
-                        self.usage = None;
-                        self.message.clear();
-                        ui.request_repaint();
-                    }
-                    if let Some(u) = &self.usage {
-                        let label = accounts
-                            .iter()
-                            .find(|p| p.id == self.selected)
-                            .map(|p| p.short_name(accounts))
-                            .unwrap_or_default();
-                        ui.text(label).font_semibold();
-                        if let Some(buffer) = &mut self.buffer {
-                            buffer.show(ui);
-                        }
-                        ui.text(format!(
-                            "缓存 {:.2} MB · 本地邮件和草稿 {:.2} MB",
-                            u.cache as f64 / 1048576.,
-                            u.protected as f64 / 1048576.
-                        ))
-                        .text_sm();
-                        ui.text(format!(
-                            "POP3 {} 封 · 草稿 {} 封 · 已发送 {} 封 · 待处理 {} 封",
-                            u.local, u.drafts, u.sent, u.pending
-                        ))
-                        .text_sm();
-                        ui.text(format!(
-                            "标签关联 {} 条 · 活动提醒 {} 项",
-                            u.tags, u.reminders
-                        ))
-                        .text_sm();
-                        if !crate::storage::enough_space(root) {
-                            ui.text("空间不足 200 MB，已暂停自动下载").text_sm();
-                        }
-                        if self.busy.is_none() {
-                            ui.row().w_fill().gap(5).children(|ui| {
-                                if ui.button("清理缓存").small().clicked() {
-                                    job = Some("clean");
-                                }
-                                if ui.button("重建索引").small().clicked() {
-                                    job = Some("index");
-                                }
-                                if ui.button("导出 EML").small().clicked() {
-                                    export = true;
-                                }
-                            });
-                            ui.text(
-                                "EML 仅包含邮件和附件。移除账户会删除本机副本、标签关联和提醒。",
-                            )
-                            .text_sm()
-                            .muted();
-                            if u.pending > 0 {
-                                ui.text("请先在发件箱处理待发任务").text_sm();
-                            }
-                            if ui
-                                .button("移除账户")
-                                .danger()
-                                .disabled(u.pending > 0)
+                            } else if ui
+                                .button(zh::SAVE_SETTINGS)
+                                .primary()
+                                .disabled(self.buffer.as_ref().is_some_and(|b| b.value().is_none()))
                                 .clicked()
                             {
-                                self.pending = Some((self.selected.clone(), u.clone()));
-                                ui.open_dialog("remove-account");
+                                close = true;
                             }
+                        });
+                        match self.page {
+                            Page::General => general(ui, settings),
+                            Page::Accounts => {
+                                action = self.accounts_page(ui, accounts, db).or(action.take())
+                            }
+                            Page::Privacy => privacy(ui, settings),
+                            Page::Organize => group(ui, |ui| {
+                                let mut sort = self.sort;
+                                ui.row().w_fill().items_center().children(|ui| {
+                                    ui.text(zh::CURRENT_SORT).w_fill();
+                                    if ui
+                                        .select(
+                                            &mut sort,
+                                            &[
+                                                (0, "时间倒序"),
+                                                (1, "星标优先"),
+                                                (2, "优先级从高到低"),
+                                            ],
+                                        )
+                                        .aria_label(zh::CURRENT_SORT)
+                                        .changed()
+                                    {
+                                        action = Some(PreferencesAction::Sort(sort));
+                                    }
+                                });
+                                rule(ui);
+                                if ui.button(zh::MANAGE_TAGS).icon(I::Tag).ghost().clicked() {
+                                    action = Some(PreferencesAction::Tags);
+                                }
+                            }),
+                            Page::Reminders => group(ui, |ui| {
+                                ui.switch(&mut settings.due_notify, zh::DUE_NOTIFY);
+                                ui.text("错过的提醒在下次启动或唤醒时补发一次。")
+                                    .muted()
+                                    .text_sm();
+                                rule(ui);
+                                ui.switch(&mut settings.to_tray, zh::TO_TRAY);
+                                if ui.button(zh::GO_REMINDERS).icon(I::Clock).ghost().clicked() {
+                                    action = Some(PreferencesAction::Reminders);
+                                }
+                            }),
+                            Page::Writing => {
+                                section(ui, "本机草稿");
+                                group(ui, |ui| {
+                                    ui.text("停顿 2 秒或收起写信面板时自动保存草稿。");
+                                });
+                                section(ui, "发送前撤销");
+                                group(ui, |ui| {
+                                    self.select_account(ui, accounts, db);
+                                    if let Some(account) =
+                                        accounts.iter().find(|a| a.id == self.selected)
+                                    {
+                                        self.buffer
+                                            .get_or_insert_with(|| SendBuffer::new(account.undo))
+                                            .show(ui);
+                                    }
+                                });
+                            }
+                            Page::Notifications => {
+                                self.notifications(ui, settings, accounts, db, desktop)
+                            }
+                            Page::Data => match self.network_and_data(ui, accounts, db, root) {
+                                Some(DataAction::Configure(index)) => {
+                                    action = Some(PreferencesAction::Configure(Some(index)))
+                                }
+                                Some(DataAction::Clean) => job = Some("clean"),
+                                Some(DataAction::Reindex) => job = Some("index"),
+                                Some(DataAction::Export) => export = true,
+                                Some(DataAction::Diagnostic) => diagnostic = true,
+                                None => {}
+                            },
                         }
-                    }
-                    if self.busy.is_some() {
-                        ui.text("正在处理本机数据…").text_sm();
-                    }
-                    if !self.message.is_empty() {
-                        ui.text(&self.message).text_sm();
-                    }
-                    if ui
-                        .button("导出脱敏诊断")
-                        .ghost()
-                        .disabled(self.busy.is_some())
-                        .clicked()
-                    {
-                        diagnostic = true;
-                    }
-                    ui.text("安装后可在 Windows 默认应用中为 .eml 和 mailto 选择 Posta。")
-                        .muted()
-                        .text_sm();
-                });
-                if ui
-                    .button("完成设置")
-                    .primary()
-                    .w_fill()
-                    .disabled(self.buffer.as_ref().is_some_and(|b| b.value().is_none()))
-                    .clicked()
-                    && self.apply_buffer(accounts, db)
-                {
-                    ui.close_dialog("preferences");
-                }
+                        if self.busy.is_some() {
+                            ui.text("正在处理本机数据…").text_sm();
+                        }
+                        if !self.message.is_empty() {
+                            ui.text(&self.message).text_sm();
+                        }
+                    });
             });
+        });
+        if !ui.is_dialog_open("remove-account")
+            && ui.input().preedit.is_empty()
+            && ui.take_key(Key::Escape)
+        {
+            close = true;
+        }
+        if close && self.apply_buffer(accounts, db) {
+            action = Some(PreferencesAction::Close);
+        }
         if old != (settings.autostart, settings.silent)
             && crate::platform::startup(settings.autostart, settings.silent).is_err()
         {
@@ -361,7 +759,7 @@ impl Preferences {
                     usage.local, usage.drafts, usage.sent, usage.tags, usage.reminders))
                 .cancel("取消").confirm("移除账户").danger().confirmed()
         {
-            action = self.pending.take().map(|(id, usage)| AccountAction::Remove(id, usage));
+            action = self.pending.take().map(|(id, usage)| PreferencesAction::Remove(id, usage));
         }
         if diagnostic || export {
             self.pick = Some(self.selected.clone());

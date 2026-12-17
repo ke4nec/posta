@@ -246,6 +246,7 @@ impl Posta {
             self.message = Some(zh::CONFLICT);
             return;
         }
+        self.preferences.open = false;
         self.editor = Some(editor);
     }
 
@@ -334,7 +335,6 @@ impl Posta {
             && ![
                 "nav",
                 "advanced",
-                "preferences",
                 "tags",
                 "drop-tag",
                 "remove-account",
@@ -596,14 +596,21 @@ impl App for Posta {
             }
         }
         self.receive(ui);
-        if self
-            .live
-            .as_ref()
-            .is_none_or(|l| l.exit.is_none() && (l.wizard.is_none() || self.local.is_some()))
+        if self.preferences.update()
+            && let Some(live) = &mut self.live
+        {
+            live.reload = true;
+        }
+        if !self.preferences.open
+            && self
+                .live
+                .as_ref()
+                .is_none_or(|l| l.exit.is_none() && (l.wizard.is_none() || self.local.is_some()))
         {
             self.shortcuts(ui);
         }
-        if self.editor.as_ref().is_none_or(|e| e.collapsed)
+        if !self.preferences.open
+            && self.editor.as_ref().is_none_or(|e| e.collapsed)
             && let Some(path) = ui.dropped_files().first()
         {
             self.load(path.clone());
@@ -631,6 +638,9 @@ impl App for Posta {
         }
         if self.live.as_ref().is_some_and(|live| live.exit.is_some()) {
             self.exit_prompt(ui);
+            return;
+        }
+        if self.preferences.open {
             return;
         }
         if let Some(live) = &mut self.live

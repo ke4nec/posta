@@ -463,7 +463,8 @@ impl Posta {
             Ok(None) => {}
             Err(e) => self.message = Some(e.message()),
         }
-        if self.local.is_none()
+        if !self.preferences.open
+            && self.local.is_none()
             && live.queue.is_none()
             && !inbox.library.files_open
             && !inbox.library.tags_open
@@ -508,7 +509,8 @@ impl Posta {
             let valid: std::collections::HashSet<_> = visible.iter().copied().collect();
             live.actions.keys.retain(|key| valid.contains(key));
         }
-        let rendered = self.editor.as_ref().is_none_or(|e| e.collapsed)
+        let rendered = !self.preferences.open
+            && self.editor.as_ref().is_none_or(|e| e.collapsed)
             && live.body.is_some()
             && live.loaded == inbox.key()
             && (ui.window_size().0 >= 760. || self.reading);

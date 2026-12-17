@@ -1,18 +1,44 @@
-use super::Posta;
+use super::{Inbox, Posta, live::Live};
 use crate::{
-    components::{preferences::AccountAction, reader::Reader},
+    components::{preferences::PreferencesAction, reader::Reader},
     outbox::{Result, now},
 };
 use cpui::{AppControl, Ui, Window};
+
+impl Inbox {
+    pub(super) fn change_sort(&mut self, live: &Live, mode: i32) -> Result<()> {
+        if !self.library.active() || self.library.smart.is_some() {
+            live.store.0.execute(
+                "INSERT OR REPLACE INTO sorts VALUES(?1,?2)",
+                rusqlite::params![self.view_id(&live.accounts), mode],
+            )?;
+        }
+        self.library.criteria.sort = mode;
+        self.refresh();
+        Ok(())
+    }
+}
+
+pub(super) fn toggle_pause(
+    profile: &mut crate::account::Account,
+    store: &crate::outbox::Store,
+    workers: &mut std::collections::HashMap<String, super::worker::Worker>,
+) -> Result<()> {
+    let mut changed = profile.clone();
+    changed.paused = !changed.paused;
+    changed.update(store)?;
+    *profile = changed;
+    if let Some(worker) = workers.get_mut(&profile.id) {
+        worker.refresh();
+    }
+    Ok(())
+}
 
 impl Posta {
     pub(super) fn preferences(&mut self, ui: &mut Ui<'_>) {
         let Some(live) = &mut self.live else {
             return;
         };
-        if self.preferences.update() {
-            live.reload = true;
-        }
         let compact = self.settings.compact;
         let prefer_plain = self.settings.prefer_plain;
         let result = self.preferences.show(
@@ -29,8 +55,59 @@ impl Posta {
             self.reader.set_plain(self.settings.prefer_plain);
         }
         let (id, usage) = match result {
-            Ok(Some(AccountAction::Remove(id, usage))) => (id, usage),
-            Ok(Some(AccountAction::MoveUp(index))) => {
+            Ok(Some(PreferencesAction::Remove(id, usage))) => (id, usage),
+            Ok(Some(PreferencesAction::Close)) => {
+                if self.save_settings && self.settings.save(&live.root).is_err() {
+                    self.message = Some(crate::zh::SETTINGS_FAILED);
+                }
+                self.preferences.open = false;
+                ui.request_repaint();
+                return;
+            }
+            Ok(Some(PreferencesAction::Pause(index))) => {
+                if let Err(error) =
+                    toggle_pause(&mut live.accounts[index], &live.store, &mut live.workers)
+                {
+                    self.preferences.message = error.message().into();
+                }
+                ui.request_repaint();
+                return;
+            }
+            Ok(Some(PreferencesAction::Configure(index))) => {
+                self.preferences.open = false;
+                self.local = None;
+                live.wizard = Some(crate::components::wizard::Wizard::new(
+                    index.map(|i| &live.accounts[i]),
+                ));
+                ui.request_repaint();
+                return;
+            }
+            Ok(Some(PreferencesAction::Tags)) => {
+                self.preferences.open = false;
+                if let Some(inbox) = &mut self.inbox {
+                    inbox.library.create_tags = true;
+                }
+                live.queue = None;
+                self.local = None;
+                ui.request_repaint();
+                return;
+            }
+            Ok(Some(PreferencesAction::Reminders)) => {
+                self.preferences.open = false;
+                self.center.open = true;
+                ui.request_repaint();
+                return;
+            }
+            Ok(Some(PreferencesAction::Sort(mode))) => {
+                if let Some(inbox) = &mut self.inbox {
+                    match inbox.change_sort(live, mode) {
+                        Ok(()) => self.preferences.sort = mode,
+                        Err(error) => self.preferences.message = error.message().into(),
+                    }
+                }
+                return;
+            }
+            Ok(Some(PreferencesAction::MoveUp(index))) => {
                 if let Err(error) =
                     crate::account::Account::move_up(&mut live.accounts, &live.store, index)
                 {
@@ -116,7 +193,7 @@ impl Posta {
             live.wizard = Some(crate::components::wizard::Wizard::new(None));
         }
         live.refresh_entries();
-        ui.close_dialog("preferences");
+        ui.request_repaint();
         if let Err(e) = live.store.clean_vault() {
             self.message = Some(e.message());
         }
