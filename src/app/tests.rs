@@ -3,6 +3,53 @@ use cpui_test::{Harness, Role, Setup};
 
 mod acceptance;
 
+#[test]
+fn title_and_panes_follow_the_window() {
+    let mut h = window(1080);
+    h.settle();
+    let check_bounds = |h: &Harness<Posta>, width: f32| {
+        let body = h
+            .all(Role::Label)
+            .into_iter()
+            .find(|e| e.name().is_some_and(|n| n.contains("天气不错")))
+            .expect("显示骑行邮件正文")
+            .rect();
+        for rect in [
+            h.get(Role::Button, zh::CLOSE).rect(),
+            h.ctx.maximize_button().unwrap(),
+            h.get(Role::Button, zh::MORE).rect(),
+            h.get(Role::Button, zh::DETAILS).rect(),
+            body,
+        ] {
+            assert!(rect.w > 0. && rect.right() <= width, "{width} {rect:?}");
+        }
+    };
+    check_bounds(&h, 1080.);
+
+    h.resize(1440, 720);
+    h.settle();
+    // Drag both dividers to their limits, then shrink to the two-pane minimum.
+    h.drag_at((216., 300.), (360., 300.));
+    h.settle();
+    h.drag_at((696., 300.), (850., 300.));
+    h.settle();
+    let reply = h.get(Role::Button, zh::REPLY).rect().x;
+    for width in [1080, 1079, 760, 1440] {
+        h.resize(width, 720);
+        h.settle();
+        check_bounds(&h, width as f32);
+        assert_eq!(h.app.nav, 290.);
+        assert_eq!(h.app.list, Some(510.));
+    }
+    assert_eq!(h.get(Role::Button, zh::REPLY).rect().x, reply);
+    h.click(Role::Button, zh::HIDE_NAV);
+    h.settle();
+    check_bounds(&h, 1440.);
+    h.click(Role::Button, zh::SHOW_NAV);
+    h.settle();
+    assert_eq!(h.get(Role::Button, zh::REPLY).rect().x, reply);
+}
+
 fn window(width: u32) -> Harness<Posta> {
     let setup = Setup::new()
         .size(width, 800)

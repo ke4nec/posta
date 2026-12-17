@@ -9,7 +9,7 @@ use crate::components::{
 use crate::settings::Mode;
 use crate::{
     components::{
-        Palette, action,
+        MailTitleBar, Palette, action,
         editor::Editor,
         library::{NavigationAction, count_label},
         mail_actions::{MailAction, MailActions},
@@ -46,6 +46,10 @@ fn window_controls(ui: &mut Ui<'_>) {
     }
 }
 
+// CPUI 0.3 includes a five-pixel handle in each horizontal split.
+const DIVIDER: f32 = 5.0;
+const MIN_READER: f32 = 348.0;
+
 impl Posta {
     pub(super) fn layout(&mut self, ui: &mut Ui<'_>) {
         if self.preferences.open {
@@ -68,17 +72,20 @@ impl Posta {
             });
             return;
         }
-        let width = ui.window_size().0;
-        if width >= 1080.0 && !self.collapsed {
+        let bar = MailTitleBar::new(ui.window_size().0, self.collapsed);
+        if bar.sidebar {
             let mut nav = self.nav;
             ui.resizable(&mut nav)
                 .min(180)
                 .max(290)
                 .first(|ui| self.navigation(ui, false))
-                .second(|ui| self.work(ui, false));
-            self.nav = nav;
+                .second(|ui| self.work(ui, &bar));
+            if self.nav != nav {
+                self.nav = nav;
+                ui.request_repaint();
+            }
         } else {
-            self.work(ui, true);
+            self.work(ui, &bar);
         }
         ui.sheet("nav")
             .side(Side::Left)
@@ -454,21 +461,28 @@ impl Posta {
         });
     }
 
-    fn work(&mut self, ui: &mut Ui<'_>, hidden: bool) {
+    fn work(&mut self, ui: &mut Ui<'_>, bar: &MailTitleBar) {
         let width = ui.window_size().0;
         let narrow = width < 760.0;
-        ui.column().fill().children(|ui| {
+        // CPUI initially measures children against the window. Constrain both
+        // splits so wide mail content cannot expand their first layout.
+        let available = if bar.sidebar {
+            width - self.nav - DIVIDER
+        } else {
+            width
+        };
+        ui.column().h_fill().w(available).children(|ui| {
             ui.row()
                 .h(51)
                 .w_fill()
-                .px(12)
+                .px(MailTitleBar::PADDING)
                 .items_center()
-                .gap(5)
+                .gap(MailTitleBar::GAP)
                 .drag_window()
                 .children(|ui| {
-                    if hidden {
+                    if !bar.sidebar {
                         if action(ui, I::Menu, zh::SHOW_NAV) {
-                            if width >= 1080.0 {
+                            if width >= MailTitleBar::SIDEBAR_WIDTH {
                                 self.collapsed = false;
                             } else {
                                 ui.open_dialog("nav");
@@ -480,9 +494,8 @@ impl Posta {
                     }
                     let inbox = self.inbox.as_mut().unwrap();
                     let theme = ui.theme();
-                    let size = (width * 0.38).clamp(360.0, 620.0).min(width - 268.0);
                     ui.row()
-                        .w(size)
+                        .w(bar.search_width)
                         .h(34)
                         .rounded(10)
                         .bg(theme.muted)
@@ -528,7 +541,7 @@ impl Posta {
                                 self.loading = None;
                                 self.reader = Reader::new(&self.settings);
                             }
-                            if size > 300.0 && inbox.query.is_empty() {
+                            if bar.search_width > 300.0 && inbox.query.is_empty() {
                                 ui.text("Ctrl K").text_sm().muted();
                             }
                             if self.live.is_some() && action(ui, I::List, "高级搜索") {
@@ -612,22 +625,27 @@ impl Posta {
                     self.list(ui);
                 }
             } else {
-                let initial = (width * 0.28).clamp(336.0, 410.0) - 5.0;
-                let mut list = self.list.unwrap_or(initial);
+                let initial = (width * 0.28).clamp(336.0, 410.0) - DIVIDER;
+                let preferred = self.list.unwrap_or(initial);
+                let mut list = preferred;
+                let reading_width = (available - list - DIVIDER).max(MIN_READER);
                 ui.resizable(&mut list)
                     .min(290)
-                    .min_rest(348)
+                    .min_rest(MIN_READER)
                     .max(510)
                     .first(|ui| self.list(ui))
                     .second(|ui| {
-                        if batch_panel {
-                            ui.column().fill().children(|ui| self.organize(ui));
-                        } else {
-                            self.read(ui, false);
-                        }
+                        ui.column().w(reading_width).h_fill().children(|ui| {
+                            if batch_panel {
+                                self.organize(ui);
+                            } else {
+                                self.read(ui, false);
+                            }
+                        });
                     });
-                if list != initial {
+                if list != preferred {
                     self.list = Some(list);
+                    ui.request_repaint();
                 }
             }
         });

@@ -1,4 +1,4 @@
-use crate::platform;
+use crate::{components::MailTitleBar, platform};
 use cpui::{Appearance, Options, Ui};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -133,7 +133,7 @@ impl Settings {
             }
             let current = cpui::Rect::new(x, y, w, h);
             let screens = ui.monitors().iter().map(|m| (m.work_area, m.primary));
-            let bounds = visible_bounds(current, screens);
+            let bounds = visible_bounds(current, self.collapsed, screens);
             if bounds != current {
                 ui.set_window_position(bounds.x, bounds.y);
                 ui.set_window_size(bounds.w, bounds.h);
@@ -146,15 +146,22 @@ impl Settings {
 
 fn visible_bounds(
     window: cpui::Rect,
+    collapsed: bool,
     screens: impl Iterator<Item = (cpui::Rect, bool)>,
 ) -> cpui::Rect {
+    // A collapsed sidebar puts the navigation buttons and search field at the
+    // leading edge. At minimum width only 27 logical pixels remain for dragging.
+    let bar = MailTitleBar::new(window.w, collapsed);
+    let drag_left = window.x + bar.drag_start();
+    let drag_right = window.right() - MailTitleBar::RIGHT_CONTROLS;
+    // A title bar straddling two work areas can have its drag strip split in half.
+    let required = 64.0_f32.min((drag_right - drag_left) * 0.5);
+
     let mut main = None;
     for (area, primary) in screens {
-        // Keep a draggable portion of the title bar within reach.
-        if window.x + window.w > area.x + 64.0
-            && window.x < area.x + area.w - 64.0
-            && window.y >= area.y - 16.0
-            && window.y < area.y + area.h - 36.0
+        let left = drag_left.max(area.x);
+        let right = drag_right.min(area.right());
+        if right - left >= required && window.y >= area.y - 16.0 && window.y < area.bottom() - 36.0
         {
             return window;
         }
@@ -178,20 +185,77 @@ fn visible_bounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_controls_alone_do_not_keep_a_disconnected_window_offscreen() {
+        use cpui::Rect;
+        let primary = (Rect::new(0., 0., 1920., 1032.), true);
+        let left = (Rect::new(-1920., 0., 1920., 1032.), false);
+        let right = (Rect::new(1920., 0., 1920., 1032.), false);
+        for (x, secondary, collapsed) in [
+            (-1208., left, false),
+            (-1120., left, false),
+            (1848., right, true),
+        ] {
+            let window = Rect::new(x, 100., 1280., 800.);
+            assert_eq!(
+                visible_bounds(window, collapsed, [primary, secondary].into_iter()),
+                window
+            );
+            assert_eq!(
+                visible_bounds(window, collapsed, [primary].into_iter()),
+                Rect::new(320., 116., 1280., 800.),
+            );
+        }
+        // With the sidebar open its logo and title remain draggable at the left edge.
+        for x in [-980., 1650., 1848.] {
+            let partial = Rect::new(x, 100., 1280., 800.);
+            assert_eq!(
+                visible_bounds(partial, false, [primary].into_iter()),
+                partial
+            );
+        }
+    }
+
+    #[test]
+    fn search_box_alone_does_not_count_as_a_drag_handle() {
+        use cpui::Rect;
+        let primary = (Rect::new(0., 0., 1920., 1032.), true);
+        let right = (Rect::new(1920., 0., 1920., 1032.), false);
+        let wide = Rect::new(1650., 100., 1280., 800.);
+        assert_eq!(visible_bounds(wide, false, [primary].into_iter()), wide);
+        assert_eq!(
+            visible_bounds(wide, true, [primary].into_iter()),
+            Rect::new(320., 116., 1280., 800.)
+        );
+        let narrow = Rect::new(1660., 100., 480., 600.);
+        assert_eq!(
+            visible_bounds(narrow, false, [primary].into_iter()),
+            Rect::new(720., 216., 480., 600.)
+        );
+        let across = Rect::new(1608., 100., 480., 600.);
+        for screens in [[primary, right], [right, primary]] {
+            assert_eq!(visible_bounds(across, false, screens.into_iter()), across);
+        }
+    }
+
     #[test]
     fn disconnecting_the_left_monitor_centers_the_window_on_the_primary_work_area() {
         use cpui::Rect;
         let main = (Rect::new(0., 40., 1920., 1040.), true);
         let left = (Rect::new(-1600., 0., 1600., 900.), false);
         let saved = Rect::new(-1400., 25., 1280., 800.);
-        assert_eq!(visible_bounds(saved, [main, left].into_iter()), saved);
         assert_eq!(
-            visible_bounds(saved, [main].into_iter()),
+            visible_bounds(saved, false, [main, left].into_iter()),
+            saved
+        );
+        assert_eq!(
+            visible_bounds(saved, false, [main].into_iter()),
             Rect::new(320., 160., 1280., 800.),
         );
         let small = (Rect::new(40., 0., 1024., 720.), true);
-        assert_eq!(visible_bounds(saved, [small].into_iter()), small.0);
-        assert_eq!(visible_bounds(saved, std::iter::empty()), saved);
+        assert_eq!(visible_bounds(saved, false, [small].into_iter()), small.0);
+        assert_eq!(visible_bounds(saved, false, std::iter::empty()), saved);
     }
 
     #[test]

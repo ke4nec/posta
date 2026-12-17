@@ -204,6 +204,34 @@ impl Banner {
     }
 }
 
+pub(crate) struct MailTitleBar {
+    pub sidebar: bool,
+    pub search_width: f32,
+}
+
+impl MailTitleBar {
+    pub const SIDEBAR_WIDTH: f32 = 1080.0;
+    pub const PADDING: f32 = 12.0;
+    pub const GAP: f32 = 5.0;
+    const BUTTON: f32 = 32.0;
+    pub const RIGHT_CONTROLS: f32 = Self::PADDING + 4.0 * Self::BUTTON + 3.0 * Self::GAP;
+
+    pub fn new(width: f32, collapsed: bool) -> Self {
+        Self {
+            sidebar: width >= Self::SIDEBAR_WIDTH && !collapsed,
+            search_width: (width * 0.38).clamp(360.0, 620.0).min(width - 268.0),
+        }
+    }
+
+    pub fn drag_start(&self) -> f32 {
+        if self.sidebar {
+            0.0
+        } else {
+            Self::PADDING + 2.0 * (Self::BUTTON + Self::GAP) + self.search_width
+        }
+    }
+}
+
 pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
     ui.button(name)
         .ghost()
