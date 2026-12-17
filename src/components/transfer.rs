@@ -100,3 +100,236 @@ impl Transfers {
         self.cancel.store(true, Ordering::Relaxed);
     }
 }
+
+/// Selection is scoped to a single contact sheet. Keep the original file name so
+/// that a refreshed MIME index cannot silently redirect a retry to another part.
+#[derive(Clone)]
+struct SelectedFile {
+    account: String,
+    name: String,
+}
+
+impl SelectedFile {
+    fn save(
+        &self,
+        bytes: &[u8],
+        index: usize,
+        directory: &std::path::Path,
+        cancel: &AtomicBool,
+    ) -> Result<PathBuf, &'static str> {
+        use mail_parser::MimeHeaders;
+        let mail = mail_parser::MessageParser::default()
+            .parse(bytes)
+            .ok_or("邮件解析失败")?;
+        let part = mail
+            .attachments()
+            .nth(index)
+            .filter(|p| p.attachment_name().unwrap_or(zh::ATTACHMENT) == self.name)
+            .ok_or("附件列表已变化，请重新选择")?;
+        let file = Attachment::new(&self.name, part.contents().to_owned());
+        file.save(directory, cancel).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                zh::CANCELED
+            } else {
+                zh::SAVE_FAILED
+            }
+        })
+    }
+}
+
+type FileId = (i64, usize);
+
+#[derive(Default)]
+struct BatchResult {
+    saved: Vec<FileId>,
+    feedback: Vec<String>,
+    refreshed: bool,
+}
+
+#[derive(Default)]
+pub struct ContactTransfers {
+    selected: std::collections::BTreeMap<FileId, SelectedFile>,
+    directory: Option<PathBuf>,
+    pending: Option<Receiver<BatchResult>>,
+    cancel: Arc<AtomicBool>,
+    feedback: Vec<String>,
+}
+
+impl Drop for ContactTransfers {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl ContactTransfers {
+    pub fn selected(&self, key: i64, index: usize) -> bool {
+        self.selected.contains_key(&(key, index))
+    }
+
+    pub fn toggle(&mut self, record: &crate::sync::Record, index: usize) {
+        if self.pending.is_some() {
+            return;
+        }
+        self.directory = None;
+        self.feedback.clear();
+        let id = (record.key, index);
+        if self.selected.remove(&id).is_none() {
+            self.selected.insert(
+                id,
+                SelectedFile {
+                    account: record.account.clone(),
+                    name: record.files[index].name.clone(),
+                },
+            );
+        }
+    }
+
+    pub fn feedback(&self, ui: &mut Ui<'_>) {
+        for line in &self.feedback {
+            ui.text(line).text_sm();
+        }
+    }
+
+    pub fn controls(
+        &mut self,
+        ui: &mut Ui<'_>,
+        root: &std::path::Path,
+        accounts: &[crate::account::Account],
+        secret: impl Fn(&str) -> Option<zeroize::Zeroizing<String>>,
+    ) -> bool {
+        let mut refreshed = false;
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(result) => {
+                    for id in result.saved {
+                        self.selected.remove(&id);
+                    }
+                    self.feedback = result.feedback;
+                    refreshed = result.refreshed;
+                    self.pending = None;
+                    ui.request_repaint();
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pending = None;
+                    self.feedback = vec![zh::SAVE_FAILED.into()];
+                    ui.request_repaint();
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    ui.request_repaint_after(Duration::from_millis(40));
+                    if ui.button("取消另存").w_fill().clicked() {
+                        self.cancel.store(true, Ordering::Relaxed);
+                    }
+                    return false;
+                }
+            }
+        }
+        let count = self.selected.len();
+        let retry = count > 0
+            && self.directory.is_some()
+            && ui.button(format!("联网重试 ({count})")).w_fill().clicked();
+        if ui
+            .button(format!("另存选中附件 ({count})"))
+            .w_fill()
+            .primary()
+            .disabled(count == 0)
+            .clicked()
+        {
+            ui.show_file_dialog("contact-save", FileDialog::open_folder().title(zh::FOLDER));
+        }
+        let directory = if retry {
+            self.directory.clone()
+        } else {
+            match ui.file_dialog_outcome("contact-save") {
+                Some(FileDialogOutcome::Chosen(paths)) if count > 0 => paths.first().cloned(),
+                Some(FileDialogOutcome::Unavailable) => {
+                    self.feedback = vec![zh::SAVE_FAILED.into()];
+                    ui.request_repaint();
+                    None
+                }
+                _ => None,
+            }
+        };
+        if let Some(directory) = directory {
+            self.start(root, directory, accounts, retry, secret);
+            ui.request_repaint();
+        }
+        refreshed
+    }
+
+    fn start(
+        &mut self,
+        root: &std::path::Path,
+        directory: PathBuf,
+        accounts: &[crate::account::Account],
+        retry: bool,
+        secret: impl Fn(&str) -> Option<zeroize::Zeroizing<String>>,
+    ) {
+        let root = root.to_owned();
+        let mut sources = std::collections::HashMap::new();
+        if retry {
+            for profile in accounts {
+                if self.selected.values().any(|f| f.account == profile.id) {
+                    sources.insert(profile.id.clone(), (profile.clone(), secret(&profile.id)));
+                }
+            }
+        }
+        self.directory = Some(directory.clone());
+        self.feedback.clear();
+        let selected = self.selected.clone();
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some(rx);
+        self.cancel = Arc::new(AtomicBool::new(false));
+        let cancel = self.cancel.clone();
+        thread::spawn(move || {
+            let mut result = BatchResult::default();
+            let db = crate::outbox::Store::open(&root);
+            for (id, selection) in selected {
+                if cancel.load(Ordering::Relaxed) {
+                    result.feedback.push(zh::CANCELED.into());
+                    break;
+                }
+                let raw = match &db {
+                    Err(_) => Err("无法读取本地邮件"),
+                    Ok(db) => match sources.get(&selection.account) {
+                        Some((account, secret)) => {
+                            let body = db.fetch_body(
+                                id.0,
+                                account,
+                                &root,
+                                secret.as_ref().map(|s| s.as_str()),
+                            );
+                            result.refreshed |= body.is_ok();
+                            body.map_err(|e| e.message())
+                        }
+                        None => {
+                            db.0.query_row(
+                                "SELECT body FROM messages WHERE key=?1 AND account=?2",
+                                rusqlite::params![id.0, selection.account],
+                                |row| row.get::<_, Option<Vec<u8>>>(0),
+                            )
+                            .map_err(|_| "无法读取本地邮件")
+                            .and_then(|data| data.ok_or("未下载，请联网后重试"))
+                        }
+                    },
+                };
+                let outcome =
+                    raw.and_then(|bytes| selection.save(&bytes, id.1, &directory, &cancel));
+                match outcome {
+                    Ok(path) => {
+                        result.saved.push(id);
+                        if let Some(name) = path.file_name() {
+                            result
+                                .feedback
+                                .push(format!("{} · 已保存", name.to_string_lossy()));
+                        }
+                    }
+                    Err(reason) => {
+                        let name = crate::mail::attachment::safe_name(&selection.name);
+                        result.feedback.push(format!("{name} · {reason}"));
+                    }
+                }
+            }
+            let _ = tx.send(result);
+        });
+    }
+}

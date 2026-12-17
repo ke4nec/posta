@@ -146,7 +146,7 @@ impl Posta {
             );
             if lib.contact_files {
                 lib.files_open = true;
-                lib.chosen.clear();
+                lib.transfers = Default::default();
                 ui.open_dialog("contact-files");
             }
             refresh = true;
@@ -195,7 +195,7 @@ impl Posta {
                         }
                         if ui.button("往来附件").small().clicked() {
                             lib.files_open = true;
-                            lib.chosen.clear();
+                            lib.transfers = Default::default();
                             ui.open_dialog("contact-files");
                         }
                     }
@@ -228,7 +228,12 @@ impl Posta {
             refresh = true;
         }
         if lib.files_open {
-            jump = lib.files(ui, &live.root, &inbox.records, &live.accounts);
+            jump = lib.files(ui, &live.root, &inbox.records, &live.accounts, |id| {
+                live.workers
+                    .get(id)
+                    .and_then(|worker| worker.secret.clone())
+            });
+            live.reload |= std::mem::take(&mut lib.needs_reload);
             lib.files_open = ui.is_dialog_open("contact-files");
         }
         if lib.advanced {

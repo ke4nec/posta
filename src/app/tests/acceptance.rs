@@ -519,6 +519,127 @@ fn pinned_folders_keep_account_identity_and_unread_navigation_stays_in_scope() {
 }
 
 #[test]
+fn contact_files_retry_only_missing_attachments_across_accounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    std::fs::write(output.path().join("work.pdf"), b"existing").unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    for id in ["work", "home"] {
+        let mut profile = Account::preset(&format!("{id}@example.org"));
+        profile.id = id.into();
+        profile.paused = true;
+        profile.primary = id == "work";
+        profile.save(&db, "", false).unwrap();
+    }
+    db.0.execute_batch("
+        INSERT INTO folders VALUES('work','INBOX',1),('home','INBOX',1);
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES (1,'work','INBOX',1,1,110,'陈晨','chen@example.org','工作行程','',0,0,1),
+               (2,'home','INBOX',1,1,109,'陈晨','chen@example.org','个人行程','',0,0,1),
+               (3,'home','INBOX',1,2,108,'陈晨','other@example.org','其他行程','',0,0,1);
+    ").unwrap();
+    let mail = |file: &str| {
+        format!(
+        "From: Chen <chen@example.org>\r\nTo: me@example.org\r\nSubject: Plan\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=test\r\n\r\n--test\r\nContent-Type: text/plain\r\n\r\nPlan\r\n--test\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{file}\"\r\n\r\n{file}\r\n--test--\r\n"
+    ).into_bytes()
+    };
+    for (key, name) in [(1, "work.pdf"), (2, "home.pdf"), (3, "other.pdf")] {
+        let raw = mail(name);
+        let message = mail_parser::MessageParser::default().parse(&raw).unwrap();
+        crate::catalog::index_mail(&db.0, key, &message, None, true).unwrap();
+        if key != 2 {
+            db.0.execute(
+                "UPDATE messages SET body=?1 WHERE key=?2",
+                rusqlite::params![raw, key],
+            )
+            .unwrap();
+        }
+    }
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
+    h.settle();
+    h.click(Role::Button, "联系人菜单");
+    h.settle();
+    h.click(Role::MenuItem, "往来邮件");
+    h.settle();
+    h.click(Role::Button, "chen@example.org");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 1);
+    h.click(Role::Button, "全部账户");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 2);
+    h.click(Role::Button, "往来附件");
+    h.settle();
+    capture(&h, "contact-files");
+    let inbox = h.app.inbox.as_ref().unwrap();
+    let item = inbox.records.iter().find(|r| r.key == 2).unwrap();
+    let source = format!(
+        "home@example.org · {} {} · 个人行程 · 8 B · 未下载",
+        item.day, item.time
+    );
+    assert!(h.find(Role::Label, &source).is_some());
+    assert!(h.find(Role::Button, "other.pdf").is_none());
+    h.click(Role::Button, "work.pdf");
+    h.click(Role::Button, "home.pdf");
+    h.settle();
+    let dialog = h
+        .click(Role::Button, "另存选中附件 (2)")
+        .file_dialog
+        .unwrap()
+        .0;
+    h.ctx.input.file_dialog = Some((dialog, vec![output.path().to_owned()]));
+    h.frame();
+    let wait_for_save = |h: &mut Harness<Posta>, label: &str| {
+        let start = Instant::now();
+        while h.find(Role::Label, label).is_none() {
+            assert!(start.elapsed() < Duration::from_secs(8), "missing {label}");
+            h.frame();
+            thread::sleep(Duration::from_millis(5));
+        }
+        h.settle();
+    };
+    wait_for_save(&mut h, "work (1).pdf · 已保存");
+    capture(&h, "contact-offline");
+    assert_eq!(
+        std::fs::read(output.path().join("work.pdf")).unwrap(),
+        b"existing"
+    );
+    assert!(!output.path().join("home.pdf").exists());
+    assert!(h.find(Role::Button, "联网重试 (1)").is_some());
+    h.click(Role::Button, "联网重试 (1)");
+    wait_for_save(&mut h, "home.pdf · 此邮件尚未缓存，请恢复账户同步后重试");
+    assert!(h.find(Role::Button, "联网重试 (1)").is_some());
+    assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 2);
+    db.0.execute(
+        "UPDATE messages SET body=?1 WHERE key=2",
+        [mail("home.pdf")],
+    )
+    .unwrap();
+    h.click(Role::Button, "联网重试 (1)");
+    wait_for_save(&mut h, "home.pdf · 已保存");
+    capture(&h, "contact-retry");
+    assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 3);
+    for (file, expected) in [("work (1).pdf", "work.pdf"), ("home.pdf", "home.pdf")] {
+        assert_eq!(
+            std::fs::read(output.path().join(file)).unwrap(),
+            expected.as_bytes()
+        );
+        let zone =
+            std::fs::read_to_string(output.path().join(format!("{file}:Zone.Identifier"))).unwrap();
+        assert!(zone.contains("ZoneId=3"));
+    }
+    assert!(h.find(Role::Button, "联网重试 (1)").is_none());
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, zh::EXIT_SEARCH);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+}
+
+#[test]
 fn arrivals_follow_the_view_and_preserve_scroll_and_selection() {
     let dir = tempfile::tempdir().unwrap();
     let db = Store::open(dir.path()).unwrap();

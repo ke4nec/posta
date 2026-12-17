@@ -95,9 +95,7 @@ pub struct Library {
     file_through: String,
     file_filter: String,
     file_type: String,
-    pub chosen: HashSet<(i64, usize)>,
-    saving: Option<Receiver<Vec<String>>>,
-    feedback: Vec<String>,
+    pub transfers: super::transfer::ContactTransfers,
     pub notice: String,
 }
 
@@ -870,9 +868,9 @@ impl Library {
         root: &Path,
         records: &[Record],
         accounts: &[Account],
+        secret: impl Fn(&str) -> Option<zeroize::Zeroizing<String>>,
     ) -> Option<i64> {
         let mut open = None;
-        let mut save = false;
         ui.sheet("contact-files")
             .side(cpui::Side::Right)
             .size(414)
@@ -904,13 +902,13 @@ impl Library {
                         {
                             continue;
                         }
-                        let name = accounts
+                        let account_name = accounts
                             .iter()
                             .find(|p| p.id == r.account)
                             .map(|p| p.short_name(accounts))
                             .unwrap_or_default();
                         if r.attachment && r.files.is_empty() {
-                            ui.text(format!("{} · {} · 附件详情待下载", name, r.subject))
+                            ui.text(format!("{} · {} · 附件详情待下载", account_name, r.subject))
                                 .text_sm();
                             if ui.button("定位原信并重试").small().clicked() {
                                 open = Some(r.key);
@@ -929,16 +927,18 @@ impl Library {
                             {
                                 continue;
                             }
-                            let id = (r.key, n);
-                            if choice(ui, &f.name, self.chosen.contains(&id))
-                                && !self.chosen.remove(&id)
-                            {
-                                self.chosen.insert(id);
+                            let name = crate::mail::attachment::safe_name(&f.name);
+                            if choice(ui, &name, self.transfers.selected(r.key, n)) {
+                                self.transfers.toggle(r, n);
+                            }
+                            if let Some(warning) = crate::mail::attachment::name_warning(&f.name) {
+                                ui.text(warning).text_sm();
                             }
                             ui.text(format!(
-                                "{} · {} · {} · {} B · {}",
-                                name,
+                                "{} · {} {} · {} · {} B · {}",
+                                account_name,
                                 r.day,
+                                r.time,
                                 r.subject,
                                 f.bytes,
                                 if r.cached { "已缓存" } else { "未下载" }
@@ -950,75 +950,12 @@ impl Library {
                             }
                         }
                     }
-                    for line in &self.feedback {
-                        ui.text(line).text_sm();
-                    }
+                    self.transfers.feedback(ui);
                 });
-                if ui
-                    .button(format!("另存选中附件 ({})", self.chosen.len()))
-                    .w_fill()
-                    .primary()
-                    .disabled(self.chosen.is_empty() || self.saving.is_some())
-                    .clicked()
-                {
-                    save = true;
-                }
+                self.needs_reload |= self.transfers.controls(ui, root, accounts, secret);
             });
         if open.is_some() {
             ui.close_dialog("contact-files");
-        }
-        if save {
-            ui.show_file_dialog("contact-save", cpui::FileDialog::open_folder());
-        }
-        if let Some(directory) = ui
-            .file_dialog_result("contact-save")
-            .and_then(|v| v.first().cloned())
-        {
-            let chosen = self.chosen.clone();
-            let root = root.to_owned();
-            let (tx, rx) = mpsc::channel();
-            self.saving = Some(rx);
-            std::thread::spawn(move || {
-                let mut feedback = Vec::new();
-                if let Ok(db) = Store::open(&root) {
-                    for (key, n) in chosen {
-                        let data =
-                            db.0.query_row("SELECT body FROM messages WHERE key=?1", [key], |r| {
-                                r.get::<_, Vec<u8>>(0)
-                            });
-                        let Ok(raw) = data else {
-                            feedback.push(format!("邮件 {key} 未缓存，请联网后重试"));
-                            continue;
-                        };
-                        let Some(mail) = mail_parser::MessageParser::default().parse(&raw) else {
-                            feedback.push("邮件解析失败".into());
-                            continue;
-                        };
-                        if let Some(part) = mail.attachments().nth(n) {
-                            use mail_parser::MimeHeaders;
-                            let file = crate::mail::attachment::Attachment::new(
-                                part.attachment_name().unwrap_or(crate::zh::ATTACHMENT),
-                                part.contents().to_owned(),
-                            );
-                            let ok = file.save(&directory, &Default::default()).is_ok();
-                            feedback.push(format!(
-                                "{} · {}",
-                                file.name,
-                                if ok { "已保存" } else { "保存失败" }
-                            ));
-                        }
-                    }
-                } else {
-                    feedback.push("无法读取本地邮件".into());
-                }
-                let _ = tx.send(feedback);
-            });
-        }
-        if let Some(rx) = &self.saving
-            && let Ok(lines) = rx.try_recv()
-        {
-            self.feedback = lines;
-            self.saving = None;
         }
         open
     }

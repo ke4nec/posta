@@ -74,6 +74,36 @@ fn split_name(name: &str) -> (&str, &str) {
     name.rfind('.').map_or((name, ""), |i| name.split_at(i))
 }
 
+pub fn name_warning(name: &str) -> Option<&'static str> {
+    if name.chars().any(directional) {
+        Some("文件名含方向控制字符，已移除")
+    } else if !supported_document(name) {
+        Some(zh::RISK)
+    } else {
+        None
+    }
+}
+
+fn supported_document(name: &str) -> bool {
+    let (_, ext) = split_name(name);
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        ".pdf"
+            | ".txt"
+            | ".jpg"
+            | ".jpeg"
+            | ".png"
+            | ".gif"
+            | ".webp"
+            | ".mp3"
+            | ".mp4"
+            | ".wav"
+            | ".docx"
+            | ".xlsx"
+            | ".pptx"
+    )
+}
+
 impl Attachment {
     pub fn new(name: &str, data: impl Into<Arc<[u8]>>) -> Self {
         Self {
@@ -84,24 +114,7 @@ impl Attachment {
     }
 
     pub fn can_open(&self) -> bool {
-        let (_, ext) = split_name(&self.name);
-        !self.disguised
-            && matches!(
-                ext.to_ascii_lowercase().as_str(),
-                ".pdf"
-                    | ".txt"
-                    | ".jpg"
-                    | ".jpeg"
-                    | ".png"
-                    | ".gif"
-                    | ".webp"
-                    | ".mp3"
-                    | ".mp4"
-                    | ".wav"
-                    | ".docx"
-                    | ".xlsx"
-                    | ".pptx"
-            )
+        !self.disguised && supported_document(&self.name)
     }
 
     pub fn save(&self, folder: &Path, cancel: &AtomicBool) -> io::Result<PathBuf> {
