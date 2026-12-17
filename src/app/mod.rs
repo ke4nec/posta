@@ -42,7 +42,7 @@ const MAIL_PANELS: &[&str] = &[
 ];
 
 pub fn options() -> Options {
-    let mut options = Options::new(zh::APP_TITLE)
+    let mut options = Options::new(zh::APP)
         .size(1280, 800)
         .min_size(480, 600)
         .centered()

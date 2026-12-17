@@ -430,7 +430,6 @@ pub const NEW_MAIL: &str = "封新邮件";
 pub const CLEAR: &str = "清除";
 pub const REPLY_PREFIX: &str = "回复：";
 pub const FWD_PREFIX: &str = "转发：";
-pub const APP_TITLE: &str = "Posta · 本地原型";
 pub const DEMO: &str = "本地样本";
 pub const SEND: &str = "发送";
 pub const NO_ACCOUNT: &str = "尚未配置发件账户";
