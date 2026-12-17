@@ -112,6 +112,7 @@ pub fn logo() -> Bitmap {
 #[derive(Debug, PartialEq)]
 pub enum Activation {
     Open(PathBuf),
+    NewMessage,
     Compose {
         to: String,
         cc: String,
@@ -275,13 +276,7 @@ impl Desktop {
                     TrayEvent::Menu(key) if key == "pause" => events.push(Activation::Pause),
                     TrayEvent::Menu(key) if key == "compose" => {
                         focus = true;
-                        events.push(Activation::Compose {
-                            to: String::new(),
-                            cc: String::new(),
-                            bcc: String::new(),
-                            subject: String::new(),
-                            body: String::new(),
-                        });
+                        events.push(Activation::NewMessage);
                     }
                     _ => focus = true,
                 }

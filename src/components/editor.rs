@@ -151,6 +151,7 @@ pub struct Editor {
     pub draft: Draft,
     pub account: usize,
     pub collapsed: bool,
+    from_mailto: bool,
     dirty: Option<Instant>,
     saved: bool,
     editing: bool,
@@ -185,6 +186,7 @@ impl Editor {
 
     pub fn mailto(to: String, subject: String, body: String) -> Self {
         Self {
+            from_mailto: true,
             draft: Draft {
                 content: Content {
                     to,
@@ -500,6 +502,9 @@ impl Editor {
                 }
                 rule(ui);
                 ui.column().fill().px(18).pb(14).gap(4).children(|ui| {
+                    if self.from_mailto {
+                        super::Banner::Info.show(ui, zh::MAILTO_NOTICE, None);
+                    }
                     let large =
                         attachment_notice(ui, &self.draft.files, profile.and_then(|p| p.size));
                     if let Some(text) = self.warning {

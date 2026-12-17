@@ -236,6 +236,7 @@ pub const DEFAULT_APPS: &str = "默认应用";
 pub const DEFAULT_MAIL_APP: &str = "设置默认邮件应用";
 pub const OPEN_DEFAULT_APPS: &str = "打开默认应用";
 pub const MAILTO_HELP: &str = "使用 Posta 打开写信链接";
+pub const MAILTO_NOTICE: &str = "从邮件链接填入，请核对收件人和内容后发送。";
 pub const EML_HELP: &str = "只读打开本地邮件";
 pub const VIEW_EXAMPLE: &str = "查看示例";
 pub const HIDE_EXAMPLE: &str = "收起示例";

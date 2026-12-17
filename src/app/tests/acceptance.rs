@@ -658,6 +658,17 @@ fn mailto_sender_picker_can_open_from_settings_without_submitting_mail() {
     assert_eq!(editor.to, "m+tag@example.org");
     assert_eq!(editor.subject, "咨询活动日程");
     assert_eq!(editor.body, "请告知时间");
+    assert!(h.find(Role::Label, zh::MAILTO_NOTICE).is_some());
+    capture(&h, "mailto-compose");
+    h.resize(480, 600);
+    h.ctx.set_themes(Palette::theme(true), Palette::theme(true));
+    h.settle();
+    assert!(h.find(Role::Label, zh::MAILTO_NOTICE).is_some());
+    let send = h.get(Role::Button, zh::SEND).rect();
+    assert!(send.y >= 0. && send.y + send.h <= 600., "{send:?}");
+    capture(&h, "mailto-compose-dark");
+    h.resize(1280, 800);
+    h.settle();
     assert!(db.entries().unwrap().is_empty());
     h.click(Role::Button, "保存并关闭");
     h.settle();

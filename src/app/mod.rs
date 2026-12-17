@@ -515,6 +515,7 @@ impl App for Posta {
                         app.request_close(Window::MAIN);
                     }
                     Activation::Reminder(token) => self.activate_reminder(&token),
+                    Activation::NewMessage => self.compose(Editor::default()),
                     Activation::Compose {
                         to,
                         cc,
