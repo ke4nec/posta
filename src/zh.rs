@@ -183,6 +183,20 @@ pub const MAILBOXES: &str = "已连接邮箱";
 pub const ADD_ACCOUNT: &str = "添加邮箱";
 pub const GO_REMINDERS: &str = "查看提醒";
 pub const MANAGE_TAGS: &str = "管理标签与分组";
+pub const GROUP_NAME: &str = "分组名称";
+pub const DELETE_GROUP: &str = "删除分组";
+pub const GROUP_DELETE_HELP: &str = "组内标签将移至“未分组”，保留邮件及其标签关联。";
+pub const ALL_TAGGED: &str = "全部选中";
+pub const SOME_TAGGED: &str = "部分选中";
+pub const NONE_TAGGED: &str = "未选中";
+
+pub fn group_conflict(name: &str) -> String {
+    format!("“未分组”已有标签“{name}”，请先改名或移组。")
+}
+
+pub fn delete_group_title(name: &str) -> String {
+    format!("删除“{name}”分组？")
+}
 pub const NEW_MAIL_SWITCH: &str = "新信";
 pub const DUE_NOTIFY: &str = "到期提醒通知";
 pub const TO_TRAY: &str = "关闭窗口时最小化到托盘";

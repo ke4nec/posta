@@ -90,6 +90,7 @@ pub struct Tag {
     pub id: i64,
     pub parent: i64,
     pub name: String,
+    pub label: String,
     pub color: usize,
     pub count: i64,
 }
@@ -113,8 +114,28 @@ fn check(value: &str) -> Result<&str> {
 impl Store {
     pub fn catalog(&self) -> Result<Catalog> {
         let db = &self.0;
-        let tags=db.prepare("SELECT id,parent,name,color,(SELECT count(*) FROM tagged WHERE tag=id) FROM tags ORDER BY position,id")?
-            .query_map([],|r|Ok(Tag{id:r.get(0)?,parent:r.get(1)?,name:r.get(2)?,color:r.get::<_,u32>(3)? as usize,count:r.get(4)?}))?.collect::<rusqlite::Result<_>>()?;
+        let tags = db
+            .prepare(
+                "SELECT t.id,t.parent,t.name,t.color,
+                    (SELECT count(*) FROM tagged WHERE tag=t.id),g.name
+             FROM tags t LEFT JOIN groups_local g ON t.parent=g.id ORDER BY t.position,t.id",
+            )?
+            .query_map([], |r| {
+                let name: String = r.get(2)?;
+                let label = match r.get::<_, Option<String>>(5)? {
+                    Some(group) => format!("{group} · {name}"),
+                    None => name.clone(),
+                };
+                Ok(Tag {
+                    id: r.get(0)?,
+                    parent: r.get(1)?,
+                    name,
+                    label,
+                    color: r.get::<_, u32>(3)? as usize,
+                    count: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
         let groups = db
             .prepare("SELECT id,name FROM groups_local ORDER BY id")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -143,6 +164,19 @@ impl Store {
         let name = check(name)?;
         Ok(self.0.query_row("INSERT INTO groups_local(id,name) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET name=excluded.name RETURNING id",params![id,name],|r|r.get(0))?)
     }
+    pub fn group_conflict(&self, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT grouped.name FROM tags grouped JOIN tags root
+             ON root.parent=0 AND root.name=grouped.name
+             WHERE grouped.parent=?1 ORDER BY grouped.position,grouped.id LIMIT 1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn remove_group(&mut self, id: i64) -> Result<()> {
         let tx = self.0.transaction()?;
         tx.execute("UPDATE tags SET parent=0 WHERE parent=?1", [id])

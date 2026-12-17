@@ -750,7 +750,7 @@ impl Posta {
                                     .tags
                                     .iter()
                                     .filter(|tag| r.tags.contains(&tag.id))
-                                    .map(|tag| tag.name.as_str())
+                                    .map(|tag| tag.label.as_str())
                                     .collect()
                             })
                             .unwrap_or_default(),

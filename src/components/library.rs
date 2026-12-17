@@ -137,6 +137,7 @@ pub struct Library {
     pub needs_reload: bool,
     search_name: String,
     tag_name: String,
+    tag_notice: String,
     group_name: String,
     edit_tag: Option<i64>,
     edit_group: Option<i64>,
@@ -317,7 +318,7 @@ impl Library {
                         .tags
                         .iter()
                         .find(|tag| tag.id == *id)
-                        .map_or("失效标签", |tag| tag.name.as_str());
+                        .map_or("失效标签", |tag| tag.label.as_str());
                     !remove(&format!("标签 {name}"))
                 });
                 if c.tags.is_empty() {
@@ -477,7 +478,7 @@ impl Library {
                             .items_center()
                             .children(|ui| {
                                 ui.text("●").text_color(palette.accounts[tag.color % 3]);
-                                if ui.button(&tag.name).ghost().w_fill().clicked() {
+                                if ui.button(&tag.label).ghost().w_fill().clicked() {
                                     selected = Some(Criteria {
                                         tags: vec![tag.id],
                                         ..Default::default()
@@ -646,7 +647,7 @@ impl Library {
                             s.item(true, "同时包含");
                         });
                     for t in &self.catalog.tags {
-                        if choice(ui, &t.name, c.tags.contains(&t.id)) {
+                        if choice(ui, &t.label, c.tags.contains(&t.id)) {
                             toggle(&mut c.tags, t.id);
                         }
                     }
@@ -769,14 +770,22 @@ impl Library {
                     for t in &self.catalog.tags {
                         let n = counts.get(&t.id).copied().unwrap_or_default();
                         let state = if n == 0 {
-                            "○"
+                            zh::NONE_TAGGED
                         } else if n == keys.len() {
-                            "✓"
+                            zh::ALL_TAGGED
                         } else {
-                            "−"
+                            zh::SOME_TAGGED
                         };
                         ui.row().w_fill().gap(4).items_center().children(|ui| {
-                            ui.text(format!("{state} {}", t.name)).w_fill().truncate();
+                            ui.column().w_fill().children(|ui| {
+                                ui.text(&t.label).w_fill().truncate();
+                                let count = if keys.is_empty() {
+                                    format!("{} 封", t.count)
+                                } else {
+                                    format!("{state} · {n}/{} 封", keys.len())
+                                };
+                                ui.text(count).text_sm().muted();
+                            });
                             if ui
                                 .button("添加")
                                 .small()
@@ -855,7 +864,8 @@ impl Library {
                     });
                     ui.text("分组").font_semibold();
                     ui.text_input(&mut self.group_name)
-                        .placeholder("分组名称")
+                        .aria_label(zh::GROUP_NAME)
+                        .placeholder(zh::GROUP_NAME)
                         .w_fill();
                     ui.row().w_fill().gap(6).children(|ui| {
                         if ui.button("保存分组").small().clicked() {
@@ -866,24 +876,32 @@ impl Library {
                             }
                             changed = true;
                         }
-                        if let Some(id) = self.edit_group
-                            && ui.button("删除组并保留标签").small().clicked()
-                        {
-                            result = db.remove_group(id);
-                            if result.is_ok() {
-                                self.group_name.clear();
-                                self.edit_group = None;
-                                self.parent = 0;
+                        if let Some(id) = self.edit_group {
+                            if ui.button(zh::DELETE_GROUP).small().danger().clicked() {
+                                match db.group_conflict(id) {
+                                    Ok(Some(name)) => self.tag_notice = zh::group_conflict(&name),
+                                    Ok(None) => ui.open_dialog("drop-group"),
+                                    Err(error) => self.tag_notice = error.message().into(),
+                                }
                             }
-                            changed = true;
+                            if ui.button(zh::CANCEL).small().ghost().clicked() {
+                                self.edit_group = None;
+                                self.group_name.clear();
+                                self.tag_notice.clear();
+                            }
                         }
                     });
-                    ui.text(&self.notice).text_sm();
+                    if !self.tag_notice.is_empty() {
+                        super::Banner::Warning.show(ui, &self.tag_notice, None);
+                    }
                 });
                 if ui.button("完成").primary().w_fill().clicked() {
                     ui.close_dialog("tags");
                 }
             });
+        if !ui.is_dialog_open("tags") {
+            self.tag_notice.clear();
+        }
         if let Some(id) = edit
             && let Some(t) = self.catalog.tags.iter().find(|t| t.id == id)
         {
@@ -892,10 +910,28 @@ impl Library {
             self.parent = t.parent;
             self.color = t.color as i32;
         }
+        if let Some(id) = self.edit_group
+            && let Some((_, name)) = self.catalog.groups.iter().find(|(group, _)| *group == id)
+            && ui
+                .alert_dialog("drop-group", zh::delete_group_title(name))
+                .description(zh::GROUP_DELETE_HELP)
+                .cancel(zh::CANCEL)
+                .confirm(zh::DELETE_GROUP)
+                .danger()
+                .confirmed()
+        {
+            db.remove_group(id)?;
+            self.group_name.clear();
+            self.edit_group = None;
+            if self.parent == id {
+                self.parent = 0;
+            }
+            changed = true;
+        }
         if let Some(id) = self.deleting
             && let Some(t) = self.catalog.tags.iter().find(|t| t.id == id)
             && ui
-                .alert_dialog("drop-tag", format!("删除标签“{}”？", t.name))
+                .alert_dialog("drop-tag", format!("删除标签“{}”？", t.label))
                 .description(format!("解除 {} 封邮件的标签关联，保留邮件。", t.count))
                 .cancel("取消")
                 .confirm("删除标签")
@@ -911,9 +947,9 @@ impl Library {
         if changed {
             if result.is_ok() {
                 self.needs_reload = true;
-                self.notice.clear();
+                self.tag_notice.clear();
             } else {
-                self.notice = "请检查名称是否为空或与同组标签重名".into();
+                self.tag_notice = "请检查名称是否为空或与同组标签重名".into();
             }
         }
         Ok(())

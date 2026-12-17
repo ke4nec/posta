@@ -462,6 +462,128 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
 }
 
 #[test]
+fn mixed_mailboxes_keep_distinct_tags_when_a_group_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    for (id, pop) in [("work", false), ("home", true)] {
+        let mut account = Account::preset(&format!("{id}@example.org"));
+        account.id = id.into();
+        account.paused = true;
+        account.pop = pop;
+        account.save(&db, "", false).unwrap();
+    }
+    db.0.execute_batch("
+        INSERT INTO folders VALUES('work','INBOX',1), ('home','INBOX',0);
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES(1,'work','INBOX',1,10,unixepoch(),'测试','a@example.org','发票副本','',1,0,0),
+              (2,'home','INBOX',0,10,unixepoch()-10,'测试','a@example.org','发票副本','',1,0,0);
+    ").unwrap();
+    let finance = db.group(None, "财务").unwrap();
+    let invoice = db.tag(None, "发票", finance, 0).unwrap();
+    let personal = db.tag(None, "发票", 0, 1).unwrap();
+    let travel = db.tag(None, "差旅", 0, 2).unwrap();
+    db.apply_tag(&[1], invoice, true).unwrap();
+    db.apply_tag(&[2], personal, true).unwrap();
+    assert!(db.remove_group(finance).is_err());
+
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    let click = |h: &mut Harness<Posta>, name: &str| {
+        h.click(Role::Button, name);
+        h.settle();
+    };
+    let panel = |h: &mut Harness<Posta>| {
+        click(h, "列表操作");
+        h.click(Role::MenuItem, "标签与优先级");
+        h.settle();
+    };
+    let tag_action = |h: &mut Harness<Posta>, tag: &str, action: &str| {
+        let y = h.get(Role::Label, tag).center().1;
+        let item = h
+            .all(Role::Button)
+            .into_iter()
+            .find(|b| b.name() == Some(action) && (b.center().1 - y).abs() < 15.)
+            .unwrap();
+        h.click_at(item.center());
+        h.settle();
+    };
+    click(&mut h, "列表操作");
+    h.click(Role::MenuItem, "移动与批量操作");
+    h.settle();
+    click(&mut h, "多选");
+    click(&mut h, "全选");
+    panel(&mut h);
+    capture(&h, "tag-mixed");
+    assert_eq!(
+        h.all(Role::Label)
+            .into_iter()
+            .filter(|l| l.name() == Some("部分选中 · 1/2 封"))
+            .count(),
+        2
+    );
+    assert!(h.find(Role::Label, "未选中 · 0/2 封").is_some());
+    tag_action(&mut h, "财务 · 发票", "添加");
+    assert!(h.find(Role::Label, "全部选中 · 2/2 封").is_some());
+    click(&mut h, "编辑组");
+    click(&mut h, zh::DELETE_GROUP);
+    assert!(h.find(Role::Label, &zh::group_conflict("发票")).is_some());
+    assert_eq!(db.catalog().unwrap().groups.len(), 1);
+    capture(&h, "tag-name-conflict");
+
+    tag_action(&mut h, "财务 · 发票", "编辑");
+    h.click(Role::TextInput, "标签名称");
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("税票");
+    click(&mut h, "保存标签");
+    tag_action(&mut h, "差旅", "编辑");
+    click(&mut h, "财务");
+    click(&mut h, "保存标签");
+    tag_action(&mut h, "财务 · 差旅", "添加");
+    click(&mut h, "完成");
+    click(&mut h, "退出多选");
+    click(&mut h, "收起整理");
+    click(&mut h, "财务");
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 2);
+    click(&mut h, "发票");
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    panel(&mut h);
+    click(&mut h, zh::DELETE_GROUP);
+    capture(&h, "tag-remove-group");
+    click(&mut h, zh::CANCEL);
+    assert_eq!(db.catalog().unwrap().groups.len(), 1);
+    click(&mut h, zh::DELETE_GROUP);
+    click(&mut h, zh::DELETE_GROUP);
+    let catalog = db.catalog().unwrap();
+    assert!(catalog.groups.is_empty());
+    assert_eq!(catalog.tags.len(), 3);
+    assert!(catalog.tags.iter().all(|t| t.parent == 0));
+    assert!(
+        catalog
+            .tags
+            .iter()
+            .any(|t| t.id == invoice && t.name == "税票" && t.count == 2)
+    );
+    tag_action(&mut h, "税票", "编辑");
+    click(&mut h, "删除标签");
+    assert!(
+        h.find(Role::Label, "解除 2 封邮件的标签关联，保留邮件。")
+            .is_some()
+    );
+    click(&mut h, "删除标签");
+    click(&mut h, "完成");
+    let rows = db.index().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert!(row.tags.contains(&travel));
+        assert!(!row.tags.contains(&invoice));
+        assert_eq!(row.tags.contains(&personal), row.account == "home");
+    }
+}
+
+#[test]
 fn repairing_a_smart_folder_keeps_valid_scope_and_deleting_it_preserves_mail() {
     let dir = tempfile::tempdir().unwrap();
     let mut db = Store::open(dir.path()).unwrap();
