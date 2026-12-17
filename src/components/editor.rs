@@ -48,6 +48,98 @@ fn attachment_notice(ui: &mut Ui<'_>, files: &[Attachment], limit: Option<usize>
     exceeded
 }
 
+pub struct SenderPicker {
+    pub editor: Editor,
+    remember: bool,
+    error: Option<&'static str>,
+}
+
+pub enum SenderChoice {
+    Cancel,
+    Use(usize),
+}
+
+impl SenderPicker {
+    pub fn new(editor: Editor) -> Self {
+        Self {
+            editor,
+            remember: false,
+            error: None,
+        }
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        accounts: &mut [Account],
+        store: &Store,
+    ) -> Option<SenderChoice> {
+        const KEY: &str = "choose-sender";
+        if !ui.is_dialog_open(KEY) {
+            ui.open_dialog(KEY);
+        }
+        let mut choice = None;
+        let palette = super::Palette::for_theme(ui.theme());
+        ui.dialog(KEY).title(zh::CHOOSE_SENDER).children(|ui| {
+            ui.text(zh::NO_DEFAULT_SENDER).muted();
+            ui.scroll().w_fill().max_h(320).gap(4).children(|ui| {
+                for (index, account) in accounts.iter().enumerate() {
+                    let color = account.color.unwrap_or(index) % palette.accounts.len();
+                    ui.row().w_fill().items_center().gap(10).children(|ui| {
+                        ui.row()
+                            .size(8, 8)
+                            .rounded_full()
+                            .bg(palette.accounts[color]);
+                        ui.column().w_fill().gap(2).children(|ui| {
+                            if !account.label.is_empty() && account.label != account.email {
+                                ui.text(&account.label).font_semibold().truncate();
+                            }
+                            ui.text(&account.email)
+                                .text_sm()
+                                .muted()
+                                .truncate()
+                                .tooltip(&account.email);
+                        });
+                        if ui
+                            .button(zh::USE_SENDER)
+                            .aria_label(format!("{} {}", zh::USE_SENDER, account.email))
+                            .ghost()
+                            .clicked()
+                        {
+                            choice = Some(SenderChoice::Use(index));
+                        }
+                    });
+                }
+            });
+            if let Some(error) = self.error {
+                ui.alert(error).danger();
+            }
+            ui.row().items_center().w_fill().children(|ui| {
+                ui.checkbox(&mut self.remember, zh::MAKE_DEFAULT_SENDER);
+                ui.spacer();
+                if ui.button(zh::CANCEL).clicked() {
+                    choice = Some(SenderChoice::Cancel);
+                }
+            });
+        });
+        if let Some(SenderChoice::Use(index)) = choice
+            && self.remember
+        {
+            let id = accounts[index].id.clone();
+            if let Err(error) = Account::set_default_sender(accounts, store, Some(&id)) {
+                self.error = Some(error.message());
+                return None;
+            }
+        }
+        if choice.is_some() {
+            ui.close_dialog(KEY);
+        } else if ui.dialog_dismissed(KEY) {
+            choice = Some(SenderChoice::Cancel);
+        }
+        choice
+    }
+}
+
 enum Confirmation {
     EmptySubject,
     Switch(String),
@@ -209,7 +301,7 @@ impl Editor {
             }
         } else {
             if current.is_none() {
-                choices.push((None, "选择发件账户".into()));
+                choices.push((None, zh::CHOOSE_SENDER.into()));
             }
             for (index, account) in accounts.iter().enumerate() {
                 choices.push((Some(index), account.sender_label()));

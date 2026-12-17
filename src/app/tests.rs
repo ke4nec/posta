@@ -1201,18 +1201,88 @@ fn default_sender_follows_explicit_choice_and_preserves_account_identity() {
     live.store.remove_account(&other, &usage).unwrap();
     let reopened = live::Live::open(dir.path().to_owned()).unwrap();
     assert!(reopened.sender(None, None).is_none());
-    h.app.inbox.as_mut().unwrap().folder = inbox::Folder::Inbox;
+    h.app.inbox = Some(reopened.inbox().unwrap());
+    h.app.live = Some(reopened);
+    h.settle();
+    h.shortcut(Shortcut::command('n'));
+    h.settle();
+    assert!(h.app.editor.is_none());
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(h.app.editor.is_none());
+    assert!(h.app.sender_picker.is_none());
+    h.click(Role::Button, zh::NEW);
+    h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.sender_picker.is_none());
+    assert!(h.app.editor.is_none());
+    assert!(h.app.live.as_ref().unwrap().entries.is_empty());
+    h.app.compose(Editor::mailto(
+        "guest@example.org".into(),
+        "周末".into(),
+        "集合时间".into(),
+    ));
+    h.settle();
+    assert!(h.app.editor.is_none());
+    capture(&h, "choose-sender");
+    h.click(Role::CheckBox, "设为默认发件账户");
+    h.settle();
+    h.click(Role::Button, "使用 work@example.org");
+    h.settle();
+    let editor = h.app.editor.as_ref().unwrap();
+    assert_eq!(editor.draft.content.account, work.id);
+    assert_eq!(editor.from, work.email);
+    assert_eq!(editor.to, "guest@example.org");
+    assert_eq!(editor.subject, "周末");
+    assert_eq!(editor.body, "集合时间");
+    let reopened = live::Live::open(dir.path().to_owned()).unwrap();
+    assert_eq!(reopened.sender(None, None).unwrap().id, work.id);
+}
+
+#[test]
+fn one_time_sender_selection_on_a_narrow_window_keeps_the_previous_draft() {
+    use crate::{account::Account, outbox::Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    for i in 0..10 {
+        let mut account = Account::preset(&format!("team-{i}@example.org"));
+        account.label = "项目组".into();
+        account.signature = format!("签名{i}");
+        account.paused = true;
+        account.save(&store, "", false).unwrap();
+    }
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    Account::set_default_sender(&mut live.accounts, &store, None).unwrap();
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
     h.app.compose(Editor::default());
-    assert!(
-        h.app
-            .editor
-            .as_ref()
-            .unwrap()
-            .draft
-            .content
-            .account
-            .is_empty()
-    );
+    h.settle();
+    capture(&h, "choose-sender-narrow");
+    let first = h.get(Role::Button, "使用 team-0@example.org").rect();
+    assert!(first.x >= 0. && first.x + first.w <= 480., "{first:?}");
+    h.scroll_at((240., 395.), 0., 275.);
+    h.settle();
+    h.click(Role::Button, "使用 team-9@example.org");
+    h.settle();
+    let editor = h.app.editor.as_mut().unwrap();
+    assert_eq!(editor.signature, "签名9");
+    editor.body = "第一封邮件".into();
+    let first_id = editor.draft.id.clone();
+    h.app.compose(Editor::default());
+    h.settle();
+    h.click(Role::Button, "取消");
+    h.settle();
+    let previous = h.app.editor.as_ref().unwrap();
+    assert_eq!(previous.draft.id, first_id);
+    assert_eq!(previous.body, "第一封邮件");
+    let reopened = live::Live::open(dir.path().to_owned()).unwrap();
+    assert!(reopened.sender(None, None).is_none());
+    assert_eq!(reopened.entries.len(), 1);
+    let saved = reopened.store.draft(&first_id).unwrap();
+    assert_eq!(saved.content.account, reopened.accounts[9].id);
+    assert_eq!(saved.content.body, "第一封邮件");
 }
 
 #[test]

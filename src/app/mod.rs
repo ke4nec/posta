@@ -15,7 +15,11 @@ use std::{
 };
 
 use crate::{
-    components::{Artwork, Palette, editor::Editor, reader::Reader},
+    components::{
+        Artwork, Palette,
+        editor::{Editor, SenderChoice, SenderPicker},
+        reader::Reader,
+    },
     mail::{self, Letter},
     platform::{self, Activation, Desktop},
     zh,
@@ -71,6 +75,7 @@ pub struct Posta {
     transfers: crate::components::transfer::Transfers,
     contact_transfers: crate::components::transfer::ContactTransfers,
     editor: Option<Editor>,
+    sender_picker: Option<SenderPicker>,
     message: Option<&'static str>,
     nav: f32,
     list: Option<f32>,
@@ -111,6 +116,7 @@ impl Default for Posta {
             transfers: Default::default(),
             contact_transfers: Default::default(),
             editor: None,
+            sender_picker: None,
             message: None,
             nav: 213.5,
             list: None,
@@ -207,17 +213,25 @@ impl Posta {
     }
 
     fn compose(&mut self, mut editor: Editor) {
+        if self.sender_picker.is_some() {
+            self.message = Some(zh::CONFLICT);
+            return;
+        }
         if let Some(live) = &mut self.live {
             if let Some(current) = &mut self.editor
                 && !current.save(&mut live.store)
             {
                 return;
             }
-            if editor.draft.content.account.is_empty()
-                && let Some(profile) =
+            if editor.draft.content.account.is_empty() {
+                if let Some(profile) =
                     live.sender(self.inbox.as_ref(), editor.original_account.as_deref())
-            {
-                editor.bind(profile);
+                {
+                    editor.bind(profile);
+                } else if live.accounts.len() > 1 && editor.original_account.is_none() {
+                    self.sender_picker = Some(SenderPicker::new(editor));
+                    return;
+                }
             }
             editor.account = live
                 .accounts
@@ -341,7 +355,7 @@ impl Posta {
     }
 
     fn shortcuts(&mut self, ui: &mut Ui<'_>) {
-        if !ui.input().preedit.is_empty() {
+        if self.sender_picker.is_some() || !ui.input().preedit.is_empty() {
             return;
         }
         if self.mail_shortcuts_enabled(ui) {
@@ -617,6 +631,20 @@ impl App for Posta {
         }
         if self.live.as_ref().is_some_and(|live| live.exit.is_some()) {
             self.exit_prompt(ui);
+            return;
+        }
+        if let Some(live) = &mut self.live
+            && let Some(mut picker) = self.sender_picker.take()
+        {
+            match picker.show(ui, &mut live.accounts, &live.store) {
+                Some(SenderChoice::Use(index)) => {
+                    picker.editor.bind(&live.accounts[index]);
+                    self.compose(picker.editor);
+                    ui.request_repaint();
+                }
+                Some(SenderChoice::Cancel) => ui.request_repaint(),
+                None => self.sender_picker = Some(picker),
+            }
             return;
         }
         if let Some(editor) = &mut self.editor {
