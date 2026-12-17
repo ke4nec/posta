@@ -67,6 +67,40 @@ pub const REMINDER_SETTINGS: &str = "邮件提醒";
 pub const WRITING_SETTINGS: &str = "写信与发送";
 pub const NOTIFICATIONS: &str = "通知";
 pub const NETWORK_DATA: &str = "网络与数据";
+pub const LOCAL_DATA: &str = "本机数据";
+pub const MAIL_CACHE: &str = "邮件与缓存";
+pub const VIEW_SPACE: &str = "查看空间";
+pub const STORAGE_DETAILS: &str = "存储明细";
+pub const BACK_TO_DATA: &str = "返回网络与数据";
+pub const USED_SPACE: &str = "已用空间";
+pub const SPACE_ESTIMATE: &str = "按本机内容大小估算";
+pub const COUNTING_SPACE: &str = "正在统计空间…";
+pub const SHARED_DATA: &str = "共享数据";
+pub const SHARED_HELP: &str = "诊断日志、标签库与智能文件夹";
+pub const DATA_TYPES: &str = "数据分类";
+pub const REBUILDABLE: &str = "可重建";
+pub const REBUILDABLE_HELP: &str = "IMAP 正文、附件缓存、全文索引与日志";
+pub const LOCAL_ONLY: &str = "本机独有";
+pub const LOCAL_HELP: &str = "POP3 邮件、草稿、队列副本、仅本机已发送、整理及受保护数据";
+pub const EXPORT_LOCAL: &str = "导出本地邮件";
+pub const EXPORT_LOCAL_HELP: &str = "EML 包含 POP3 邮件、草稿、已发送邮件及其附件。";
+pub const FULL_TEXT_INDEX: &str = "全文检索索引";
+pub const LOW_SPACE: &str = "空间不足 200 MB，已暂停自动下载";
+pub const RETRY_SPACE: &str = "重新统计";
+pub const STORAGE_ACCOUNT: &str = "管理本机数据的账户";
+pub const SPACE_FAILED: &str = "空间统计失败";
+
+pub fn cache_scope(mail: &str, logs: &str) -> String {
+    format!("本账户缓存 {mail} · 共享日志 {logs}")
+}
+
+pub fn mail_counts(u: &crate::storage::Usage) -> String {
+    format!(
+        "POP3 {} 封 · 草稿 {} 封 · 已发送 {} 封 · 待处理 {} 封\n标签关联 {} 条 · 活动提醒 {} 项",
+        u.local, u.drafts, u.sent, u.pending, u.tags, u.reminders
+    )
+}
+
 pub const DIAGNOSTICS: &str = "脱敏诊断包";
 pub const LOG_CONTENT: &str = "错误类别、协议阶段和状态码";
 pub const LOCAL_LOG: &str = "本地诊断日志";

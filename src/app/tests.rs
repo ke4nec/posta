@@ -1343,6 +1343,14 @@ fn proxy_preferences_isolate_accounts_and_recover_from_failed_writes() {
     assert!(h.get(Role::Button, zh::SAVE_SETTINGS).node.is_disabled());
     fill(&mut h, zh::PROXY_SERVER, "proxy.example");
     fill(&mut h, zh::PROXY_PORT, "65536");
+    open_space(&mut h);
+    pick(&mut h, zh::STORAGE_ACCOUNT, "个人 · other@example.org");
+    assert_eq!(
+        h.get(Role::ComboBox, zh::STORAGE_ACCOUNT).node.value(),
+        Some("个人 · other@example.org")
+    );
+    h.click(Role::Button, zh::BACK_TO_DATA);
+    h.settle();
     assert!(h.get(Role::Button, zh::SAVE_SETTINGS).node.is_disabled());
     pick(&mut h, zh::ACCOUNTS, "个人 · other@example.org");
     assert_eq!(
@@ -1422,6 +1430,23 @@ fn proxy_preferences_isolate_accounts_and_recover_from_failed_writes() {
     assert!(saved[1].incoming.proxy.is_empty());
 }
 
+fn wait_for_space(h: &mut Harness<Posta>) {
+    let start = std::time::Instant::now();
+    while h.find(Role::Button, zh::CLEAN_CACHE).is_none() {
+        h.frame();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.settle();
+}
+
+fn open_space(h: &mut Harness<Posta>) {
+    h.click(Role::Button, zh::VIEW_SPACE);
+    h.settle();
+    wait_for_space(h);
+    assert!(h.find(Role::Label, zh::STORAGE_DETAILS).is_some());
+}
+
 #[test]
 fn selective_cleanup_keeps_offline_reading_and_does_not_export_a_partial_original() {
     use crate::{account::Account, diagnostics, outbox::Store};
@@ -1467,6 +1492,11 @@ fn selective_cleanup_keeps_offline_reading_and_does_not_export_a_partial_origina
     h.click(Role::Link, zh::NETWORK_DATA);
     h.settle();
     let open = |h: &mut Harness<Posta>| {
+        if h.find(Role::Button, zh::VIEW_SPACE).is_some() {
+            open_space(h);
+        } else {
+            wait_for_space(h);
+        }
         click(h, zh::CLEAN_CACHE);
         wait(h, |h| h.find(Role::CheckBox, zh::CACHE_BODY).is_some());
     };
@@ -1606,6 +1636,17 @@ fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
     finish(&mut h);
     assert!(indexed(1).unwrap().contains("防风外套"));
     assert_eq!(indexed(2).as_deref(), Some("outdated"));
+    open_space(&mut h);
+    assert!(h.find(Role::Label, "work@example.org").is_some());
+    assert!(h.find(Role::Label, "other@example.org").is_some());
+    capture(&h, "storage-details");
+    let select_storage = |h: &mut Harness<Posta>, email: &str| {
+        h.click(Role::ComboBox, zh::STORAGE_ACCOUNT);
+        h.settle();
+        h.click(Role::ListBoxOption, &format!("example.org · {email}"));
+        h.settle();
+    };
+    select_storage(&mut h, "other@example.org");
     let open_cleanup = |h: &mut Harness<Posta>| {
         click(h, zh::CLEAN_CACHE);
         let start = std::time::Instant::now();
@@ -1617,11 +1658,17 @@ fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
         h.settle();
     };
     open_cleanup(&mut h);
+    assert!(
+        h.find(Role::Label, "example.org · other@example.org")
+            .is_some()
+    );
     capture(&h, "confirm-cache");
     h.key(Key::Escape);
     h.settle();
     assert!(h.app.preferences.open && h.app.preferences.busy.is_none());
     assert!(db.usage("first").unwrap().cache > 0);
+    assert!(db.usage("second").unwrap().cache > 0);
+    select_storage(&mut h, "work@example.org");
     open_cleanup(&mut h);
     h.click(Role::CheckBox, zh::CACHE_BODY);
     h.settle();
@@ -1634,6 +1681,7 @@ fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
     assert_eq!(db.usage("first").unwrap().cache, 0);
     assert!(db.usage("second").unwrap().cache > 0);
     assert_eq!(indexed(2).as_deref(), Some("outdated"));
+    wait_for_space(&mut h);
     assert!(h.get(Role::Button, zh::CLEAN_CACHE).node.is_disabled());
 }
 
@@ -1703,7 +1751,18 @@ fn settings_navigation_preserves_view_and_account_preferences() {
     narrow.click(Role::Button, zh::NETWORK_DATA);
     narrow.settle();
     capture(&narrow, "settings-network-narrow");
-    assert!(narrow.find(Role::Button, "清理缓存").is_some());
+    open_space(&mut narrow);
+    capture(&narrow, "storage-narrow");
+    assert!(narrow.get(Role::Button, zh::CLEAN_CACHE).node.is_disabled());
+    assert!(
+        narrow
+            .get(Role::Button, zh::EXPORT_LOCAL)
+            .node
+            .is_disabled()
+    );
+    narrow.key(Key::Escape);
+    narrow.settle();
+    assert!(narrow.find(Role::Button, zh::VIEW_SPACE).is_some());
     narrow.click(Role::ComboBox, zh::CONNECTION_MODE);
     narrow.settle();
     narrow.click(Role::ListBoxOption, zh::PROXY_HTTP);

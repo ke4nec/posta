@@ -18,7 +18,85 @@ pub struct Usage {
     pub protected: i64,
 }
 
+#[derive(Default)]
+pub struct MailboxSpace {
+    pub usage: Usage,
+    pub index: i64,
+    local: i64,
+}
+
+impl MailboxSpace {
+    pub fn total(&self) -> i64 {
+        self.usage.cache + self.index + self.usage.protected + self.local
+    }
+}
+
+#[derive(Default)]
+pub struct Space {
+    pub accounts: std::collections::HashMap<String, MailboxSpace>,
+    pub logs: i64,
+    pub shared: i64,
+}
+
+impl Space {
+    pub fn total(&self) -> i64 {
+        self.accounts.values().map(MailboxSpace::total).sum::<i64>() + self.logs + self.shared
+    }
+
+    pub fn rebuildable(&self) -> i64 {
+        self.accounts
+            .values()
+            .map(|a| a.usage.cache + a.index)
+            .sum::<i64>()
+            + self.logs
+    }
+}
+
 impl Store {
+    // Count content bytes, independent of SQLite pages, free space and WAL copies.
+    pub fn space(&mut self) -> Result<Space> {
+        let mut space = Space {
+            logs: crate::diagnostics::log_bytes(self.root())?,
+            ..Default::default()
+        };
+        let tx = self.0.transaction()?;
+        space.shared = tx.query_row(
+            "SELECT coalesce((SELECT sum(octet_length(name)) FROM groups_local),0)
+                 +coalesce((SELECT sum(octet_length(name)+16) FROM tags),0)
+                 +coalesce((SELECT sum(octet_length(name)+octet_length(criteria)) FROM searches),0)
+                 +coalesce((SELECT sum(octet_length(view)+8) FROM sorts),0)",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut profiles = tx.prepare("SELECT id,octet_length(config) FROM profiles")?;
+        let mut rows = profiles.query([])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let config: i64 = row.get(1)?;
+            let (index, metadata): (i64, i64) = tx.query_row(
+                "SELECT coalesce(sum(coalesce(octet_length(s.body),0)
+                    + coalesce(octet_length(s.recipients),0) + coalesce(octet_length(s.cc),0)
+                    + coalesce(octet_length(s.files),0)),0),
+                    coalesce(sum(octet_length(m.sender)+octet_length(m.address)
+                        +octet_length(m.subject)+octet_length(m.preview)),0)
+                    +coalesce((SELECT sum(octet_length(name)+8) FROM pins WHERE account=?1),0)
+                    +coalesce((SELECT sum(octet_length(uidl)) FROM pop_ids WHERE account=?1),0)
+                    +8*(SELECT count(*) FROM priorities p JOIN messages m ON m.key=p.message WHERE m.account=?1)
+                FROM messages m LEFT JOIN search_content s ON m.key=s.message WHERE m.account=?1",
+                [&id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let usage = usage(&tx, &id)?;
+            let local = metadata + config + 16 * (usage.tags + usage.reminders);
+            space.accounts.insert(
+                id,
+                MailboxSpace {
+                    usage,
+                    index,
+                    local,
+                },
+            );
+        }
+        Ok(space)
+    }
     pub fn usage(&self, id: &str) -> Result<Usage> {
         usage(&self.0, id)
     }
@@ -169,6 +247,42 @@ mod tests {
         attachments: true,
         logs: false,
     };
+
+    #[test]
+    fn space_counts_each_mailbox_and_shared_logs_once() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Store::open(root.path()).unwrap();
+        assert_eq!(db.space().unwrap().total(), 0);
+        db.0.execute_batch(
+            "INSERT INTO profiles VALUES ('a','{}'),('b','{}');
+             INSERT INTO folders VALUES ('a','INBOX',1);
+             INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+             VALUES (1,'a','INBOX',1,1,1,'','','','',0,0,0,X'6162'),
+                    (2,'b','Local',0,2,1,'','','','',0,0,0,X'41424344');
+             INSERT INTO search_content(message,body,files) VALUES (1,'中文','[]');
+             INSERT INTO groups_local(name) VALUES ('项目');",
+        ).unwrap();
+        crate::diagnostics::record(
+            root.path(),
+            "a",
+            crate::diagnostics::Phase::ImapSync,
+            Error::Network,
+            None,
+        );
+        let space = db.space().unwrap();
+        assert!(space.logs > 0);
+        assert_eq!(space.shared, 6);
+        assert_eq!(space.accounts["a"].index, 8);
+        assert_eq!(space.accounts["a"].total(), 12);
+        assert_eq!(space.accounts["b"].total(), 6);
+        assert_eq!(space.total(), 24 + space.logs);
+        assert_eq!(space.rebuildable(), 10 + space.logs);
+        db.clear_cache("a", MAIL).unwrap();
+        let after = db.space().unwrap();
+        assert_eq!(space.total() - after.total(), 8);
+        assert_eq!(after.accounts["b"].total(), 6);
+        assert_eq!(after.logs, space.logs);
+    }
 
     #[test]
     fn cache_cleanup_preserves_unrecoverable_mail_and_its_search_content() {

@@ -1,6 +1,6 @@
 use super::{
     cache::CacheDialog, diagnostic::DiagnosticExport, proxy::ProxyEditor, rule,
-    send_buffer::SendBuffer,
+    send_buffer::SendBuffer, space::SpacePanel,
 };
 use crate::{
     account::Account,
@@ -67,7 +67,7 @@ impl Page {
     }
 }
 
-fn group(ui: &mut Ui<'_>, content: impl FnOnce(&mut Ui<'_>)) {
+pub(super) fn group(ui: &mut Ui<'_>, content: impl FnOnce(&mut Ui<'_>)) {
     let theme = ui.theme();
     ui.column()
         .w_fill()
@@ -80,7 +80,7 @@ fn group(ui: &mut Ui<'_>, content: impl FnOnce(&mut Ui<'_>)) {
         .children(content);
 }
 
-fn section(ui: &mut Ui<'_>, title: &str) {
+pub(super) fn section(ui: &mut Ui<'_>, title: &str) {
     ui.text(title).font_semibold().text_size(15.);
 }
 
@@ -275,7 +275,7 @@ impl AssociationGuide {
 const MAINTENANCE: &str = "account-maintenance";
 
 #[derive(Clone, Copy)]
-enum DataAction {
+pub(super) enum DataAction {
     Clean,
     Reindex,
     Export,
@@ -318,9 +318,8 @@ pub struct Preferences {
     diagnostic: DiagnosticExport,
     maintenance: Option<(String, DataAction)>,
     cache_dialog: CacheDialog,
-    log_bytes: i64,
+    space: SpacePanel,
     pub cleaning_account: Option<String>,
-    usage: Option<Usage>,
     pending: Option<(String, Usage)>,
     pub message: String,
     pick: Option<String>,
@@ -382,7 +381,7 @@ impl Preferences {
     fn clear_fields(&mut self) {
         self.buffer = None;
         self.proxy = None;
-        self.usage = None;
+        self.space = SpacePanel::default();
         self.message.clear();
     }
 
@@ -575,6 +574,11 @@ impl Preferences {
     ) -> Option<DataAction> {
         let mut action = None;
 
+        self.space.update(ui, root);
+        if self.space.details {
+            self.space.breakdown(ui, accounts);
+            return self.space.actions(ui, accounts, self.busy.is_some());
+        }
         self.select_account(ui, accounts, db);
         if let Some(account) = accounts.iter().find(|a| a.id == self.selected) {
             section(ui, zh::NETWORK_PROXY);
@@ -591,60 +595,16 @@ impl Preferences {
                     ui.request_repaint();
                 }
             });
-            section(ui, "本机数据");
-            if self.usage.is_none() {
-                self.log_bytes = crate::diagnostics::log_bytes(root).unwrap_or_default();
-                match db.usage(&self.selected) {
-                    Ok(usage) => self.usage = Some(usage),
-                    Err(error) => self.message = error.message().into(),
-                }
-            }
-            if let Some(u) = &self.usage {
-                group(ui, |ui| {
-                    ui.text(format!(
-                        "可清理 {} · 受保护 {}",
-                        data_size(u.cache),
-                        data_size(u.protected)
-                    ))
-                    .text_sm();
-                    ui.text(format!(
-                        "POP3 {} 封 · 草稿 {} 封 · 已发送 {} 封 · 待处理 {} 封",
-                        u.local, u.drafts, u.sent, u.pending
-                    ))
-                    .text_sm();
-                    ui.text(format!(
-                        "标签关联 {} 条 · 活动提醒 {} 项",
-                        u.tags, u.reminders
-                    ))
-                    .text_sm();
-                    if !crate::storage::enough_space(root) {
-                        ui.text("空间不足 200 MB，已暂停自动下载").text_sm();
-                    }
-                    if self.busy.is_none() {
-                        ui.row().w_fill().gap(5).children(|ui| {
-                            if ui
-                                .button(zh::CLEAN_CACHE)
-                                .small()
-                                .disabled(u.cache == 0 && self.log_bytes == 0)
-                                .clicked()
-                            {
-                                action = Some(DataAction::Clean);
-                            }
-                            if ui.button(zh::REINDEX).small().clicked() {
-                                action = Some(DataAction::Reindex);
-                            }
-                            if ui.button("导出 EML").small().clicked() {
-                                action = Some(DataAction::Export);
-                            }
-                        });
-                        ui.text("EML 仅包含邮件和附件。移除账户会删除本机副本、标签关联和提醒。")
-                            .text_sm()
-                            .muted();
-                    }
-                });
-            }
+        }
+        section(ui, zh::LOCAL_DATA);
+        if !crate::storage::enough_space(root) {
+            ui.text(zh::LOW_SPACE).text_sm();
         }
         group(ui, |ui| {
+            action = self
+                .space
+                .summary(ui, root, &self.selected, self.busy.is_some());
+            rule(ui);
             self.diagnostic.row(ui, self.busy.is_some(), false);
             rule(ui);
             ui.row().w_fill().items_center().gap(12).children(|ui| {
@@ -734,7 +694,9 @@ impl Preferences {
         root: &Path,
         desktop: Option<&mut crate::platform::Desktop>,
     ) -> Result<Option<PreferencesAction>> {
-        if !accounts.iter().any(|a| a.id == self.selected) {
+        if !(accounts.is_empty() && self.selected.is_empty())
+            && !accounts.iter().any(|a| a.id == self.selected)
+        {
             self.clear_fields();
             self.selected = accounts.first().map(|a| a.id.clone()).unwrap_or_default();
         }
@@ -776,10 +738,12 @@ impl Preferences {
                     .gap(14)
                     .children(|ui| {
                         ui.row().w_fill().items_center().children(|ui| {
-                            ui.text(self.page.label())
-                                .text_size(22.)
-                                .font_semibold()
-                                .w_fill();
+                            let title = if self.space.details {
+                                zh::STORAGE_DETAILS
+                            } else {
+                                self.page.label()
+                            };
+                            ui.text(title).text_size(22.).font_semibold().w_fill();
                             if self.page == Page::Accounts {
                                 if ui.button(zh::ADD_ACCOUNT).icon(I::Plus).primary().clicked() {
                                     action = Some(PreferencesAction::Configure(None));
@@ -861,10 +825,13 @@ impl Preferences {
                             }
                             Page::Data => match self.network_and_data(ui, accounts, db, root) {
                                 Some(task @ (DataAction::Clean | DataAction::Reindex)) => {
-                                    if matches!(task, DataAction::Clean) {
-                                        self.cache_dialog.start(root, self.selected.clone());
-                                    }
-                                    self.maintenance = Some((self.selected.clone(), task));
+                                    let id = if matches!(task, DataAction::Clean) {
+                                        self.cache_dialog.start(root, self.space.target.clone());
+                                        self.space.target.clone()
+                                    } else {
+                                        self.selected.clone()
+                                    };
+                                    self.maintenance = Some((id, task));
                                     ui.open_dialog(MAINTENANCE);
                                 }
                                 Some(DataAction::Export) => export = true,
@@ -914,7 +881,12 @@ impl Preferences {
             && ui.input().preedit.is_empty()
             && ui.take_key(Key::Escape)
         {
-            close = true;
+            if self.space.details {
+                self.space.details = false;
+                ui.request_repaint();
+            } else {
+                close = true;
+            }
         }
         if close && self.apply_account(accounts, db) {
             action = Some(PreferencesAction::Close);
@@ -935,16 +907,20 @@ impl Preferences {
             action = self.pending.take().map(|(id, usage)| PreferencesAction::Remove(id, usage));
         }
         if export {
-            self.pick = Some(self.selected.clone());
+            self.pick = Some(self.space.target.clone());
             ui.show_file_dialog("export-account", FileDialog::open_folder());
         }
         let mut path = None;
-        if let Some(dir) = ui
-            .file_dialog_result("export-account")
-            .and_then(|v| v.first().cloned())
-        {
-            path = Some(dir);
-            job = Some((self.pick.take().ok_or(Error::Conflict)?, DataAction::Export));
+        if let Some(outcome) = ui.file_dialog_outcome("export-account") {
+            let id = self.pick.take().ok_or(Error::Conflict)?;
+            match outcome {
+                FileDialogOutcome::Chosen(dirs) => {
+                    path = dirs.first().cloned();
+                    job = Some((id, DataAction::Export));
+                }
+                FileDialogOutcome::Unavailable => self.message = zh::PICK_FAILED.into(),
+                _ => {}
+            }
         }
         match ui.file_dialog_outcome("diagnostic") {
             Some(FileDialogOutcome::Chosen(dirs)) => {
@@ -997,7 +973,7 @@ impl Preferences {
                 Err(_) => self.message = "操作中断，请核对本机数据".into(),
             }
             self.busy = None;
-            self.usage = None;
+            self.space.refresh();
             return true;
         }
         false
