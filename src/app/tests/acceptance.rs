@@ -134,7 +134,7 @@ fn offline_first_frame_and_queries() {
                 app.inbox.as_ref().unwrap().visible.len() == expected
             });
             times.push(start.elapsed().as_micros());
-            h.click(Role::Button, "返回列表");
+            h.click(Role::Button, zh::EXIT_SEARCH);
             wait_until(&mut h, |app| {
                 app.inbox.as_ref().unwrap().visible.len() == 100000
             });
