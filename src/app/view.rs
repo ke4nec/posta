@@ -11,6 +11,7 @@ use crate::{
     components::{
         Palette, action,
         editor::Editor,
+        library::{NavigationAction, count_label},
         mail_actions::{MailAction, MailActions},
         reader::{Command, Reader},
         row::MailRow,
@@ -59,12 +60,12 @@ impl Posta {
                     ui.image(&self.art.logo).size(26, 26);
                     ui.text(zh::APP).font_semibold().text_size(19);
                     ui.spacer();
-                    if action(ui, I::Sidebar, zh::HIDE_NAV) {
-                        if drawer {
+                    if drawer {
+                        if action(ui, I::Close, zh::CLOSE_NAV) {
                             ui.close_dialog("nav");
-                        } else {
-                            self.collapsed = true;
                         }
+                    } else if action(ui, I::Sidebar, zh::HIDE_NAV) {
+                        self.collapsed = true;
                     }
                 });
             let compose_theme = cpui::Theme {
@@ -102,53 +103,52 @@ impl Posta {
                 ui.scroll().fill().px(10).gap(2).children(|ui| {
                     ui.sidebar_item(&mut current, Some(Folder::Inbox), zh::INBOX)
                         .icon(I::Inbox)
-                        .badge(inbox.unread.iter().sum::<usize>());
+                        .badge(count_label(inbox.unread.iter().sum()));
                     ui.sidebar_item(&mut current, Some(Folder::Starred), zh::STARS)
                         .icon(I::Star);
                     if let Some(live) = &mut self.live {
                         let mut reminders = false;
                         ui.sidebar_item(&mut reminders, true, "提醒")
                             .icon(I::Bell)
-                            .badge(self.center.count);
+                            .badge(count_label(self.center.count));
                         if reminders {
                             self.center.open = true;
                             ui.close_dialog("nav");
                         }
+                        let opened = live.queue.as_ref().map(|q| q.folder);
+                        let mut target = opened;
                         for (folder, icon) in [
                             (LocalFolder::Drafts, I::FileText),
                             (LocalFolder::Outbox, I::Send),
                             (LocalFolder::Sent, I::Mail),
                         ] {
-                            let mut clicked = false;
-                            let item = ui
-                                .sidebar_item(&mut clicked, true, folder.label())
-                                .icon(icon);
-                            match folder {
-                                LocalFolder::Drafts => {
-                                    item.badge(
-                                        live.entries.iter().filter(|e| e.draft.is_some()).count(),
-                                    );
-                                }
+                            let count = match folder {
+                                LocalFolder::Drafts => live
+                                    .entries
+                                    .iter()
+                                    .filter(|entry| entry.draft.is_some())
+                                    .count(),
                                 LocalFolder::Outbox => {
-                                    item.badge(
-                                        live.entries.iter().filter(|entry| entry.pending()).count(),
-                                    );
+                                    live.entries.iter().filter(|entry| entry.pending()).count()
                                 }
-                                LocalFolder::Sent => {
-                                    drop(item);
-                                }
+                                LocalFolder::Sent => 0,
+                            };
+                            ui.sidebar_item(&mut target, Some(folder), folder.label())
+                                .icon(icon)
+                                .badge(count_label(count));
+                        }
+                        if target != opened
+                            && let Some(folder) = target
+                        {
+                            if let Some(editor) = &mut self.editor
+                                && !editor.save(&mut live.store)
+                            {
+                                return;
                             }
-                            if clicked {
-                                if let Some(editor) = &mut self.editor
-                                    && !editor.save(&mut live.store)
-                                {
-                                    return;
-                                }
-                                self.editor = None;
-                                live.queue = Some(Queue::new(folder));
-                                live.refresh_entries();
-                                ui.close_dialog("nav");
-                            }
+                            self.editor = None;
+                            live.queue = Some(Queue::new(folder));
+                            live.refresh_entries();
+                            ui.close_dialog("nav");
                         }
                     } else if let Some(editor) = &mut self.editor
                         && ui
@@ -194,45 +194,11 @@ impl Posta {
                         self.jump = Some(0);
                         ui.close_dialog("nav");
                     }
-                    if let Some(live) = &mut self.live {
-                        let trigger = ui
-                            .button("新建")
-                            .small()
-                            .ghost()
-                            .icon(I::Plus)
-                            .w_fill()
-                            .response();
-                        let chosen = ui.dropdown_menu(&trigger).children(|ui| {
-                            if ui.menu_item("新建文件夹").clicked() {
-                                let owner = match inbox.folder {
-                                    Folder::Account(i) => Some(live.accounts[i].id.as_str()),
-                                    Folder::Server(i) => Some(inbox.folders[i].0.as_str()),
-                                    _ => inbox.selected.map(|i| {
-                                        live.accounts[inbox.headers[i].account].id.as_str()
-                                    }),
-                                };
-                                live.actions.create_folder(owner);
-                            } else if ui.menu_item("新建标签或分组").clicked() {
-                                inbox.library.create_tags = true;
-                            } else if ui.menu_item("新建智能文件夹").clicked() {
-                                inbox.library.new_search();
-                            } else {
-                                return false;
-                            }
-                            true
-                        });
-                        if chosen == Some(true) {
-                            live.queue = None;
-                            self.local = None;
-                            ui.close_dialog("nav");
-                            ui.request_repaint();
-                        }
-                    }
                     ui.sidebar_label(zh::ACCOUNTS);
                     for (i, name) in inbox.labels.iter().enumerate() {
                         ui.sidebar_item(&mut current, Some(Folder::Account(i)), name)
                             .icon(I::Mail)
-                            .badge(inbox.unread[i]);
+                            .badge(count_label(inbox.unread[i]));
                         if let Some(live) = &mut self.live {
                             let profile = &mut live.accounts[i];
                             ui.row().w_fill().items_center().gap(3).children(|ui| {
@@ -351,6 +317,59 @@ impl Posta {
                     }
                 });
             });
+            rule(ui);
+            ui.row()
+                .w_fill()
+                .h(42)
+                .items_center()
+                .px(10)
+                .children(|ui| {
+                    if let Some(live) = &mut self.live {
+                        let action = crate::components::library::navigation_footer(ui);
+                        match action {
+                            Some(NavigationAction::Settings) => {
+                                self.preferences.open = true;
+                                ui.close_dialog("nav");
+                                return;
+                            }
+                            Some(NavigationAction::Folder) => {
+                                let owner = match inbox.folder {
+                                    Folder::Account(i) => Some(live.accounts[i].id.as_str()),
+                                    Folder::Server(i) => Some(inbox.folders[i].0.as_str()),
+                                    _ => inbox.selected.map(|i| {
+                                        live.accounts[inbox.headers[i].account].id.as_str()
+                                    }),
+                                };
+                                live.actions.create_folder(owner);
+                            }
+                            Some(NavigationAction::Tags) => inbox.library.create_tags = true,
+                            Some(NavigationAction::SmartFolder) => inbox.library.new_search(),
+                            None => return,
+                        }
+                        live.queue = None;
+                        self.local = None;
+                        ui.close_dialog("nav");
+                        ui.request_repaint();
+                    } else {
+                        if action(
+                            ui,
+                            if theme.is_dark() { I::Sun } else { I::Moon },
+                            zh::THEME,
+                        ) {
+                            self.settings.mode = if theme.is_dark() {
+                                Mode::Light
+                            } else {
+                                Mode::Dark
+                            };
+                            ui.set_appearance(self.settings.mode.appearance());
+                        }
+                        ui.spacer();
+                        if action(ui, I::Monitor, zh::FOLLOW_SYSTEM) {
+                            self.settings.mode = Mode::System;
+                            ui.set_appearance(self.settings.mode.appearance());
+                        }
+                    }
+                });
             if current != previous
                 && let Some(folder) = current
             {
@@ -377,47 +396,6 @@ impl Posta {
                 self.jump = Some(0);
                 ui.close_dialog("nav");
             }
-            ui.row()
-                .w_fill()
-                .h(48)
-                .items_center()
-                .px(12)
-                .gap(3)
-                .children(|ui| {
-                    if ui.button("设置").small().ghost().clicked() {
-                        self.preferences.open = true;
-                        ui.close_dialog("nav");
-                    }
-                    if action(ui, I::Bell, zh::NOTICE)
-                        && let Some(desktop) = &mut self.desktop
-                    {
-                        self.message = desktop.notify(ui.waker()).err();
-                    }
-                    if action(ui, I::PanelBottom, zh::HIDE) {
-                        if self.desktop.as_ref().is_some_and(|d| d.has_tray()) {
-                            ui.hide_window();
-                        } else {
-                            self.message = Some(zh::TRAY_FAILED);
-                        }
-                    }
-                    ui.spacer();
-                    if action(
-                        ui,
-                        if theme.is_dark() { I::Sun } else { I::Moon },
-                        zh::THEME,
-                    ) {
-                        self.settings.mode = if theme.is_dark() {
-                            Mode::Light
-                        } else {
-                            Mode::Dark
-                        };
-                        ui.set_appearance(self.settings.mode.appearance());
-                    }
-                    if action(ui, I::Monitor, zh::FOLLOW_SYSTEM) {
-                        self.settings.mode = Mode::System;
-                        ui.set_appearance(self.settings.mode.appearance());
-                    }
-                });
         });
     }
 
@@ -512,19 +490,14 @@ impl Posta {
                             .muted()
                             .tooltip(status);
                     }
-                    if action(
-                        ui,
-                        if self.incoming.is_some() {
-                            I::Pause
-                        } else {
-                            I::Refresh
-                        },
-                        if self.incoming.is_some() {
-                            zh::SYNCING
-                        } else {
-                            zh::SYNC
-                        },
-                    ) {
+                    let (icon, label) = if self.live.is_some() {
+                        (I::Refresh, zh::REFRESH)
+                    } else if self.incoming.is_some() {
+                        (I::Pause, zh::SYNCING)
+                    } else {
+                        (I::Refresh, zh::SYNC)
+                    };
+                    if action(ui, icon, label) {
                         self.toggle_sync(ui);
                     }
                     if action(ui, I::Minus, zh::MIN) {

@@ -2,7 +2,7 @@ use super::send_buffer::SendBuffer;
 use crate::{
     account::Account,
     outbox::{Error, Result, Store},
-    settings::Settings,
+    settings::{Mode, Settings},
     storage::Usage,
 };
 use cpui::{FileDialog, Side, Ui};
@@ -53,6 +53,7 @@ impl Preferences {
         accounts: &mut [Account],
         db: &Store,
         root: &Path,
+        desktop: Option<&mut crate::platform::Desktop>,
     ) -> Result<Option<(String, Usage)>> {
         if self.open {
             self.open = false;
@@ -89,6 +90,19 @@ impl Preferences {
             .title("设置")
             .children(|ui| {
                 ui.scroll().fill().gap(9).children(|ui| {
+                    ui.text(crate::zh::APPEARANCE).font_semibold();
+                    if ui
+                        .segmented(&mut settings.mode)
+                        .small()
+                        .w_fill()
+                        .children(|s| {
+                            s.item(Mode::Light, crate::zh::LIGHT);
+                            s.item(Mode::Dark, crate::zh::DARK);
+                            s.item(Mode::System, crate::zh::FOLLOW_SYSTEM);
+                        })
+                    {
+                        ui.set_appearance(settings.mode.appearance());
+                    }
                     ui.text("常规与通知").font_semibold();
                     ui.checkbox(&mut settings.to_tray, "关闭窗口时最小化到托盘");
                     ui.checkbox(&mut settings.autostart, "登录 Windows 时启动");
@@ -97,6 +111,21 @@ impl Preferences {
                     }
                     ui.checkbox(&mut settings.notify, "系统通知");
                     ui.checkbox(&mut settings.due_notify, "到期提醒通知");
+                    if let Some(desktop) = desktop {
+                        ui.row().w_fill().gap(8).children(|ui| {
+                            if ui.button(crate::zh::NOTICE).small().clicked() {
+                                self.message =
+                                    desktop.notify(ui.waker()).err().unwrap_or_default().into();
+                            }
+                            if ui.button(crate::zh::HIDE).small().clicked() {
+                                if desktop.has_tray() {
+                                    ui.hide_window();
+                                } else {
+                                    self.message = crate::zh::TRAY_FAILED.into();
+                                }
+                            }
+                        });
+                    }
                     ui.text("自动已读").font_semibold();
                     ui.segmented(&mut settings.auto_read)
                         .small()

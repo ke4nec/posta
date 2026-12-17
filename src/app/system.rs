@@ -19,6 +19,7 @@ impl Posta {
             &mut live.accounts,
             &live.store,
             &live.root,
+            self.desktop.as_mut(),
         ) {
             Ok(Some(remove)) => remove,
             Err(e) => {

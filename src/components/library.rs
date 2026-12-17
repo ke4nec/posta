@@ -12,6 +12,58 @@ use std::{
     time::Duration,
 };
 
+pub fn count_label(count: usize) -> String {
+    if count == 0 {
+        String::new()
+    } else {
+        count.to_string()
+    }
+}
+
+pub enum NavigationAction {
+    Settings,
+    Folder,
+    Tags,
+    SmartFolder,
+}
+
+pub fn navigation_footer(ui: &mut Ui<'_>) -> Option<NavigationAction> {
+    use cpui::IconName;
+    let mut theme = ui.theme();
+    theme.foreground = theme.muted_foreground;
+    ui.with_theme(theme, |ui| {
+        if ui
+            .button(crate::zh::SETTINGS)
+            .ghost()
+            .icon(IconName::Gear)
+            .clicked()
+        {
+            return Some(NavigationAction::Settings);
+        }
+        ui.spacer();
+        let trigger = ui
+            .button(crate::zh::CREATE)
+            .ghost()
+            .icon(IconName::Plus)
+            .icon_only()
+            .tooltip(crate::zh::CREATE_HINT)
+            .response();
+        ui.dropdown_menu(&trigger)
+            .children(|ui| {
+                if ui.menu_item(crate::zh::CREATE_FOLDER).clicked() {
+                    Some(NavigationAction::Folder)
+                } else if ui.menu_item(crate::zh::CREATE_TAG).clicked() {
+                    Some(NavigationAction::Tags)
+                } else if ui.menu_item(crate::zh::CREATE_SMART).clicked() {
+                    Some(NavigationAction::SmartFolder)
+                } else {
+                    None
+                }
+            })
+            .flatten()
+    })
+}
+
 #[derive(Default, PartialEq, Copy, Clone)]
 pub enum Folder {
     #[default]

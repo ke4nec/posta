@@ -660,6 +660,10 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     assert!(h.app.editor.is_none());
     h.app.settings.auto_read = 2;
+    assert!(h.find(Role::Button, "立即同步 · F5").is_some());
+    let settings = h.get(Role::Button, "设置").rect();
+    let create = h.get(Role::Button, "新建").rect();
+    assert!(create.y > 740. && (settings.y - create.y).abs() < 4.);
     h.click(Role::Button, "新建");
     h.settle();
     h.click(Role::MenuItem, "新建智能文件夹");
@@ -703,6 +707,13 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.click(Role::Button, "设置");
     h.settle();
     capture(&h, "preferences");
+    h.click(Role::RadioButton, "深色");
+    h.settle();
+    assert!(h.ctx.theme().is_dark());
+    capture(&h, "preferences-dark");
+    h.click(Role::RadioButton, "浅色");
+    h.settle();
+    assert!(!h.ctx.theme().is_dark());
     h.click(Role::Button, "完成设置");
     h.settle();
     h.click(Role::Button, "稍后提醒");
@@ -846,6 +857,12 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.click(Role::Button, zh::SHOW_NAV);
     h.settle();
     capture(&h, "navigation");
+    let settings = h.get(Role::Button, "设置").rect();
+    let create = h.get(Role::Button, "新建").rect();
+    assert!((settings.y - create.y).abs() < 4. && create.x > settings.x);
+    h.scroll_at((120., 380.), 0., -580.);
+    h.settle();
+    assert_eq!(h.get(Role::Button, "新建").rect().y, create.y);
     h.click(Role::Button, "新建");
     h.settle();
     h.click(Role::MenuItem, "新建标签或分组");
@@ -1597,6 +1614,8 @@ fn outbox_keeps_mixed_results_open_and_confirms_only_the_selected_address() {
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
+    assert!(h.get(Role::Link, "发件箱").node.aria_current().is_some());
+    assert!(h.get(Role::Link, "草稿箱").node.aria_current().is_none());
     assert!(h.find(Role::Label, "待处理 · 1 个任务").is_some());
     assert!(
         h.find(
