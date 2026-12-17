@@ -487,6 +487,7 @@ impl Posta {
 impl App for Posta {
     fn update(&mut self, app: &mut AppControl<'_>) {
         if app.windows().is_empty() {
+            self.center.clear_notices(self.desktop.as_ref());
             app.quit();
             return;
         }
@@ -517,7 +518,12 @@ impl App for Posta {
                         self.force_quit = true;
                         app.request_close(Window::MAIN);
                     }
-                    Activation::Reminder(token) => self.activate_reminder(&token),
+                    Activation::Reminder(token) => {
+                        if self.activate_reminder(&token) {
+                            app.show_window(Window::MAIN);
+                            app.focus_window(Window::MAIN);
+                        }
+                    }
                     Activation::NewMessage => self.compose(Editor::default()),
                     Activation::Compose {
                         to,

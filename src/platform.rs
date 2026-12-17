@@ -356,14 +356,16 @@ impl Desktop {
         }
         if let Some(notifications) = &self.notifications {
             for key in notifications.clicked() {
-                events.push(if key == "due" || key.starts_with("due/") {
-                    Activation::Reminder(key)
-                } else if key == "inbox" {
-                    Activation::Inbox
+                if key.starts_with("due/") {
+                    events.push(Activation::Reminder(key));
                 } else {
-                    Activation::Account(key)
-                });
-                focus = true;
+                    events.push(if key == "inbox" {
+                        Activation::Inbox
+                    } else {
+                        Activation::Account(key)
+                    });
+                    focus = true;
+                }
             }
         }
         if focus {

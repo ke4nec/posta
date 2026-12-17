@@ -30,10 +30,6 @@ impl Reminder {
     pub fn display(&self) -> String {
         display_time(self.instant, &Local)
     }
-
-    pub fn token(&self) -> String {
-        format!("due/{}/{}", self.key, self.due())
-    }
 }
 
 impl Store {

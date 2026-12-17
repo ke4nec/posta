@@ -356,11 +356,10 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     db.schedule(key, now - 60, now - 120).unwrap();
     drop(db);
     let mut db = Store::open(dir.path()).unwrap();
-    let due = db.claim_reminders(now).unwrap();
+    let mut h = open();
+    let (token, due) = due_notice(&mut h, &mut db, now);
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].key, key);
-    let token = due[0].token();
-    let mut h = open();
     let other = h.app.inbox.as_ref().unwrap().key().unwrap();
     assert_ne!(other, key);
     for (role, name) in [
@@ -415,7 +414,7 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     assert!(!actions.selecting && actions.keys.is_empty() && actions.anchor.is_none());
     assert!(db.claim_reminders(now).unwrap().is_empty());
     assert!(!db.reminders().unwrap()[0].done);
-    h.app.activate_reminder("due");
+    h.app.center.open = true;
     h.settle();
     assert!(h.find(Role::Label, "已到期").is_some());
     assert!(h.find(Role::Button, "设置提醒").is_none());
@@ -437,10 +436,8 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     h.settle();
     assert!(db.reminders().unwrap()[0].done);
     assert!(h.find(Role::Label, &label).is_none());
-    h.app.activate_reminder(&token);
+    assert!(!h.app.activate_reminder(&token));
     assert!(!h.app.center.open && h.app.center.due.is_empty());
-    h.app.activate_reminder("due");
-    assert!(!h.app.center.open);
     let records = db.index().unwrap();
     let original = records.iter().find(|r| r.key == key).unwrap();
     assert!(original.starred && original.reminder.is_none());
@@ -462,9 +459,9 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     db.schedule(other, now - 60, now - 120).unwrap();
     db.0.execute("INSERT INTO missing(message) VALUES(?1)", [other])
         .unwrap();
-    let missing = db.claim_reminders(now).unwrap().pop().unwrap();
-    assert!(missing.missing);
-    h.app.activate_reminder(&missing.token());
+    let (notice, missing) = due_notice(&mut h, &mut db, now);
+    assert!(missing[0].missing);
+    h.app.activate_reminder(&notice);
     h.settle();
     assert!(h.find(Role::Label, "原邮件待定位").is_some());
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(key));
@@ -844,6 +841,18 @@ fn inbox_notification_switches_account_without_losing_settings() {
     assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 2);
 }
 
+fn due_notice(
+    h: &mut Harness<Posta>,
+    db: &mut Store,
+    stamp: i64,
+) -> (String, Vec<crate::reminders::Reminder>) {
+    h.app
+        .center
+        .poll_due(db, stamp, true, None)
+        .unwrap()
+        .unwrap()
+}
+
 fn due_trip(width: u32) -> (tempfile::TempDir, Harness<Posta>, String) {
     let (dir, mut db) = mixed_mailbox_copies();
     db.0.execute(
@@ -853,9 +862,9 @@ fn due_trip(width: u32) -> (tempfile::TempDir, Harness<Posta>, String) {
     .unwrap();
     let now = crate::outbox::now();
     db.schedule(2, now - 60, now - 120).unwrap();
-    let token = db.claim_reminders(now).unwrap()[0].token();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(width);
+    let (token, _) = due_notice(&mut h, &mut db, now);
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     (dir, h, token)
@@ -868,7 +877,7 @@ fn reminder_editor_requires_confirmation_and_preserves_the_old_deadline() {
     let original = db.reminders().unwrap().pop().unwrap();
     h.resize(480, 600);
     h.ctx.set_themes(Palette::theme(true), Palette::theme(true));
-    h.app.activate_reminder("due");
+    h.app.center.open = true;
     h.settle();
     h.click(Role::Button, zh::SNOOZE);
     h.settle();
@@ -892,7 +901,7 @@ fn reminder_editor_requires_confirmation_and_preserves_the_old_deadline() {
     h.settle();
     assert!(!h.app.settings.to_tray && !h.app.settings.reminder_intro);
     assert_eq!(db.reminders().unwrap()[0].due(), original.due());
-    h.app.activate_reminder("due");
+    h.app.center.open = true;
     h.settle();
     h.click(Role::Button, zh::SNOOZE);
     h.settle();
@@ -920,7 +929,7 @@ fn notification_dismisses_search_and_previous_reminders_before_reading() {
     h.app.activate_inbox(Some("home"));
     h.settle();
     assert!(h.find(Role::Button, "全部账户").is_none());
-    h.app.activate_reminder("due");
+    h.app.center.open = true;
     h.settle();
     assert!(h.find(Role::Label, "已到期").is_some());
     h.app.activate_reminder(&token);
@@ -932,6 +941,103 @@ fn notification_dismisses_search_and_previous_reminders_before_reading() {
     });
     h.settle();
     assert!(h.find(Role::Label, "冬日徒步活动报名成功").is_some());
+}
+
+#[test]
+fn removing_an_account_keeps_the_other_accounts_notification_active() {
+    let (dir, mut h, home) = due_trip(480);
+    let mut db = Store::open(dir.path()).unwrap();
+    let stamp = crate::outbox::now();
+    db.schedule(1, stamp - 1, stamp - 10).unwrap();
+    let (work, _) = due_notice(&mut h, &mut db, stamp);
+    let live = h.app.live.as_ref().unwrap();
+    let profile = live.accounts.iter().find(|a| a.id == "work").unwrap();
+    db.remove_account(profile, &db.usage("work").unwrap())
+        .unwrap();
+    h.app.center.remove_account("work", None);
+    assert_eq!(h.app.center.due.len(), 1);
+    assert!(!h.app.activate_reminder(&work));
+    assert!(h.app.activate_reminder(&home));
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+}
+
+#[test]
+fn muted_notifications_leave_due_mail_available_after_two_restarts() {
+    let (dir, mut db) = mixed_mailbox_copies();
+    db.schedule(1, 100, 10).unwrap();
+    let mut center = crate::components::reminders::Center::default();
+    assert!(
+        center
+            .poll_due(&mut db, 120, false, None)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(center.due.len(), 1);
+    drop(db);
+    for stamp in [130, 140] {
+        let mut db = Store::open(dir.path()).unwrap();
+        let mut center = crate::components::reminders::Center::default();
+        assert!(
+            center
+                .poll_due(&mut db, stamp, true, None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(center.due[&1].due(), 100);
+    }
+}
+
+#[test]
+fn stale_notification_cannot_open_a_recreated_reminder_at_the_same_deadline() {
+    let (dir, mut h, old_token) = due_trip(480);
+    let mut db = Store::open(dir.path()).unwrap();
+    let deadline = db.reminders().unwrap()[0].due();
+    db.finish_reminder(2, false).unwrap();
+    db.schedule(2, deadline, deadline - 60).unwrap();
+    let (current, _) = due_notice(&mut h, &mut db, deadline);
+
+    assert!(!h.app.activate_reminder(&old_token));
+    assert!(!h.app.reading);
+    assert!(h.app.activate_reminder(&current));
+    assert!(h.app.reading);
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+}
+
+#[test]
+fn stale_group_notification_cannot_open_an_unrelated_batch() {
+    let (dir, mut db) = mixed_mailbox_copies();
+    let stamp = crate::outbox::now();
+    for key in [1, 2] {
+        db.schedule(key, stamp - 60, stamp - 120).unwrap();
+    }
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    let (first, due) = due_notice(&mut h, &mut db, stamp);
+    assert_eq!(due.len(), 2);
+    h.app
+        .preferences
+        .enter(h.app.inbox.as_ref().unwrap().library.criteria.sort);
+    h.settle();
+    assert!(h.app.activate_reminder(&first));
+    assert!(!h.app.preferences.open);
+    h.settle();
+    assert!(h.find(Role::Label, "已到期").is_some());
+    h.click(Role::Button, zh::CLOSE_REMINDERS);
+    h.settle();
+
+    for key in [1, 2] {
+        db.finish_reminder(key, true).unwrap();
+        db.schedule(key, stamp - 10, stamp - 30).unwrap();
+    }
+    let (next, due) = due_notice(&mut h, &mut db, stamp);
+    assert_eq!(due.len(), 2);
+    assert!(!h.app.activate_reminder(&first));
+    assert!(!h.app.center.open);
+    assert!(h.app.activate_reminder(&next));
+    h.settle();
+    assert!(h.find(Role::Label, "已到期").is_some());
 }
 
 #[test]
@@ -973,13 +1079,6 @@ fn reminder_notification_reveals_the_original_mail_and_preserves_input() {
     assert!(!h.app.preferences.open);
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
     assert!(h.find(Role::Label, "冬日徒步活动报名成功").is_some());
-    h.app
-        .preferences
-        .enter(h.app.inbox.as_ref().unwrap().library.criteria.sort);
-    h.settle();
-    h.app.activate_reminder("due");
-    h.settle();
-    assert!(h.find(Role::Label, "已到期").is_some());
 }
 
 #[test]

@@ -176,17 +176,6 @@ impl Posta {
         let Some(profile) = live.accounts.iter().find(|a| a.id == id) else {
             return;
         };
-        let tokens = match live.store.reminders() {
-            Ok(rows) => rows
-                .into_iter()
-                .filter(|r| r.account == id)
-                .map(|r| r.token())
-                .collect::<Vec<_>>(),
-            Err(e) => {
-                self.message = Some(e.message());
-                return;
-            }
-        };
         if let Err(e) = live.store.remove_account(profile, &usage) {
             self.preferences.open = true;
             self.preferences.message = e.message().into();
@@ -196,10 +185,6 @@ impl Posta {
         live.workers.remove(&id);
         if let Some(desktop) = &self.desktop {
             desktop.remove_toast(&id);
-            desktop.remove_toast("due");
-            for token in tokens {
-                desktop.remove_toast(&token);
-            }
         }
         live.accounts.retain(|p| p.id != id);
         if let Ok(profiles) = crate::account::Account::load(&live.store) {
@@ -210,7 +195,7 @@ impl Posta {
         live.queue = None;
         live.entries.clear();
         live.actions = Default::default();
-        self.center = Default::default();
+        self.center.remove_account(&id, self.desktop.as_ref());
         self.preferences = Default::default();
         self.contact_transfers = Default::default();
         self.local = None;
@@ -261,30 +246,29 @@ impl Posta {
         self.reveal_mail();
     }
 
-    pub(super) fn activate_reminder(&mut self, token: &str) {
+    pub(super) fn activate_reminder(&mut self, token: &str) -> bool {
         let Some(live) = &self.live else {
-            return;
+            return false;
         };
         if let Err(error) = self
             .center
             .refresh_due(&live.store, now(), self.desktop.as_ref())
         {
             self.message = Some(error.message());
-            return;
+            return false;
         }
-        if token != "due" {
-            let Some(reminder) = self.center.due.values().find(|r| r.token() == token) else {
-                return;
-            };
-            if !reminder.missing {
-                self.locate_mail(reminder.key);
-                return;
-            }
-        }
-        if !self.center.due.is_empty() {
+        let Some(members) = self.center.notice(token) else {
+            return false;
+        };
+        if let [(key, _)] = members
+            && !self.center.due[key].missing
+        {
+            self.locate_mail(*key);
+        } else {
             self.suspend_overlays();
             self.center.open = true;
         }
+        true
     }
 
     pub(super) fn locate_mail(&mut self, key: i64) {
@@ -351,9 +335,12 @@ impl Posta {
         let Some(live) = &mut self.live else {
             return Ok(());
         };
-        let due = live.store.claim_reminders(stamp)?;
-        self.center
-            .refresh_due(&live.store, stamp, self.desktop.as_ref())?;
+        let notice = self.center.poll_due(
+            &mut live.store,
+            stamp,
+            self.desktop.is_some() && self.settings.notify && self.settings.due_notify,
+            self.desktop.as_ref(),
+        )?;
         if let Some(desktop) = &mut self.desktop {
             desktop.status(crate::components::tray::TrayStatus {
                 unread: self
@@ -365,11 +352,11 @@ impl Posta {
                 contrast: self.visuals.contrast,
                 ..live.tray_status()
             });
-            if !due.is_empty() && self.settings.notify && self.settings.due_notify {
+            if let Some((token, due)) = notice {
                 let first = &due[0];
                 let account = live.accounts.iter().find(|a| a.id == first.account);
                 let label = account.map(|a| a.label.as_str()).unwrap_or("Posta");
-                let (token, title, body) = if due.len() == 1 {
+                let (title, body) = if due.len() == 1 {
                     let body = if first.missing {
                         "原邮件待定位".into()
                     } else if account.is_some_and(|a| a.preview) {
@@ -377,13 +364,9 @@ impl Posta {
                     } else {
                         "1 封邮件提醒到期".into()
                     };
-                    (first.token(), label, body)
+                    (label, body)
                 } else {
-                    (
-                        "due".to_owned(),
-                        "Posta",
-                        format!("{} 封邮件提醒到期", due.len()),
-                    )
+                    ("Posta", format!("{} 封邮件提醒到期", due.len()))
                 };
                 if desktop.toast(app.waker(), &token, title, &body).is_err() {
                     self.message = Some("系统通知不可用，请在提醒中查看");

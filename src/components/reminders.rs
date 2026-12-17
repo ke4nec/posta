@@ -271,41 +271,86 @@ pub struct Center {
     pub open: bool,
     pub focus: Option<i64>,
     pub due: std::collections::HashMap<i64, Reminder>,
+    // Windows queues clicks independently of removing a toast. Keep the exact
+    // deadlines for each notification until one of its members changes.
+    notices: std::collections::HashMap<String, Vec<(i64, i64)>>,
     filter: String,
     editor: Option<ReminderEditor>,
 }
 
 impl Center {
+    fn dismiss_notices(&mut self, desktop: Option<&Desktop>, changed: impl Fn(i64) -> bool) {
+        self.notices.retain(|token, members| {
+            let valid = members.iter().all(|&(key, due)| {
+                !changed(key)
+                    && self
+                        .due
+                        .get(&key)
+                        .is_some_and(|r| r.notified && r.due() == due)
+            });
+            if !valid && let Some(desktop) = desktop {
+                desktop.remove_toast(token);
+            }
+            valid
+        });
+    }
+
+    pub fn clear_notices(&mut self, desktop: Option<&Desktop>) {
+        self.dismiss_notices(desktop, |_| true);
+    }
+
+    pub fn remove_account(&mut self, account: &str, desktop: Option<&Desktop>) {
+        self.due.retain(|_, reminder| reminder.account != account);
+        self.dismiss_notices(desktop, |_| false);
+        self.open = false;
+        self.focus = None;
+        self.filter.clear();
+        self.editor = None;
+    }
+
+    pub fn notice(&self, token: &str) -> Option<&[(i64, i64)]> {
+        self.notices.get(token).map(Vec::as_slice)
+    }
+
+    pub fn poll_due(
+        &mut self,
+        store: &mut Store,
+        stamp: i64,
+        notify: bool,
+        desktop: Option<&Desktop>,
+    ) -> Result<Option<(String, Vec<Reminder>)>> {
+        let claimed = store.claim_reminders(stamp)?;
+        self.load_due(store, stamp)?;
+        // A cancelled reminder can be recreated with the same key and deadline.
+        let keys: std::collections::HashSet<_> = claimed.iter().map(|r| r.key).collect();
+        self.dismiss_notices(desktop, |key| keys.contains(&key));
+        if !notify || claimed.is_empty() {
+            return Ok(None);
+        }
+        let token = format!("due/{}", uuid::Uuid::new_v4());
+        let members = claimed.iter().map(|r| (r.key, r.due())).collect();
+        self.notices.insert(token.clone(), members);
+        Ok(Some((token, claimed)))
+    }
+
+    fn load_due(&mut self, store: &Store, stamp: i64) -> Result<()> {
+        self.due = store
+            .reminders()?
+            .into_iter()
+            .filter(|r| !r.done && !r.paused && r.due() <= stamp)
+            .map(|r| (r.key, r))
+            .collect();
+        Ok(())
+    }
+
     pub fn refresh_due(
         &mut self,
         store: &Store,
         stamp: i64,
         desktop: Option<&Desktop>,
     ) -> Result<()> {
-        let active = store
-            .reminders()?
-            .into_iter()
-            .filter(|r| !r.done && !r.paused && r.due() <= stamp)
-            .map(|r| (r.key, r))
-            .collect::<std::collections::HashMap<_, _>>();
-        if let Some(desktop) = desktop {
-            let mut stale = self
-                .due
-                .values()
-                .filter(|old| {
-                    active
-                        .get(&old.key)
-                        .is_none_or(|r| r.instant != old.instant)
-                })
-                .peekable();
-            if stale.peek().is_some() {
-                desktop.remove_toast("due");
-            }
-            for reminder in stale {
-                desktop.remove_toast(&reminder.token());
-            }
-        }
-        self.due = active;
+        self.load_due(store, stamp)?;
+        self.dismiss_notices(desktop, |_| false);
         Ok(())
     }
 
@@ -454,12 +499,7 @@ impl Center {
         }
         if let Some(key) = changed {
             ui.request_repaint();
-            if let Some(desktop) = desktop
-                && let Some(r) = reminders.iter().find(|r| r.key == key)
-            {
-                desktop.remove_toast(&r.token());
-                desktop.remove_toast("due");
-            }
+            self.dismiss_notices(desktop, |member| member == key);
         }
         Ok((changed.is_some(), jump))
     }
