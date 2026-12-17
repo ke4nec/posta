@@ -1498,6 +1498,37 @@ fn settings_navigation_preserves_view_and_account_preferences() {
         narrow.settle();
     }
     capture(&narrow, "settings-proxy-narrow");
+    narrow.click(Role::Button, zh::DEFAULT_APPS);
+    narrow.settle();
+    narrow.click(Role::Button, zh::MAILTO_PREVIEW);
+    narrow.settle();
+    assert!(narrow.find(Role::Label, zh::MAILTO_SAMPLE).is_some());
+    assert!(narrow.app.editor.is_none());
+    capture(&narrow, "associations-mailto");
+    narrow.click(Role::Button, zh::EML_PREVIEW);
+    narrow.settle();
+    assert!(narrow.find(Role::Label, zh::MAILTO_SAMPLE).is_none());
+    assert!(narrow.find(Role::Label, zh::EML_SAMPLE).is_some());
+    assert!(narrow.app.local.is_none());
+    let open = narrow.get(Role::Button, zh::OPEN_DEFAULT_APPS).rect();
+    assert!(
+        open.x >= 0. && open.x + open.w <= 480. && open.y + open.h <= 800.,
+        "{open:?}"
+    );
+    capture(&narrow, "associations-eml");
+    narrow.key(Key::Escape);
+    narrow.settle();
+    assert!(narrow.app.preferences.open);
+    assert!(narrow.find(Role::Button, zh::OPEN_DEFAULT_APPS).is_none());
+    assert_eq!(
+        narrow.get(Role::TextInput, zh::PROXY_PORT).node.value(),
+        Some("8080")
+    );
+    narrow.click(Role::Button, zh::DEFAULT_APPS);
+    narrow.settle();
+    assert!(narrow.find(Role::Label, zh::EML_SAMPLE).is_none());
+    narrow.click(Role::Button, zh::CANCEL);
+    narrow.settle();
     narrow.click(Role::Button, zh::RETURN_MAIL);
     narrow.settle();
     let saved = Account::load(&store).unwrap();

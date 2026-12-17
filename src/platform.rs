@@ -345,10 +345,18 @@ pub fn browse(url: &Url) -> Result<(), &'static str> {
     open_with_shell(&wide)
 }
 
+pub fn open_default_apps() -> Result<(), &'static str> {
+    let wide: Vec<_> = "ms-settings:defaultapps"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    open_with_shell(&wide).map_err(|_| zh::DEFAULT_APPS_FAILED)
+}
+
 fn open_with_shell(wide: &[u16]) -> Result<(), &'static str> {
     use std::ptr::null;
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    // Both callers supply a NUL-terminated UTF-16 buffer kept alive through ShellExecuteW.
+    // Callers keep their NUL-terminated UTF-16 buffer alive through ShellExecuteW.
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),

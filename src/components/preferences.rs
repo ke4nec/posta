@@ -173,6 +173,95 @@ fn privacy(ui: &mut Ui<'_>, settings: &mut Settings) {
     });
 }
 
+const ASSOCIATIONS: &str = "default-apps";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Association {
+    Mailto,
+    Eml,
+}
+
+#[derive(Default)]
+struct AssociationGuide {
+    example: Option<Association>,
+    error: Option<&'static str>,
+}
+
+impl AssociationGuide {
+    fn row(&mut self, ui: &mut Ui<'_>, item: Association) {
+        let (name, description, button, example) = match item {
+            Association::Mailto => (
+                "MAILTO",
+                zh::MAILTO_HELP,
+                zh::MAILTO_PREVIEW,
+                zh::MAILTO_SAMPLE,
+            ),
+            Association::Eml => (".eml", zh::EML_HELP, zh::EML_PREVIEW, zh::EML_SAMPLE),
+        };
+        let expanded = self.example == Some(item);
+        ui.row().w_fill().gap(10).items_center().children(|ui| {
+            ui.column().w_fill().gap(3).children(|ui| {
+                ui.text(name).font_semibold();
+                ui.text(description).text_sm().muted();
+            });
+            let label = if expanded {
+                zh::HIDE_EXAMPLE
+            } else {
+                zh::VIEW_EXAMPLE
+            };
+            if ui
+                .button(label)
+                .aria_label(if expanded { zh::HIDE_EXAMPLE } else { button })
+                .ghost()
+                .clicked()
+            {
+                self.example = (!expanded).then_some(item);
+                ui.request_repaint();
+            }
+        });
+        if expanded {
+            let tint = super::Palette::for_theme(ui.theme()).tint;
+            ui.column()
+                .w_fill()
+                .bg(tint)
+                .rounded(8)
+                .px(12)
+                .py(10)
+                .children(|ui| {
+                    ui.text(example).w_fill().text_sm();
+                });
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui<'_>) {
+        ui.dialog(ASSOCIATIONS)
+            .title(zh::DEFAULT_MAIL_APP)
+            .children(|ui| {
+                ui.column().w_fill().gap(12).children(|ui| {
+                    self.row(ui, Association::Mailto);
+                    rule(ui);
+                    self.row(ui, Association::Eml);
+                    ui.text(zh::ASSOCIATION_GUIDE).w_fill().muted();
+                    if let Some(error) = self.error {
+                        ui.alert(error).danger();
+                    }
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.spacer();
+                        if ui.button(zh::CANCEL).clicked() {
+                            ui.close_dialog(ASSOCIATIONS);
+                        }
+                        if ui.button(zh::OPEN_DEFAULT_APPS).primary().clicked() {
+                            match crate::platform::open_default_apps() {
+                                Ok(()) => ui.close_dialog(ASSOCIATIONS),
+                                Err(error) => self.error = Some(error),
+                            }
+                        }
+                    });
+                });
+            });
+    }
+}
+
 enum DataAction {
     Clean,
     Reindex,
@@ -200,6 +289,7 @@ pub struct Preferences {
     selected: String,
     buffer: Option<SendBuffer>,
     proxy: Option<ProxyEditor>,
+    associations: AssociationGuide,
     usage: Option<Usage>,
     pending: Option<(String, Usage)>,
     pub message: String,
@@ -526,9 +616,18 @@ impl Preferences {
         {
             action = Some(DataAction::Diagnostic);
         }
-        ui.text("安装后可在 Windows 默认应用中为 .eml 和 mailto 选择 Posta。")
-            .muted()
-            .text_sm();
+        group(ui, |ui| {
+            ui.row().w_fill().items_center().gap(12).children(|ui| {
+                ui.column().w_fill().gap(3).children(|ui| {
+                    ui.text(zh::ASSOCIATIONS).font_semibold();
+                    ui.text("mailto: · .eml").muted().text_sm();
+                });
+                if ui.button(zh::DEFAULT_APPS).clicked() {
+                    self.associations = AssociationGuide::default();
+                    ui.open_dialog(ASSOCIATIONS);
+                }
+            });
+        });
 
         action
     }
@@ -745,7 +844,9 @@ impl Preferences {
                     });
             });
         });
-        if !ui.is_dialog_open("remove-account")
+        if ui.is_dialog_open(ASSOCIATIONS) {
+            self.associations.show(ui);
+        } else if !ui.is_dialog_open("remove-account")
             && ui.input().preedit.is_empty()
             && ui.take_key(Key::Escape)
         {
