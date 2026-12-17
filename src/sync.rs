@@ -37,6 +37,7 @@ pub struct Record {
     pub time: String,
     pub unread: bool,
     pub starred: bool,
+    pub star_writable: bool,
     pub attachment: bool,
     pub pending: bool,
     pub restoring: bool,
@@ -165,19 +166,37 @@ impl Store {
     }
 
     pub fn index(&self) -> Result<Vec<Record>> {
-        let mut query=self.0.prepare("SELECT m.key,m.account,m.folder,m.sender,m.address,m.subject,m.preview,
+        let mut query = self.0.prepare(
+            "WITH folder_state AS MATERIALIZED (
+                SELECT f.account, f.name, f.validity,
+                    EXISTS(SELECT 1 FROM roles WHERE account=f.account AND name=f.name AND role='junk') AS junk,
+                    EXISTS(SELECT 1 FROM roles WHERE account=f.account AND name=f.name AND role='trash') AS trash,
+                    NOT EXISTS(SELECT 1 FROM rights WHERE account=f.account AND folder=f.name AND validity=f.validity AND kind IN ('all','star'))
+                    AND NOT EXISTS(SELECT 1 FROM roles WHERE account=f.account AND name=f.name AND role='drafts')
+                    AND NOT EXISTS(SELECT 1 FROM folder_ops WHERE account=f.account AND folder=f.name AND state!='failed') AS star_writable
+                FROM folders f
+            )
+            SELECT m.key,m.account,m.folder,m.sender,m.address,m.subject,m.preview,
             strftime('%H:%M',m.stamp,'unixepoch','localtime'),m.unread,m.starred,m.attachment,
             EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND phase NOT IN ('conflict','preview')),
-            EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='junk' AND r.name=m.folder),
-            EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='trash' AND r.name=m.folder),
+            f.junk, f.trash,
             (SELECT group_concat(tag) FROM tagged WHERE message=m.key),coalesce(p.value,0),strftime('%Y-%m-%d',m.stamp,'unixepoch','localtime'),
             s.recipients,s.cc,s.files,s.bytes,(m.body IS NOT NULL OR c.body_only IS 1),(SELECT due FROM reminders WHERE message=m.key AND done=0),
             (m.body IS NOT NULL OR c.body_only IS 0),
             CASE WHEN m.folder != 'INBOX' THEN EXISTS(
                 SELECT 1 FROM actions a WHERE a.message=m.key AND a.kind='move'
                 AND a.target='INBOX' AND a.phase IN ('ready','transferring','copied')
-            ) ELSE 0 END
-            FROM messages m LEFT JOIN partial_cache c ON c.message=m.key LEFT JOIN search_content s ON s.message=m.key LEFT JOIN priorities p ON p.message=m.key JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity WHERE NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key) AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped') ORDER BY stamp DESC,key DESC")?;
+            ) ELSE 0 END,
+            f.star_writable
+            FROM messages m
+            JOIN folder_state f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
+            LEFT JOIN partial_cache c ON c.message=m.key
+            LEFT JOIN search_content s ON s.message=m.key
+            LEFT JOIN priorities p ON p.message=m.key
+            WHERE NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key)
+              AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped')
+            ORDER BY stamp DESC,key DESC",
+        )?;
         Ok(query
             .query_map([], |row| {
                 Ok(Record {
@@ -191,6 +210,7 @@ impl Store {
                     time: row.get(7)?,
                     unread: row.get(8)?,
                     starred: row.get(9)?,
+                    star_writable: row.get(25)?,
                     attachment: row.get(10)?,
                     pending: row.get(11)?,
                     restoring: row.get(24)?,
@@ -343,8 +363,10 @@ impl Store {
         folder: &str,
         changed: &mut impl FnMut(SyncProgress) -> bool,
     ) -> Result<()> {
-        let selected = session.examine(folder).map_err(|_| Error::Rejected)?;
-        let validity = selected.uid_validity.ok_or(Error::Rejected)?;
+        // EXAMINE always opens read-only. SELECT reports actual rights, and HEADERS uses BODY.PEEK.
+        let selected = crate::organize::select_folder(session, folder)?;
+        let validity = selected.validity;
+        self.update_star_rights(&profile.id, folder, &selected)?;
         let (known, latest): (bool, u32) = self.0.query_row(
             "SELECT EXISTS(SELECT 1 FROM folders WHERE account=?1 AND name=?2 AND validity=?3),
                     coalesce(max(uid),0) FROM messages WHERE account=?1 AND folder=?2 AND validity=?3",

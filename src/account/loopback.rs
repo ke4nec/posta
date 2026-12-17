@@ -282,7 +282,7 @@ fn imap_id_before_login_and_chinese_folder_sync() {
         );
         for (expected, response) in [
             ("LOGIN ", ""),
-            ("EXAMINE ", "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n"),
+            ("SELECT ", "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n"),
             ("FETCH 1:*", headers.as_str()),
             ("UID SEARCH SINCE ", "* SEARCH 12\r\n"),
             (
@@ -290,7 +290,7 @@ fn imap_id_before_login_and_chinese_folder_sync() {
                 "* LIST () \"/\" \"INBOX\"\r\n* LIST () \"/\" \"&U,BTFw-\"\r\n",
             ),
             ("CAPABILITY", "* CAPABILITY IMAP4rev1 UIDPLUS\r\n"),
-            ("EXAMINE ", "* 0 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n"),
+            ("SELECT ", "* 0 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n"),
             ("LOGOUT", "* BYE closing\r\n"),
         ] {
             imap_reply(&mut stream, expected, response);
@@ -358,7 +358,7 @@ pub(crate) fn serve_inbox(
         imap_reply(&mut stream, "LOGIN ", "");
         imap_reply(
             &mut stream,
-            "EXAMINE ",
+            "SELECT ",
             &format!("* {total} EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n"),
         );
         let search = format!(
@@ -649,6 +649,112 @@ fn imap_idle_observes_exists_and_terminates_with_done() {
         .unwrap();
     assert_eq!(result, imap::extensions::idle::WaitOutcome::MailboxChanged);
     worker.join().unwrap();
+}
+
+#[test]
+fn star_permissions_are_rechecked_on_reconnect_without_affecting_pop() {
+    use crate::organize::Change;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("work@example.org");
+    account.id = "work".into();
+    store.0.execute_batch("
+        INSERT INTO folders VALUES('work','INBOX',9), ('local','INBOX',0);
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES(1,'work','INBOX',9,12,100,'A','a@example.org','same','',1,1,0),
+              (2,'local','INBOX',0,12,100,'A','a@example.org','same','',1,1,0);
+    ").unwrap();
+    store.priority(&[1, 2], 1).unwrap();
+    store.schedule(1, 300, 100).unwrap();
+    store.change(1, Change::Star(false)).unwrap();
+    store.change(2, Change::Star(false)).unwrap();
+    drop(store);
+    let mut store = Store::open(dir.path()).unwrap();
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    account.incoming = endpoint;
+    let worker = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+        imap_reply(&mut stream, "LOGIN ", "");
+        imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+        imap_reply(
+            &mut stream,
+            "SELECT ",
+            "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n* OK [PERMANENTFLAGS (\\Seen \\Flagged)] flags\r\n",
+        );
+        imap_reply(&mut stream, "UID SEARCH UID 12", "* SEARCH 12\r\n");
+        imap_reply(
+            &mut stream,
+            "UID STORE 12 -FLAGS (\\Flagged)",
+            "* 1 FETCH (UID 12 FLAGS ())\r\n",
+        );
+    });
+    store.replay(&account, "test").unwrap();
+    worker.join().unwrap();
+    let records = store.index().unwrap();
+    assert_eq!(records.len(), 2);
+    assert!(
+        records
+            .iter()
+            .all(|r| !r.starred && !r.pending && r.unread && r.priority == 1)
+    );
+    assert_eq!(
+        records.iter().find(|r| r.key == 1).unwrap().reminder,
+        Some(300)
+    );
+
+    for (mode, flags, writable) in [
+        ("READ-ONLY", Some("\\Seen \\Flagged"), false),
+        ("READ-WRITE", Some("\\Seen \\*"), false),
+        ("READ-WRITE", Some(""), false),
+        ("READ-WRITE", Some("\\Seen \\flagged"), true),
+        ("READ-ONLY", None, false),
+        ("READ-WRITE", None, true),
+    ] {
+        let (endpoint, server, acceptor) = fixture("localhost", false);
+        account.incoming = endpoint;
+        let worker = thread::spawn(move || {
+            let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+            stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+            imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+            imap_reply(&mut stream, "LOGIN ", "");
+            let (tag, _) = imap_request(&mut stream, "SELECT \"INBOX\"");
+            let permissions = flags
+                .map(|f| format!("* OK [PERMANENTFLAGS ({f})] flags\r\n"))
+                .unwrap_or_default();
+            write!(stream.get_mut(), "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n{permissions}{tag} OK [{mode}] done\r\n").unwrap();
+            imap_reply(&mut stream, "UID SEARCH ALL", "* SEARCH 12\r\n");
+            imap_reply(&mut stream, "UID SEARCH SINCE ", "* SEARCH 12\r\n");
+            imap_reply(&mut stream, "UID FETCH 12 ", &headers([12]));
+            imap_reply(&mut stream, "LIST ", "* LIST () \"/\" \"INBOX\"\r\n");
+            imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+            imap_reply(&mut stream, "LOGOUT", "* BYE closing\r\n");
+        });
+        store.sync(&account, "test", |_| true).unwrap();
+        worker.join().unwrap();
+        let records = store.index().unwrap();
+        let remote = records.iter().find(|r| r.key == 1).unwrap();
+        assert_eq!(remote.star_writable, writable, "{mode} {flags:?}");
+        assert!(remote.unread && !remote.starred && !remote.pending);
+        assert_eq!((remote.priority, remote.reminder), (1, Some(300)));
+        assert!(records.iter().find(|r| r.key == 2).unwrap().star_writable);
+        if !writable {
+            assert!(matches!(
+                store.change(1, Change::Star(true)),
+                Err(crate::outbox::Error::Rejected)
+            ));
+        }
+    }
+    store.change(1, Change::Star(true)).unwrap();
+    store.change(2, Change::Star(true)).unwrap();
+    assert!(
+        store
+            .index()
+            .unwrap()
+            .iter()
+            .all(|r| r.starred && r.pending == (r.key == 1))
+    );
 }
 
 #[test]

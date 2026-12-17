@@ -3,6 +3,7 @@ use crate::{
     organize::{Change, Location},
     outbox::{Error, Result, Store, now},
     sync::{Record, decode_folder},
+    zh,
 };
 use cpui::Ui;
 use std::{
@@ -267,7 +268,7 @@ impl Organizer {
         ui: &mut Ui<'_>,
         store: &mut Store,
         record: Option<&Record>,
-        visible: &[i64],
+        visible: &[&Record],
         rendered: bool,
         auto: &mut u8,
     ) -> Result<bool> {
@@ -396,12 +397,18 @@ impl Organizer {
         }
         if self.expanded {
             let mut accounts = HashSet::new();
+            let mut can_star = false;
+            let mut locked = false;
             if self.selecting {
-                for key in &self.keys {
-                    accounts.insert(store.locate(*key)?.account);
+                for r in visible.iter().filter(|r| self.keys.contains(&r.key)) {
+                    accounts.insert(&r.account);
+                    can_star |= r.star_writable;
+                    locked |= !r.star_writable;
                 }
             } else if let Some(r) = record {
-                accounts.insert(r.account.clone());
+                accounts.insert(&r.account);
+                can_star = r.star_writable;
+                locked = !r.star_writable;
             }
             let mut precise = !accounts.is_empty();
             for account in &accounts {
@@ -412,6 +419,16 @@ impl Organizer {
                     ui.text("跨账户选择仅支持移入各自的系统文件夹")
                         .text_sm()
                         .muted();
+                }
+                if locked {
+                    ui.text(if can_star {
+                        zh::STAR_SELECTION_LOCKED
+                    } else {
+                        zh::STAR_LOCKED
+                    })
+                    .text_sm()
+                    .muted()
+                    .w_fill();
                 }
                 if !accounts.is_empty() && !precise {
                     ui.text("服务器未提供精确清除能力，无法永久删除")
@@ -432,15 +449,17 @@ impl Organizer {
                         self.keys.clear();
                     }
                     if self.selecting && ui.button("全选").small().clicked() {
-                        self.keys.extend(visible);
+                        self.keys.extend(visible.iter().map(|r| r.key));
                     }
                     for (label, action) in [
                         ("已读", Change::Read(true)),
                         ("未读", Change::Read(false)),
-                        ("加星", Change::Star(true)),
-                        ("取消星标", Change::Star(false)),
+                        (zh::ADD_STAR, Change::Star(true)),
+                        (zh::REMOVE_STAR, Change::Star(false)),
                     ] {
-                        if ui.button(label).small().clicked() {
+                        let disabled =
+                            accounts.is_empty() || (!can_star && matches!(action, Change::Star(_)));
+                        if ui.button(label).small().disabled(disabled).clicked() {
                             change = Some(action);
                         }
                     }

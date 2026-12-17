@@ -1,5 +1,4 @@
 use super::{Artwork, Palette, account, transition};
-use crate::zh;
 use cpui::{IconName, Key, Response, Sizing, Ui, accesskit::Role};
 
 pub struct MailRow<'a> {
@@ -15,6 +14,7 @@ pub struct MailRow<'a> {
     pub selected: bool,
     pub unread: bool,
     pub starred: bool,
+    pub star_writable: bool,
     pub priority: i32,
     pub reminder: Option<i64>,
     pub pending: bool,
@@ -201,29 +201,12 @@ impl MailRow<'_> {
                                         .text_color(theme.muted_foreground);
                                 }
                                 if self.starred || self.selected || hit.hovered() || hit.focused() {
-                                    let name = if self.starred {
-                                        zh::REMOVE_STAR
-                                    } else {
-                                        zh::ADD_STAR
-                                    };
-                                    let star_theme = cpui::Theme {
-                                        foreground: if self.starred {
-                                            palette.star
-                                        } else {
-                                            theme.muted_foreground
-                                        },
-                                        control_height_sm: 18.0,
-                                        ..theme
-                                    };
-                                    toggled = ui.with_theme(star_theme, |ui| {
-                                        ui.button(name)
-                                            .icon(IconName::Star)
-                                            .icon_only()
-                                            .small()
-                                            .ghost()
-                                            .tooltip(name)
-                                            .clicked()
-                                    });
+                                    toggled = super::mail_actions::star_button(
+                                        ui,
+                                        self.starred,
+                                        self.star_writable,
+                                        true,
+                                    );
                                 }
                             });
                         if !self.compact {

@@ -776,6 +776,7 @@ impl Posta {
                         },
                         unread: h.unread,
                         starred: h.starred,
+                        star_writable: record.is_none_or(|r| r.star_writable),
                         compact: self.settings.compact,
                     };
                     let (hit, starred) = row_view.show(ui, &self.art);
@@ -848,7 +849,11 @@ impl Posta {
                     if ui.key_pressed_on(&hit, Key::Space)
                         && !self.live.as_ref().is_some_and(|l| l.actions.selecting)
                     {
-                        toggle = Some(id);
+                        if record.is_some_and(|r| !r.star_writable) {
+                            self.message = Some(zh::STAR_LOCKED);
+                        } else {
+                            toggle = Some(id);
+                        }
                     }
                 });
             if let Some(row) = move_to {

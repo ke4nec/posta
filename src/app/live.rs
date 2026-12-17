@@ -521,13 +521,13 @@ impl Posta {
             inbox
                 .visible
                 .iter()
-                .map(|i| inbox.records[inbox.headers[*i].sample].key)
+                .map(|i| &inbox.records[inbox.headers[*i].sample])
                 .collect()
         } else {
             Vec::new()
         };
         if live.actions.selecting {
-            let valid: std::collections::HashSet<_> = visible.iter().copied().collect();
+            let valid: std::collections::HashSet<_> = visible.iter().map(|r| r.key).collect();
             live.actions.keys.retain(|key| valid.contains(key));
         }
         let rendered = !self.preferences.open

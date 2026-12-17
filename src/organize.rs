@@ -50,45 +50,81 @@ fn capabilities(session: &mut Session) -> Result<Capabilities> {
     })
 }
 
-// SELECT may also report unsolicited flag changes for unrelated messages.
-fn select_source(session: &mut Session, job: &Job) -> Result<()> {
-    use imap_proto::{Response, ResponseCode};
-    if job.folder.contains(['\0', '\r', '\n']) {
+pub(crate) struct SelectedFolder {
+    pub validity: u32,
+    pub exists: u32,
+    read_only: bool,
+    permanent: Option<Vec<String>>,
+}
+
+impl SelectedFolder {
+    fn allows(&self, kind: &str) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let flag = match kind {
+            "read" => "\\Seen",
+            "star" => "\\Flagged",
+            "delete" => "\\Deleted",
+            _ => return true,
+        };
+        // RFC 3501 §6.3.1: omission permits all flags, an empty list permits none.
+        self.permanent
+            .as_ref()
+            .is_none_or(|flags| flags.iter().any(|item| item.eq_ignore_ascii_case(flag)))
+    }
+}
+
+pub(crate) fn select_folder(session: &mut Session, folder: &str) -> Result<SelectedFolder> {
+    use imap_proto::{MailboxDatum, Response, ResponseCode};
+    if folder.contains(['\0', '\r', '\n']) {
         return Err(Error::Invalid);
     }
-    let folder = job.folder.replace('\\', "\\\\").replace('"', "\\\"");
+    let folder = folder.replace('\\', "\\\\").replace('"', "\\\"");
     let (bytes, _) = session
         .run(format!("SELECT \"{folder}\""))
         .map_err(|_| Error::Network)?;
     let mut rest = bytes.as_slice();
     let mut validity = None;
+    let mut exists = None;
+    let mut read_only = false;
+    let mut permanent = None;
     while !rest.is_empty() {
         let (tail, response) =
             imap_proto::parser::parse_response(rest).map_err(|_| Error::Rejected)?;
         rest = tail;
         let code = match response {
             Response::Done { code, .. } | Response::Data { code, .. } => code,
+            Response::MailboxData(MailboxDatum::Exists(count)) => {
+                exists = Some(count);
+                continue;
+            }
             _ => continue,
         };
         match code {
             Some(ResponseCode::UidValidity(generation)) => validity = Some(generation),
-            Some(ResponseCode::ReadOnly) => return Err(Error::Rejected),
+            Some(ResponseCode::ReadOnly) => read_only = true,
             Some(ResponseCode::PermanentFlags(flags)) => {
-                let needed = match job.kind.as_str() {
-                    "read" => "\\Seen",
-                    "star" => "\\Flagged",
-                    "delete" => "\\Deleted",
-                    _ => continue,
-                };
-                if !flags.iter().any(|flag| flag.eq_ignore_ascii_case(needed)) {
-                    return Err(Error::Rejected);
-                }
+                permanent = Some(flags.into_iter().map(|flag| flag.to_string()).collect());
             }
             _ => {}
         }
     }
-    if validity != Some(job.validity) {
+    Ok(SelectedFolder {
+        validity: validity.filter(|id| *id != 0).ok_or(Error::Rejected)?,
+        exists: exists.ok_or(Error::Rejected)?,
+        read_only,
+        permanent,
+    })
+}
+
+fn select_source(session: &mut Session, job: &Job) -> Result<()> {
+    let selected = select_folder(session, &job.folder)?;
+    if selected.validity != job.validity {
         return Err(Error::Conflict);
+    }
+    if !selected.allows(&job.kind) {
+        return Err(Error::Rejected);
     }
     Ok(())
 }
@@ -168,6 +204,27 @@ impl Store {
             )
             .optional()?
             .ok_or(Error::Rejected)
+    }
+
+    pub(crate) fn update_star_rights(
+        &self,
+        account: &str,
+        folder: &str,
+        selected: &SelectedFolder,
+    ) -> Result<()> {
+        let scope = params![account, folder, selected.validity];
+        if selected.allows("star") {
+            self.0.execute(
+                "DELETE FROM rights WHERE account=?1 AND folder=?2 AND validity=?3 AND kind='star'",
+                scope,
+            )?;
+        } else {
+            self.0.execute(
+                "INSERT OR IGNORE INTO rights VALUES(?1,?2,?3,'star')",
+                scope,
+            )?;
+        }
+        Ok(())
     }
 
     pub fn reconcile_generation(&self, account: &str, folder: &str, validity: u32) -> Result<()> {

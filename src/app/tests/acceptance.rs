@@ -461,10 +461,9 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(key));
 }
 
-#[test]
-fn mixed_mailboxes_keep_distinct_tags_when_a_group_is_removed() {
+fn mixed_mailbox_copies() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
-    let mut db = Store::open(dir.path()).unwrap();
+    let db = Store::open(dir.path()).unwrap();
     for (id, pop) in [("work", false), ("home", true)] {
         let mut account = Account::preset(&format!("{id}@example.org"));
         account.id = id.into();
@@ -478,6 +477,84 @@ fn mixed_mailboxes_keep_distinct_tags_when_a_group_is_removed() {
         VALUES(1,'work','INBOX',1,10,unixepoch(),'测试','a@example.org','发票副本','',1,0,0),
               (2,'home','INBOX',0,10,unixepoch()-10,'测试','a@example.org','发票副本','',1,0,0);
     ").unwrap();
+    (dir, db)
+}
+
+#[test]
+fn star_controls_respect_read_only_mail_and_local_copies() {
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute("INSERT INTO rights VALUES('work','INBOX',1,'star')", [])
+        .unwrap();
+    db.0.execute(
+        "UPDATE messages SET subject='电子发票已开具',sender='云行出行',address='bill@trip.example',body=?1",
+        [include_bytes!("../../../assets/mail/invoice.eml").as_slice()],
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.settings.auto_read = 255;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
+    h.settle();
+    let locked: Vec<_> = h
+        .all(Role::Button)
+        .into_iter()
+        .filter(|b| b.name() == Some(zh::STAR_LOCKED))
+        .collect();
+    assert_eq!(locked.len(), 2);
+    assert!(locked.iter().all(|b| b.node.is_disabled()));
+    h.click_at((351., 177.));
+    h.settle();
+    h.key(Key::Space);
+    h.settle();
+    assert!(!db.index().unwrap()[0].starred);
+    assert_eq!(h.app.message, Some(zh::STAR_LOCKED));
+    h.app.message = None;
+    h.settle();
+    h.secondary_click_at((351., 177.));
+    h.settle();
+    capture(&h, "star-readonly");
+    assert!(h.get(Role::MenuItem, zh::STAR_LOCKED).node.is_disabled());
+    h.key(Key::Escape);
+    h.settle();
+    let click = |h: &mut Harness<Posta>, name: &str| {
+        h.click(Role::Button, name);
+        h.settle();
+    };
+    click(&mut h, "列表操作");
+    h.click(Role::MenuItem, "移动与批量操作");
+    h.settle();
+    let batch_star = |h: &Harness<Posta>| {
+        let y = h.get(Role::Button, zh::REMOVE_STAR).center().1;
+        h.all(Role::Button)
+            .into_iter()
+            .find(|b| b.name() == Some(zh::ADD_STAR) && (b.center().1 - y).abs() < 5.)
+            .unwrap()
+    };
+    assert!(batch_star(&h).node.is_disabled());
+    click(&mut h, "多选");
+    click(&mut h, "全选");
+    capture(&h, "star-mixed");
+    assert!(h.find(Role::Label, zh::STAR_SELECTION_LOCKED).is_some());
+    let button = batch_star(&h);
+    assert!(!button.node.is_disabled());
+    h.click_at(button.center());
+    h.settle();
+    let summary = &h.app.live.as_ref().unwrap().actions.summary;
+    assert!(
+        summary.contains("已受理 1 封，失败 0 封") && summary.contains("已受理 0 封，失败 1 封"),
+        "{summary}"
+    );
+    let records = db.index().unwrap();
+    assert!(!records[0].starred && !records[0].pending);
+    assert!(records[1].starred && !records[1].pending);
+    assert!(records.iter().all(|r| r.unread));
+}
+
+#[test]
+fn mixed_mailboxes_keep_distinct_tags_when_a_group_is_removed() {
+    let (dir, mut db) = mixed_mailbox_copies();
     let finance = db.group(None, "财务").unwrap();
     let invoice = db.tag(None, "发票", finance, 0).unwrap();
     let personal = db.tag(None, "发票", 0, 1).unwrap();
