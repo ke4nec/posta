@@ -1,7 +1,7 @@
 use super::mail_actions::MailAction;
 use crate::{
-    organize::{Change, Location},
-    outbox::{Error, Result, Store, now},
+    organize::{Change, Location, TrashBatch},
+    outbox::{Error, Result, Store, millis},
     sync::{Record, decode_folder},
     zh,
 };
@@ -232,7 +232,7 @@ pub struct Organizer {
     pub selecting: bool,
     pub panel_open: bool,
     pub keys: HashSet<i64>,
-    pub undo_until: i64,
+    undo_batches: Vec<TrashBatch>,
     pub issues: Vec<(i64, String, String)>,
     pub expanded: bool,
     pub anchor: Option<i64>,
@@ -250,6 +250,12 @@ pub struct Organizer {
 }
 
 impl Organizer {
+    pub fn expire_trash(&mut self, stamp: i64) -> bool {
+        let before = self.undo_batches.len();
+        self.undo_batches.retain(|batch| batch.due() > stamp);
+        self.undo_batches.len() != before
+    }
+
     pub fn start_selection(&mut self) {
         self.expanded = false;
         self.selecting = true;
@@ -531,7 +537,7 @@ impl Organizer {
         self.editing_folder = false;
         if self.expanded
             || self.folder_panel
-            || self.undo_until > now()
+            || !self.undo_batches.is_empty()
             || !self.issues.is_empty()
             || !self.summary.is_empty()
         {
@@ -549,7 +555,11 @@ impl Organizer {
                     if self.folder_panel && ui.button("收起文件夹").small().ghost().clicked() {
                         self.folder_panel = false;
                     }
-                    if self.undo_until > now() && ui.button("撤销移至回收站").small().clicked()
+                    if self
+                        .undo_batches
+                        .last()
+                        .is_some_and(|batch| millis() < batch.deadline_ms)
+                        && ui.button("撤销移至回收站").small().clicked()
                     {
                         undo = true;
                     }
@@ -658,9 +668,10 @@ impl Organizer {
             store.resolve(id, copy)?;
             changed = true;
         }
-        if undo {
-            store.undo_trash()?;
-            self.undo_until = 0;
+        if undo && let Some(batch) = self.undo_batches.last() {
+            let removed = store.undo_trash(batch)?;
+            self.summary = zh::trash_undone(removed, batch.len());
+            self.undo_batches.pop();
             changed = true;
         }
         if change.is_none() && role.is_none() && !delete && self.confirm.is_empty() {
@@ -730,15 +741,25 @@ impl Organizer {
         if matches!(change, Some(Change::Read(_))) {
             self.since = None;
         }
-        if matches!(change, Some(Change::Trash)) {
-            self.undo_until = now() + 8;
-        }
         let mut counts = std::collections::BTreeMap::<String, (usize, usize)>::new();
         let profiles = crate::account::Account::load(store)?;
-        let mut missing = false;
+        let trash = if matches!(change, Some(Change::Trash)) {
+            Some(store.trash_batch(&targets)?)
+        } else {
+            None
+        };
+        let mut missing = trash.as_ref().is_some_and(|batch| batch.missing_mapping);
         for (key, location) in targets {
             let account = &location.account;
             let count = counts.entry(account.clone()).or_default();
+            if let Some(batch) = &trash {
+                if batch.contains(key) {
+                    count.0 += 1;
+                } else {
+                    count.1 += 1;
+                }
+                continue;
+            }
             let action = if delete {
                 Change::Delete(location)
             } else if let Some(role) = role {
@@ -753,18 +774,16 @@ impl Organizer {
             } else {
                 change.clone().ok_or(Error::Invalid)?
             };
-            if matches!(action, Change::Trash)
-                && store.role(&store.locate(key)?.account, "trash").is_err()
-            {
-                missing = true;
-                count.1 += 1;
-                continue;
-            }
             if store.change(key, action).is_ok() {
                 count.0 += 1;
             } else {
                 count.1 += 1;
             }
+        }
+        if let Some(batch) = trash
+            && batch.len() > 0
+        {
+            self.undo_batches.push(batch);
         }
         let automatic = action.is_none()
             && !self.expanded

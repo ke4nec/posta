@@ -23,6 +23,27 @@ pub struct Location {
     pub uid: u32,
 }
 
+pub struct TrashBatch {
+    pub deadline_ms: i64,
+    pub missing_mapping: bool,
+    operations: std::collections::HashMap<i64, i64>,
+}
+
+impl TrashBatch {
+    pub fn contains(&self, key: i64) -> bool {
+        self.operations.contains_key(&key)
+    }
+
+    pub fn len(&self) -> usize {
+        self.operations.len()
+    }
+
+    pub fn due(&self) -> i64 {
+        // The durable queue stores seconds. Never let a worker start inside the undo window.
+        (self.deadline_ms + 999) / 1000
+    }
+}
+
 struct Job {
     id: i64,
     key: i64,
@@ -394,12 +415,60 @@ impl Store {
         Ok(count > 0)
     }
 
-    pub fn undo_trash(&self) -> Result<()> {
-        self.0.execute(
-            "DELETE FROM actions WHERE phase='ready' AND due>?1 AND kind='move'",
-            [now()],
-        )?;
-        Ok(())
+    pub fn trash_batch(&mut self, targets: &[(i64, Location)]) -> Result<TrashBatch> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut batch = TrashBatch {
+            deadline_ms: 0,
+            missing_mapping: false,
+            operations: std::collections::HashMap::with_capacity(targets.len()),
+        };
+        for (key, location) in targets {
+            match Self::change_in(&tx, *key, Change::Trash) {
+                Ok(()) => {
+                    batch.operations.insert(*key, tx.last_insert_rowid());
+                }
+                Err(Error::Rejected) => {
+                    batch.missing_mapping |= !tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM roles WHERE account=?1 AND role='trash')",
+                        [&location.account],
+                        |row| row.get::<_, bool>(0),
+                    )?;
+                }
+                Err(Error::Conflict) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if !batch.operations.is_empty() {
+            batch.deadline_ms = crate::outbox::millis() + 8000;
+            let mut defer = tx.prepare("UPDATE actions SET due=?1 WHERE id=?2")?;
+            for id in batch.operations.values() {
+                defer.execute(params![batch.due(), id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(batch)
+    }
+
+    pub fn undo_trash(&mut self, batch: &TrashBatch) -> Result<usize> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if crate::outbox::millis() >= batch.deadline_ms {
+            return Ok(0);
+        }
+        let mut removed = 0;
+        {
+            let mut cancel = tx.prepare(
+                "DELETE FROM actions WHERE id=?1 AND message=?2 AND due=?3 AND kind='move' AND phase='ready'"
+            )?;
+            for (key, id) in &batch.operations {
+                removed += cancel.execute(params![id, key, batch.due()])?;
+            }
+        }
+        tx.commit()?;
+        Ok(removed)
     }
 
     pub fn issues(&self) -> Result<Vec<(i64, String, String)>> {
@@ -677,16 +746,48 @@ mod tests {
             INSERT INTO roles VALUES('a','trash','Trash');
             INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
             VALUES('a','INBOX',0,4,0,'A','','same','',1,0,0);").unwrap();
-        db.change(1, Change::Trash).unwrap();
-        db.undo_trash().unwrap();
+        let location = db.locate(1).unwrap();
+        let batch = db.trash_batch(&[(1, location.clone())]).unwrap();
+        assert_eq!(db.undo_trash(&batch).unwrap(), 1);
+        assert_eq!(db.undo_trash(&batch).unwrap(), 0);
         assert!(db.job_list("a").unwrap().is_empty());
         assert_eq!(db.locate(1).unwrap().folder, "INBOX");
-        db.change(1, Change::Trash).unwrap();
+        db.trash_batch(&[(1, location)]).unwrap();
         db.0.execute("UPDATE actions SET due=0", []).unwrap();
         assert!(db.local_trash().unwrap());
         assert_eq!(db.locate(1).unwrap().folder, "Trash");
         assert!(db.job_list("a").unwrap().is_empty());
     }
+    #[test]
+    fn trash_batch_excludes_refused_moves_and_never_retracts_expired_or_changed_actions() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Store::open(root.path()).unwrap();
+        db.0.execute_batch("
+            INSERT INTO folders VALUES ('a','INBOX',1),('a','Trash',1),('b','INBOX',0);
+            INSERT INTO roles VALUES ('a','trash','Trash');
+            INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+            VALUES (1,'a','INBOX',1,1,0,'A','','first','',1,0,0),
+                   (2,'b','INBOX',0,1,0,'B','','unmapped','',1,0,0),
+                   (3,'a','INBOX',1,3,0,'A','','other','',1,0,0);
+        ").unwrap();
+        let targets = [1, 2, 3].map(|key| (key, db.locate(key).unwrap()));
+        let mut batch = db.trash_batch(&targets).unwrap();
+        assert!(batch.missing_mapping);
+        assert_eq!(batch.len(), 2);
+        assert!(!batch.contains(2));
+        assert!(db.job_list("a").unwrap().is_empty());
+        db.0.execute("UPDATE actions SET phase='conflict' WHERE message=3", [])
+            .unwrap();
+        assert_eq!(db.undo_trash(&batch).unwrap(), 1);
+        assert_eq!(db.issues().unwrap().len(), 1);
+        batch = db.trash_batch(&targets[..1]).unwrap();
+        batch.deadline_ms = crate::outbox::millis() - 1_000;
+        db.0.execute("UPDATE actions SET due=?1 WHERE message=1", [batch.due()])
+            .unwrap();
+        assert_eq!(db.undo_trash(&batch).unwrap(), 0);
+        assert_eq!(db.job_list("a").unwrap().len(), 1);
+    }
+
     #[test]
     fn reapplying_a_conflict_commits_the_selected_mail_and_queue_together() {
         let root = tempfile::tempdir().unwrap();

@@ -290,8 +290,7 @@ impl Live {
         self.next_check = stamp + 1;
         reload |= self.store.local_trash()?;
         self.actions.issues = self.store.issues()?;
-        if self.actions.undo_until != 0 && stamp >= self.actions.undo_until {
-            self.actions.undo_until = 0;
+        if self.actions.expire_trash(stamp) {
             self.refresh();
         }
         self.entries = self.store.entries()?;

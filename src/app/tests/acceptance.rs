@@ -481,6 +481,52 @@ fn mixed_mailbox_copies() -> (tempfile::TempDir, Store) {
 }
 
 #[test]
+fn undo_trash_only_cancels_the_last_accepted_batch() {
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute_batch(
+        "
+        INSERT INTO folders VALUES ('work','Trash',1),('home','Trash',0);
+        INSERT INTO roles VALUES ('work','trash','Trash'),('home','trash','Trash');
+    ",
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.settings.auto_read = 255;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    let pending = || {
+        db.0.prepare("SELECT message FROM actions WHERE kind='move' ORDER BY message")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    for key in [1, 2] {
+        h.app.live.as_mut().unwrap().actions.request =
+            Some((key, crate::components::mail_actions::MailAction::Trash));
+        h.settle();
+    }
+    assert_eq!(pending(), [1, 2]);
+    capture(&h, "trash-undo");
+    h.click(Role::Button, "撤销移至回收站");
+    h.settle();
+    assert_eq!(pending(), [1], "undo also cancelled the earlier batch");
+    h.click(Role::Button, "撤销移至回收站");
+    h.settle();
+    assert!(pending().is_empty());
+    db.0.execute("INSERT INTO rights VALUES ('work','INBOX',1,'move')", [])
+        .unwrap();
+    h.app.live.as_mut().unwrap().actions.request =
+        Some((1, crate::components::mail_actions::MailAction::Trash));
+    h.settle();
+    assert!(h.find(Role::Button, "撤销移至回收站").is_none());
+    assert!(pending().is_empty());
+}
+
+#[test]
 fn opening_a_local_mail_supersedes_narrow_batch_actions() {
     let (dir, _db) = mixed_mailbox_copies();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
