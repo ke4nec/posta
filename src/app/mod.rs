@@ -602,6 +602,11 @@ impl App for Posta {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        // CPUI would blur the focused field or submit a form before the IME finishes.
+        if !ui.input().preedit.is_empty() {
+            ui.take_key(Key::Escape);
+            ui.take_key(Key::Enter);
+        }
         if std::mem::take(&mut self.dismiss_mail_panels) {
             for &panel in MAIL_PANELS {
                 if ui.is_dialog_open(panel) {

@@ -424,12 +424,8 @@ impl Editor {
             .input()
             .shortcuts
             .contains(&cpui::Shortcut::command(Key::Enter));
-        let enter = self.editing && (composing || command_enter) && ui.take_key(Key::Enter);
-        let send_key = active && command_enter && enter;
-        if self.editing && composing {
-            // CPUI normally blurs a text field on Escape. The IME owns it while composing.
-            ui.take_key(Key::Escape);
-        }
+        let enter = self.editing && command_enter && ui.take_key(Key::Enter);
+        let send_key = active && enter;
         self.editing = false;
         if !composing
             && !self.collapsed

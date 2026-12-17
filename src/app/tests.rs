@@ -447,6 +447,48 @@ fn header_details_close_before_leaving_the_message() {
 }
 
 #[test]
+fn composition_cancellation_keeps_search_and_find_ready_for_typing() {
+    for width in [480, 1280] {
+        let mut h = window(width);
+        h.settle();
+        h.shortcut(Shortcut::command('k'));
+        h.settle();
+        h.compose("qi");
+        h.key(Key::Escape);
+        h.compose("");
+        h.settle();
+        assert_eq!(h.focused().unwrap().name(), Some(zh::SEARCH));
+        h.type_text("骑行");
+        h.settle();
+        assert_eq!(h.app.inbox.as_ref().unwrap().query, "骑行");
+
+        let row = h
+            .all(Role::ListBoxOption)
+            .into_iter()
+            .find(|row| row.name().is_some_and(|n| n.contains("骑行路线")))
+            .unwrap();
+        h.click_at(row.center());
+        h.settle();
+        h.shortcut(Shortcut::command('f'));
+        h.settle();
+        h.type_text("东");
+        h.compose("men");
+        h.key(Key::Escape);
+        h.compose("");
+        h.settle();
+        assert_eq!(h.focused().unwrap().name(), Some(zh::FIND));
+        h.type_text("门");
+        h.settle();
+        assert!(h.find(Role::Label, "1 / 1").is_some());
+        assert_eq!(h.get(Role::TextInput, zh::FIND).node.value(), Some("东门"));
+        h.key(Key::Escape);
+        h.settle();
+        assert!(h.find(Role::TextInput, zh::FIND).is_none());
+        assert_eq!(h.app.inbox.as_ref().unwrap().query, "骑行");
+    }
+}
+
+#[test]
 fn reader_find_tracks_keyboard_direction_composition_and_focus() {
     let mut h = window(1280);
     h.settle();
