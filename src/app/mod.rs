@@ -27,6 +27,20 @@ use crate::{
 use cpui::{App, AppControl, FontSpec, Key, Options, Shortcut, Ui, Window};
 use inbox::{Header, Inbox};
 
+const MAIL_PANELS: &[&str] = &[
+    "nav",
+    "advanced",
+    "tags",
+    "drop-tag",
+    "drop-group",
+    "contact-files",
+    "choose-contact",
+    "reminders",
+    "delete-mail",
+    "clear-folder",
+    "wrap",
+];
+
 pub fn options() -> Options {
     let mut options = Options::new(zh::APP_TITLE)
         .size(1280, 800)
@@ -87,6 +101,7 @@ pub struct Posta {
     focus_row: Option<usize>,
     top: (usize, f32),
     restore_list: bool,
+    dismiss_mail_panels: bool,
     center: crate::components::reminders::Center,
     force_quit: bool,
     hide: bool,
@@ -127,6 +142,7 @@ impl Default for Posta {
             focus_row: None,
             top: (0, 0.0),
             restore_list: false,
+            dismiss_mail_panels: false,
             center: Default::default(),
             force_quit: false,
             hide: false,
@@ -159,6 +175,28 @@ impl Posta {
         app
     }
 
+    fn suspend_overlays(&mut self) {
+        self.preferences.suspend();
+        self.dismiss_mail_panels = true;
+        self.center.open = false;
+        self.center.focus = None;
+        if let Some(editor) = &mut self.editor {
+            editor.collapsed = true;
+        }
+    }
+
+    fn reveal_mail(&mut self) {
+        self.suspend_overlays();
+        self.loading = None;
+        self.focus_search = false;
+        self.focus_row = None;
+        self.restore_list = false;
+        if let Some(live) = &mut self.live {
+            live.queue = None;
+            live.actions.clear_selection();
+        }
+    }
+
     fn open_sent(&mut self, account: String, wire: &[u8]) {
         let letter = match mail::parse(wire) {
             Ok(letter) => letter,
@@ -167,17 +205,13 @@ impl Posta {
                 return;
             }
         };
-        self.loading = None;
+        self.reveal_mail();
         self.reader = Reader::new(&self.settings);
         self.local = Some(LocalMail {
             letter,
             sent_account: Some(account),
         });
         self.reading = true;
-        if let Some(live) = &mut self.live {
-            live.queue = None;
-            live.actions.clear_selection();
-        }
     }
 
     fn load(&mut self, path: PathBuf) {
@@ -313,14 +347,7 @@ impl Posta {
                     self.reader = Reader::new(&self.settings);
                     match result {
                         Ok(letter) => {
-                            self.preferences.suspend();
-                            if let Some(live) = &mut self.live {
-                                live.queue = None;
-                                live.actions.clear_selection();
-                            }
-                            if let Some(editor) = &mut self.editor {
-                                editor.collapsed = true;
-                            }
+                            self.reveal_mail();
                             self.local = Some(LocalMail::file(letter));
                         }
                         Err(e) => {
@@ -355,21 +382,8 @@ impl Posta {
             && !self.reader.editing_find()
             && self.editor.as_ref().is_none_or(|editor| editor.collapsed)
             && self.live.as_ref().is_none_or(|l| !l.actions.editing_folder)
-            && ![
-                "nav",
-                "advanced",
-                "tags",
-                "drop-tag",
-                "remove-account",
-                "contact-files",
-                "choose-contact",
-                "reminders",
-                "delete-mail",
-                "clear-folder",
-                "wrap",
-            ]
-            .iter()
-            .any(|name| ui.is_dialog_open(*name))
+            && !ui.is_dialog_open("remove-account")
+            && !MAIL_PANELS.iter().any(|name| ui.is_dialog_open(*name))
             && !self
                 .inbox
                 .as_ref()
@@ -478,21 +492,8 @@ impl App for Posta {
             for event in desktop.poll(app) {
                 match event {
                     Activation::Open(path) => self.load(path),
-                    Activation::Inbox => self.back(),
-                    Activation::Account(id) => {
-                        self.back();
-                        if let (Some(live), Some(inbox)) = (&mut self.live, &mut self.inbox)
-                            && let Some(index) = live.accounts.iter().position(|a| a.id == id)
-                        {
-                            live.queue = None;
-                            inbox.folder = inbox::Folder::Account(index);
-                            inbox.filter = Default::default();
-                            inbox.library.reset();
-                            inbox.query.clear();
-                            inbox.refresh();
-                            self.jump = Some(0);
-                        }
-                    }
+                    Activation::Inbox => self.activate_inbox(None),
+                    Activation::Account(id) => self.activate_inbox(Some(&id)),
                     Activation::Sync => {
                         if let Some(l) = &mut self.live {
                             l.refresh();
@@ -596,6 +597,17 @@ impl App for Posta {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if std::mem::take(&mut self.dismiss_mail_panels) {
+            for &panel in MAIL_PANELS {
+                if ui.is_dialog_open(panel) {
+                    ui.close_dialog(panel);
+                }
+            }
+            if let Some(inbox) = &mut self.inbox {
+                inbox.library.tags_open = false;
+                inbox.library.files_open = false;
+            }
+        }
         if self.desktop.is_some()
             && self
                 .visual_check

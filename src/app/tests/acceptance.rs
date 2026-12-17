@@ -558,6 +558,156 @@ fn undo_trash_only_cancels_the_last_accepted_batch() {
 }
 
 #[test]
+fn inbox_notification_switches_account_without_losing_settings() {
+    use crate::components::queue::{Folder, Queue};
+
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute(
+        "UPDATE messages SET body=?1 WHERE key=2",
+        [include_bytes!("../../../assets/mail/ride.eml").as_slice()],
+    )
+    .unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    let mut inbox = live.inbox().unwrap();
+    inbox.query = "其他主题".into();
+    inbox.refresh();
+    live.queue = Some(Queue::new(Folder::Outbox));
+    live.actions.selecting = true;
+    live.actions.keys.insert(1);
+    h.app.preferences.enter(inbox.library.criteria.sort);
+    h.app.inbox = Some(inbox);
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Link, zh::NETWORK_DATA);
+    h.settle();
+    h.click(Role::ComboBox, zh::CONNECTION_MODE);
+    h.settle();
+    h.click(Role::ListBoxOption, zh::PROXY_HTTP);
+    h.settle();
+    h.click(Role::TextInput, zh::PROXY_PORT);
+    h.type_text("8080");
+    h.settle();
+
+    h.app.activate_inbox(Some("removed"));
+    assert!(h.app.preferences.open);
+    assert!(h.app.live.as_ref().unwrap().queue.is_some());
+    assert_eq!(h.app.inbox.as_ref().unwrap().query, "其他主题");
+    h.app.activate_inbox(Some("home"));
+    wait_until(&mut h, |app| {
+        let live = app.live.as_ref().unwrap();
+        live.loaded == Some(2) && live.body.is_some()
+    });
+    h.settle();
+    assert!(h.find(Role::Label, "周六的骑行路线").is_some());
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 1);
+    let live = h.app.live.as_ref().unwrap();
+    assert!(live.queue.is_none() && !live.actions.selecting);
+    assert!(live.actions.keys.is_empty());
+    h.app
+        .preferences
+        .enter(h.app.inbox.as_ref().unwrap().library.criteria.sort);
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, zh::PROXY_PORT).node.value(),
+        Some("8080")
+    );
+    h.app.activate_inbox(None);
+    h.settle();
+    assert!(!h.app.preferences.open);
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 2);
+}
+
+fn due_trip(width: u32) -> (tempfile::TempDir, Harness<Posta>, String) {
+    let (dir, mut db) = mixed_mailbox_copies();
+    db.0.execute(
+        "UPDATE messages SET body=?1 WHERE key=2",
+        [include_bytes!("../../../assets/mail/trip.eml").as_slice()],
+    )
+    .unwrap();
+    let now = crate::outbox::now();
+    db.schedule(2, now - 60, now - 120).unwrap();
+    let token = db.claim_reminders(now).unwrap()[0].token();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(width);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    (dir, h, token)
+}
+
+#[test]
+fn notification_dismisses_search_and_previous_reminders_before_reading() {
+    let (_dir, mut h, token) = due_trip(1280);
+    h.settle();
+    h.click(Role::Button, "高级搜索");
+    h.settle();
+    assert!(h.find(Role::Button, "全部账户").is_some());
+    h.app.activate_inbox(Some("home"));
+    h.settle();
+    assert!(h.find(Role::Button, "全部账户").is_none());
+    h.app.activate_reminder("due");
+    h.settle();
+    assert!(h.find(Role::Label, "已到期").is_some());
+    h.app.activate_reminder(&token);
+    h.settle();
+    assert!(h.find(Role::Button, "关闭提醒").is_none());
+    wait_until(&mut h, |app| {
+        let live = app.live.as_ref().unwrap();
+        live.loaded == Some(2) && live.body.is_some()
+    });
+    h.settle();
+    assert!(h.find(Role::Label, "冬日徒步活动报名成功").is_some());
+}
+
+#[test]
+fn reminder_notification_reveals_the_original_mail_and_preserves_input() {
+    use crate::components::queue::{Folder, Queue};
+
+    let (_dir, mut h, token) = due_trip(480);
+    let live = h.app.live.as_mut().unwrap();
+    let mut draft = Editor::default();
+    draft.bind(&live.accounts[0]);
+    draft.body = "保留输入的正文".into();
+    h.app.editor = Some(draft);
+    live.queue = Some(Queue::new(Folder::Outbox));
+    h.settle();
+    h.app.activate_reminder("expired");
+    assert!(!h.app.editor.as_ref().unwrap().collapsed);
+    assert!(h.app.live.as_ref().unwrap().queue.is_some());
+    h.app.activate_reminder(&token);
+    h.settle();
+    assert!(h.app.editor.as_ref().unwrap().collapsed);
+    assert_eq!(h.app.editor.as_ref().unwrap().body, "保留输入的正文");
+    wait_until(&mut h, |app| {
+        let live = app.live.as_ref().unwrap();
+        live.loaded == Some(2) && live.body.is_some()
+    });
+    h.settle();
+    assert!(h.find(Role::Label, "冬日徒步活动报名成功").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!h.app.reading);
+    h.app
+        .preferences
+        .enter(h.app.inbox.as_ref().unwrap().library.criteria.sort);
+    h.settle();
+    h.app.activate_reminder("expired");
+    assert!(h.app.preferences.open);
+    h.app.activate_reminder(&token);
+    h.settle();
+    assert!(!h.app.preferences.open);
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    assert!(h.find(Role::Label, "冬日徒步活动报名成功").is_some());
+    h.app
+        .preferences
+        .enter(h.app.inbox.as_ref().unwrap().library.criteria.sort);
+    h.settle();
+    h.app.activate_reminder("due");
+    h.settle();
+    assert!(h.find(Role::Label, "已到期").is_some());
+}
+
+#[test]
 fn external_eml_opens_above_settings_and_the_outbox_without_losing_a_draft() {
     use crate::components::queue::{Folder, Queue};
 

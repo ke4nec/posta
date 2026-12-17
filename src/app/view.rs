@@ -438,15 +438,7 @@ impl Posta {
             if current != previous
                 && let Some(folder) = current
             {
-                inbox.folder = folder;
-                inbox.library.reset();
-                inbox.query.clear();
-                if let Some(live) = &self.live {
-                    inbox.library.criteria.sort = live
-                        .store
-                        .view_sort(&inbox.view_id(&live.accounts))
-                        .unwrap_or_default();
-                }
+                inbox.enter_folder(folder, self.live.as_ref());
                 if let Some(live) = &mut self.live {
                     live.queue = None;
                     live.actions.clear_selection();

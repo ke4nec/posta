@@ -1,4 +1,4 @@
-use super::{Inbox, Posta, live::Live};
+use super::{Inbox, Posta, inbox::Folder, live::Live};
 use crate::{
     components::{preferences::PreferencesAction, reader::Reader},
     outbox::{Result, now},
@@ -6,6 +6,18 @@ use crate::{
 use cpui::{AppControl, Ui, Window};
 
 impl Inbox {
+    pub(super) fn enter_folder(&mut self, folder: Folder, live: Option<&Live>) {
+        self.folder = folder;
+        self.library.reset();
+        self.query.clear();
+        if let Some(live) = live {
+            self.library.criteria.sort = live
+                .store
+                .view_sort(&self.view_id(&live.accounts))
+                .unwrap_or_default();
+        }
+    }
+
     pub(super) fn change_sort(&mut self, live: &Live, mode: i32) -> Result<()> {
         if !self.library.active() || self.library.smart.is_some() {
             live.store.0.execute(
@@ -217,6 +229,38 @@ impl Posta {
         }
     }
 
+    pub(super) fn activate_inbox(&mut self, account: Option<&str>) {
+        let folder = if let Some(id) = account {
+            let Some(live) = &self.live else {
+                return;
+            };
+            let Some(index) = live.accounts.iter().position(|profile| profile.id == id) else {
+                return;
+            };
+            Folder::Account(index)
+        } else {
+            Folder::Inbox
+        };
+        self.show_folder(folder, None);
+    }
+
+    fn show_folder(&mut self, folder: Folder, selected: Option<usize>) {
+        let Some(inbox) = &mut self.inbox else {
+            return;
+        };
+        inbox.enter_folder(folder, self.live.as_ref());
+        inbox.filter = Default::default();
+        inbox.selected = selected;
+        inbox.refresh();
+        self.jump = inbox
+            .selected
+            .and_then(|id| inbox.visible.iter().position(|row| *row == id));
+        self.reading = selected.is_some();
+        self.local = None;
+        self.reader = Reader::new(&self.settings);
+        self.reveal_mail();
+    }
+
     pub(super) fn activate_reminder(&mut self, token: &str) {
         let Some(live) = &self.live else {
             return;
@@ -228,19 +272,23 @@ impl Posta {
             self.message = Some(error.message());
             return;
         }
-        if token == "due" && !self.center.due.is_empty() {
-            self.center.open = true;
-        } else if let Some(reminder) = self.center.due.values().find(|r| r.token() == token) {
-            if reminder.missing {
-                self.center.open = true;
-            } else {
+        if token != "due" {
+            let Some(reminder) = self.center.due.values().find(|r| r.token() == token) else {
+                return;
+            };
+            if !reminder.missing {
                 self.locate_mail(reminder.key);
+                return;
             }
+        }
+        if !self.center.due.is_empty() {
+            self.suspend_overlays();
+            self.center.open = true;
         }
     }
 
     pub(super) fn locate_mail(&mut self, key: i64) {
-        let (Some(live), Some(inbox)) = (&mut self.live, &mut self.inbox) else {
+        let (Some(live), Some(inbox)) = (&self.live, &self.inbox) else {
             return;
         };
         if key < 0 {
@@ -259,7 +307,7 @@ impl Posta {
             return;
         };
         let record = &inbox.records[inbox.headers[i].sample];
-        let Some(folder) = super::inbox::Folder::resolve(
+        let Some(folder) = Folder::resolve(
             &live.accounts,
             &inbox.folders,
             &record.account,
@@ -268,19 +316,7 @@ impl Posta {
             self.message = Some("原邮件待定位");
             return;
         };
-        live.queue = None;
-        live.actions.clear_selection();
-        self.loading = None;
-        self.local = None;
-        inbox.library.reset();
-        inbox.query.clear();
-        inbox.filter = Default::default();
-        inbox.folder = folder;
-        inbox.selected = Some(i);
-        inbox.refresh();
-        self.jump = inbox.visible.iter().position(|v| *v == i);
-        self.reading = true;
-        self.reader = Reader::new(&self.settings);
+        self.show_folder(folder, Some(i));
     }
 
     pub(super) fn system_tick(&mut self, app: &mut AppControl<'_>) -> Result<()> {
