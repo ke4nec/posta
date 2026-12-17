@@ -661,6 +661,16 @@ impl App for Posta {
         }
         if self.inbox.is_some() {
             self.layout(ui);
+            if let Some(live) = &mut self.live {
+                match live.actions.trash_notice(ui, &mut live.store) {
+                    Ok(true) => {
+                        live.reload = true;
+                        live.refresh();
+                    }
+                    Ok(false) => {}
+                    Err(error) => self.message = Some(error.message()),
+                }
+            }
             if self.desktop.is_some() {
                 self.settings.nav = self.nav;
                 self.settings.list = self.list;

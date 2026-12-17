@@ -510,11 +510,19 @@ fn undo_trash_only_cancels_the_last_accepted_batch() {
         h.settle();
     }
     assert_eq!(pending(), [1, 2]);
+    let undo = h.get(Role::Button, zh::UNDO_TRASH_LABEL);
+    assert!(undo.center().1 > 710.);
     capture(&h, "trash-undo");
-    h.click(Role::Button, "撤销移至回收站");
+    h.click_at(undo.center());
     h.settle();
     assert_eq!(pending(), [1], "undo also cancelled the earlier batch");
-    h.click(Role::Button, "撤销移至回收站");
+    h.resize(480, 600);
+    h.ctx.set_themes(Palette::theme(true), Palette::theme(true));
+    h.settle();
+    let undo = h.get(Role::Button, zh::UNDO_TRASH_LABEL);
+    assert!(undo.center().1 > 520.);
+    capture(&h, "trash-undo-dark");
+    h.click_at(undo.center());
     h.settle();
     assert!(pending().is_empty());
     db.0.execute("INSERT INTO rights VALUES ('work','INBOX',1,'move')", [])
@@ -522,8 +530,31 @@ fn undo_trash_only_cancels_the_last_accepted_batch() {
     h.app.live.as_mut().unwrap().actions.request =
         Some((1, crate::components::mail_actions::MailAction::Trash));
     h.settle();
-    assert!(h.find(Role::Button, "撤销移至回收站").is_none());
+    assert!(h.find(Role::Button, zh::UNDO_TRASH_LABEL).is_none());
     assert!(pending().is_empty());
+    h.app.live.as_mut().unwrap().actions.request =
+        Some((2, crate::components::mail_actions::MailAction::Trash));
+    h.settle();
+    h.click(Role::Button, zh::DISMISS_TRASH);
+    h.settle();
+    assert!(h.find(Role::Button, zh::UNDO_TRASH_LABEL).is_none());
+    assert_eq!(pending(), [2]);
+    db.0.execute("DELETE FROM rights WHERE account='work'", [])
+        .unwrap();
+    h.app.live.as_mut().unwrap().actions.request =
+        Some((1, crate::components::mail_actions::MailAction::Trash));
+    h.settle();
+    h.click(Role::Button, zh::UNDO_TRASH_LABEL);
+    h.settle();
+    assert_eq!(pending(), [2]);
+    assert!(
+        h.find(Role::Button, zh::UNDO_TRASH_LABEL).is_none(),
+        "dismissed notice came back"
+    );
+    db.0.execute("UPDATE actions SET due=0 WHERE message=2", [])
+        .unwrap();
+    assert!(h.app.live.as_mut().unwrap().store.local_trash().unwrap());
+    assert_eq!(db.locate(2).unwrap().folder, "Trash");
 }
 
 #[test]

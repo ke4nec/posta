@@ -298,6 +298,14 @@ pub const REMOTE_AUTO: &str =
     "普通邮件会自动加载远程图片，发件人可能据此获知阅读时间。垃圾邮件始终拦截。";
 pub const JUNK_BLOCKED: &str = "垃圾邮件 · 已强制拦截远程内容";
 pub const NOT_JUNK: &str = "非垃圾邮件";
+pub const UNDO_TRASH: &str = "撤销";
+pub const UNDO_TRASH_LABEL: &str = "撤销移至回收站";
+pub const DISMISS_TRASH: &str = "关闭提示";
+
+pub fn trash_countdown(count: usize, seconds: i64) -> String {
+    format!("{count} 封移至回收站 · {seconds} 秒")
+}
+
 pub fn trash_undone(removed: usize, total: usize) -> String {
     if removed == total {
         format!("已撤销 {removed} 封邮件的回收站操作")

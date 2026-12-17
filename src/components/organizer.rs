@@ -5,7 +5,7 @@ use crate::{
     sync::{Record, decode_folder},
     zh,
 };
-use cpui::Ui;
+use cpui::{Color, Place, Ui};
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
@@ -227,12 +227,97 @@ impl Selection<'_> {
     }
 }
 
+enum NoticeAction {
+    Undo,
+    Dismiss,
+}
+
+fn undo_notice(ui: &mut Ui<'_>, count: usize, seconds: i64, shown: f32) -> Option<NoticeAction> {
+    let (width, height) = ui.window_size();
+    let narrow = width < 760.;
+    let extra_digits = count.ilog10() as f32;
+    let preferred = if narrow {
+        274. + extra_digits * 8.
+    } else {
+        304. + extra_digits * 9.
+    };
+    let w = (width * 0.95).min(preferred);
+    let h = if narrow { 42. } else { 46. };
+    let mut theme = ui.theme();
+    let contrast = theme.muted_foreground == theme.foreground;
+    let dark = theme.is_dark();
+    let mut background = theme.surface;
+    let mut border = theme.foreground;
+    let mut link = theme.foreground;
+    if !contrast {
+        background = Color::hex(if dark { 0x38383a } else { 0x303032 });
+        border = Color::hex(0x525255);
+        theme.foreground = Color::hex(0xffffff);
+        theme.secondary = Color::hex(0x464649);
+        link = Color::hex(0x9acbff);
+    }
+    ui.with_theme(theme, |ui| {
+        ui.overlay(Place::At(
+            (width - w) / 2.,
+            height - h - 26. + (1. - shown) * 6.,
+        ))
+        .size(w, h)
+        .opacity(shown)
+        .bg(background)
+        .rounded(10)
+        .when(dark || contrast, |bar| bar.border(1, border))
+        .shadow_lg()
+        .children(|ui| {
+            ui.row()
+                .fill()
+                .items_center()
+                .px(if narrow { 8 } else { 15 })
+                .gap(6)
+                .children(|ui| {
+                    ui.icon(cpui::IconName::Check).size(17);
+                    ui.text(zh::trash_countdown(count, seconds))
+                        .text_size(if narrow { 12 } else { 14 })
+                        .w_fill()
+                        .truncate();
+                    let mut action_theme = theme;
+                    action_theme.foreground = link;
+                    if ui.with_theme(action_theme, |ui| {
+                        ui.button(zh::UNDO_TRASH)
+                            .aria_label(zh::UNDO_TRASH_LABEL)
+                            .small()
+                            .ghost()
+                            .clicked()
+                    }) {
+                        return Some(NoticeAction::Undo);
+                    }
+                    if ui
+                        .button(zh::DISMISS_TRASH)
+                        .icon(cpui::IconName::Close)
+                        .icon_only()
+                        .small()
+                        .ghost()
+                        .tooltip(zh::DISMISS_TRASH)
+                        .clicked()
+                    {
+                        return Some(NoticeAction::Dismiss);
+                    }
+                    None
+                })
+        })
+    })
+}
+
+struct TrashNotice {
+    batch: TrashBatch,
+    dismissed: bool,
+}
+
 #[derive(Default)]
 pub struct Organizer {
     pub selecting: bool,
     pub panel_open: bool,
     pub keys: HashSet<i64>,
-    undo_batches: Vec<TrashBatch>,
+    trash_notices: Vec<TrashNotice>,
     pub issues: Vec<(i64, String, String)>,
     pub expanded: bool,
     pub anchor: Option<i64>,
@@ -250,10 +335,49 @@ pub struct Organizer {
 }
 
 impl Organizer {
+    pub fn trash_notice(&mut self, ui: &mut Ui<'_>, store: &mut Store) -> Result<bool> {
+        let stamp = millis();
+        let notice = self
+            .trash_notices
+            .last_mut()
+            .filter(|notice| !notice.dismissed && notice.batch.deadline_ms > stamp);
+        let shown = ui.animate_with(
+            "trash-notice",
+            if notice.is_some() { 1. } else { 0. },
+            super::transition(),
+        );
+        let Some(notice) = notice else {
+            return Ok(false);
+        };
+        let batch = &notice.batch;
+        let remaining = batch.deadline_ms - stamp;
+        let seconds = (remaining + 999) / 1000;
+        ui.request_repaint_after(Duration::from_millis(((remaining - 1) % 1000 + 1) as u64));
+        let event = ui.key(("trash", batch.deadline_ms), |ui| {
+            undo_notice(ui, batch.len(), seconds, shown)
+        });
+        match event {
+            Some(NoticeAction::Undo) => {
+                let removed = store.undo_trash(batch)?;
+                self.summary = zh::trash_undone(removed, batch.len());
+                self.trash_notices.pop();
+                ui.request_repaint();
+                Ok(true)
+            }
+            Some(NoticeAction::Dismiss) => {
+                notice.dismissed = true;
+                ui.request_repaint();
+                Ok(false)
+            }
+            None => Ok(false),
+        }
+    }
+
     pub fn expire_trash(&mut self, stamp: i64) -> bool {
-        let before = self.undo_batches.len();
-        self.undo_batches.retain(|batch| batch.due() > stamp);
-        self.undo_batches.len() != before
+        let before = self.trash_notices.len();
+        self.trash_notices
+            .retain(|notice| notice.batch.due() > stamp);
+        self.trash_notices.len() != before
     }
 
     pub fn start_selection(&mut self) {
@@ -508,7 +632,6 @@ impl Organizer {
         let request = self.request.take();
         let mut action = request.map(|(_, action)| action);
         let mut delete = false;
-        let mut undo = false;
         let mut resolve = None;
         let mut redo = None;
         let key = record.map(|r| r.key);
@@ -535,11 +658,7 @@ impl Organizer {
             }
         }
         self.editing_folder = false;
-        if self.expanded
-            || self.folder_panel
-            || !self.undo_batches.is_empty()
-            || !self.issues.is_empty()
-            || !self.summary.is_empty()
+        if self.expanded || self.folder_panel || !self.issues.is_empty() || !self.summary.is_empty()
         {
             ui.row()
                 .w_fill()
@@ -554,14 +673,6 @@ impl Organizer {
                     }
                     if self.folder_panel && ui.button("收起文件夹").small().ghost().clicked() {
                         self.folder_panel = false;
-                    }
-                    if self
-                        .undo_batches
-                        .last()
-                        .is_some_and(|batch| millis() < batch.deadline_ms)
-                        && ui.button("撤销移至回收站").small().clicked()
-                    {
-                        undo = true;
                     }
                     if !self.issues.is_empty()
                         && ui
@@ -666,12 +777,6 @@ impl Organizer {
         }
         if let Some((id, copy)) = resolve {
             store.resolve(id, copy)?;
-            changed = true;
-        }
-        if undo && let Some(batch) = self.undo_batches.last() {
-            let removed = store.undo_trash(batch)?;
-            self.summary = zh::trash_undone(removed, batch.len());
-            self.undo_batches.pop();
             changed = true;
         }
         if change.is_none() && role.is_none() && !delete && self.confirm.is_empty() {
@@ -780,10 +885,15 @@ impl Organizer {
                 count.1 += 1;
             }
         }
+        let show_trash_only =
+            trash.is_some() && counts.len() == 1 && counts.values().all(|(_, failed)| *failed == 0);
         if let Some(batch) = trash
             && batch.len() > 0
         {
-            self.undo_batches.push(batch);
+            self.trash_notices.push(TrashNotice {
+                batch,
+                dismissed: false,
+            });
         }
         let automatic = action.is_none()
             && !self.expanded
@@ -801,7 +911,7 @@ impl Organizer {
             })
             .collect::<Vec<_>>()
             .join(" · ");
-        if automatic {
+        if automatic || show_trash_only {
             self.summary.clear();
         }
         if missing {
