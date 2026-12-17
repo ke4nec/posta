@@ -5,6 +5,7 @@ pub const READ_FAILED: &str = "读取邮件失败，请检查文件是否可用�
 pub const ATTACHMENT: &str = "附件";
 pub const UNTITLED: &str = "无主题";
 pub const APP: &str = "Posta";
+pub const SETUP_BUSY: &str = "正在安装或卸载 Posta，请在操作完成后重新打开。";
 pub const OPEN: &str = "打开 Posta";
 pub const QUIT: &str = "退出 Posta";
 pub const HIDE: &str = "最小化到托盘";

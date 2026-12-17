@@ -204,6 +204,38 @@ internal static class Setup
     }
 #endif
 
+    // Keep the handle alive across the confirmation and any cleanup subprocess.
+    static System.Threading.Mutex ReserveSession()
+    {
+        bool created;
+        var session = new System.Threading.Mutex(true, @"Local\Posta.Desktop", out created);
+        if (created) return session;
+        session.Dispose();
+        throw new IOException("请先彻底退出 Posta，并等待其他安装或卸载操作完成。");
+    }
+
+    static bool ChangeInstallation()
+    {
+        CheckPath(Path.Combine(Local, "Programs"));
+        CheckPath(Install);
+        CheckPath(App);
+        CheckPath(Uninstaller);
+        CheckPath(Shortcut);
+        var registered = Read(Product, "InstallLocation");
+        if (!String.Equals(registered, Install, StringComparison.OrdinalIgnoreCase)
+            && (registered != null || File.Exists(App) || File.Exists(Uninstaller)))
+            throw new IOException("安装位置存在其他程序，请核对 " + Install);
+        if (Process.GetProcessesByName("posta").Length != 0) throw new IOException("请先彻底退出 Posta。");
+#if REMOVE
+        return Remove();
+#else
+        if (MessageBox.Show("为当前用户安装 Posta？\n" + Install + "\n将添加开始菜单快捷方式和邮件关联选项。", "安装 Posta",
+            MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return false;
+        InstallFiles();
+        return true;
+#endif
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -220,22 +252,20 @@ internal static class Setup
 #endif
             if (args.Length != 0) return 2;
             if (String.IsNullOrEmpty(Local) || !Path.IsPathRooted(Local)) return 1;
-            CheckPath(Path.Combine(Local, "Programs"));
-            CheckPath(Install);
-            CheckPath(App);
-            CheckPath(Uninstaller);
-            CheckPath(Shortcut);
-            var registered = Read(Product, "InstallLocation");
-            if (!String.Equals(registered, Install, StringComparison.OrdinalIgnoreCase)
-                && (registered != null || File.Exists(App) || File.Exists(Uninstaller)))
-                throw new IOException("安装位置存在其他程序，请核对 " + Install);
-            if (Process.GetProcessesByName("posta").Length != 0) throw new IOException("请先彻底退出 Posta。");
+            using (var session = ReserveSession())
+            {
+                try
+                {
+                    if (!ChangeInstallation()) return 0;
+                }
+                finally
+                {
+                    session.ReleaseMutex();
+                }
+            }
 #if REMOVE
-            if (Remove()) MessageBox.Show("已卸载 Posta。", "Posta");
+            MessageBox.Show("已卸载 Posta。", "Posta");
 #else
-            if (MessageBox.Show("为当前用户安装 Posta？\n" + Install + "\n将添加开始菜单快捷方式和邮件关联选项。", "安装 Posta",
-                MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 0;
-            InstallFiles();
             MessageBox.Show("安装完成。可在 Windows 默认应用中选择邮件关联。", "Posta");
 #endif
             return 0;

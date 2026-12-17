@@ -32,6 +32,7 @@ use cpui::{AppControl, Bitmap, Waker, Window};
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use cpui_notify::{Notification, Notifications};
 use std::ffi::OsString;
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::path::PathBuf;
 use url::Url;
 
@@ -176,15 +177,69 @@ fn activation(arg: OsString) -> Option<Activation> {
         .then_some(Activation::Open(path))
 }
 
+// Setup.cs can create the mutex only while no desktop process holds a handle.
+// Only setup retains ownership. App launches share handles so CPUI can forward
+// to the primary, but must detect maintenance before connecting to the pipe.
+fn reserve_session(id: &str) -> std::io::Result<Option<OwnedHandle>> {
+    use windows_sys::Win32::{
+        Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
+    };
+
+    let name: Vec<u16> = format!("Local\\{id}\0").encode_utf16().collect();
+    // SAFETY: the name is terminated, and default security requires no attributes.
+    let raw = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    if raw.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: this process owns the returned handle even when opening an existing mutex.
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    // Allow concurrent launches to finish their brief ownership checks.
+    // SAFETY: handle keeps the mutex live throughout the wait and release.
+    match unsafe { WaitForSingleObject(raw, 500) } {
+        WAIT_TIMEOUT => Ok(None),
+        WAIT_OBJECT_0 | WAIT_ABANDONED => {
+            // SAFETY: either result gives the calling thread ownership.
+            if unsafe { ReleaseMutex(raw) } == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(Some(handle))
+        }
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+fn show_setup_notice() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
+    let title: Vec<_> = zh::APP.encode_utf16().chain([0]).collect();
+    let message: Vec<_> = zh::SETUP_BUSY.encode_utf16().chain([0]).collect();
+    // SAFETY: both terminated strings remain valid for the synchronous call.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
 pub struct Desktop {
     instance: SingleInstance,
     tray: Option<Tray>,
     notifications: Option<Notifications>,
     initial: Vec<Activation>,
+    _session: OwnedHandle,
 }
 
 impl Desktop {
     pub fn acquire() -> Result<Option<Self>, cpui_desktop::Error> {
+        let Some(session) =
+            reserve_session(ID).map_err(|e| cpui_desktop::Error::Unavailable(e.to_string()))?
+        else {
+            show_setup_notice();
+            return Ok(None);
+        };
         let instance = match SingleInstance::acquire(ID)? {
             Acquired::Held(instance) => instance,
             Acquired::Forwarded => return Ok(None),
@@ -203,6 +258,7 @@ impl Desktop {
         }
         Ok(Some(Self {
             instance,
+            _session: session,
             tray,
             notifications: None,
             initial: std::env::args_os().skip(1).filter_map(activation).collect(),
@@ -416,6 +472,32 @@ fn open_with_shell(wide: &[u16]) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_blocks_launches_while_desktop_handles_allow_forwarding() {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{
+            Foundation::WAIT_OBJECT_0,
+            System::Threading::{ReleaseMutex, WaitForSingleObject},
+        };
+
+        let id = format!("Posta.Test.{}", std::process::id());
+        let primary = reserve_session(&id).unwrap().unwrap();
+        let secondary = reserve_session(&id).unwrap().unwrap();
+        drop(secondary);
+
+        // Simulate setup owning the mutex on a different thread from the launcher.
+        let raw = primary.as_raw_handle();
+        // SAFETY: primary retains the handle until after the matching release.
+        assert_eq!(unsafe { WaitForSingleObject(raw, 0) }, WAIT_OBJECT_0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| assert!(reserve_session(&id).unwrap().is_none()));
+        });
+        // SAFETY: the wait above acquired this mutex on the current thread.
+        assert_ne!(unsafe { ReleaseMutex(raw) }, 0);
+        drop(primary);
+        assert!(reserve_session(&id).unwrap().is_some());
+    }
 
     #[test]
     fn mailto_preserves_plus_and_rejects_header_breaks() {
