@@ -54,6 +54,11 @@ fn reading_preferences(ui: &mut Ui<'_>, settings: &mut Settings) {
     ui.text(zh::RECEIPT_POLICY).text_sm().muted();
 }
 
+pub enum AccountAction {
+    MoveUp(usize),
+    Remove(String, Usage),
+}
+
 #[derive(Default)]
 pub struct Preferences {
     pub open: bool,
@@ -67,6 +72,28 @@ pub struct Preferences {
 }
 
 impl Preferences {
+    fn default_sender(&mut self, ui: &mut Ui<'_>, accounts: &mut [Account], db: &Store) {
+        if accounts.len() < 2 {
+            return;
+        }
+        let mut selected = accounts.iter().find(|a| a.primary).map(|a| a.id.clone());
+        let mut options: Vec<_> = accounts
+            .iter()
+            .map(|account| (Some(account.id.clone()), account.sender_label()))
+            .collect();
+        options.push((None, zh::ASK_EACH_TIME.into()));
+        ui.text(zh::DEFAULT_SENDER).text_sm().muted();
+        if ui
+            .select(&mut selected, &options)
+            .aria_label(zh::DEFAULT_SENDER)
+            .w_fill()
+            .changed()
+            && let Err(error) = Account::set_default_sender(accounts, db, selected.as_deref())
+        {
+            self.message = error.message().into();
+        }
+    }
+
     fn apply_buffer(&mut self, accounts: &mut [Account], db: &Store) -> bool {
         let Some(buffer) = &self.buffer else {
             return true;
@@ -97,7 +124,7 @@ impl Preferences {
         db: &Store,
         root: &Path,
         desktop: Option<&mut crate::platform::Desktop>,
-    ) -> Result<Option<(String, Usage)>> {
+    ) -> Result<Option<AccountAction>> {
         if self.open {
             self.open = false;
             self.usage = None;
@@ -123,7 +150,7 @@ impl Preferences {
             self.usage = Some(db.usage(&self.selected)?);
         }
         let mut job = None;
-        let mut remove = None;
+        let mut action = None;
         let mut export = false;
         let mut diagnostic = false;
         let old = (settings.autostart, settings.silent);
@@ -181,16 +208,45 @@ impl Preferences {
                         });
                     }
                     ui.text("账户与存储").font_semibold();
+                    self.default_sender(ui, accounts, db);
                     let mut choose = None;
-                    for a in accounts.iter().filter(|_| accounts.len() > 1) {
-                        if ui
-                            .button(a.short_name(accounts))
-                            .ghost()
-                            .w_fill()
-                            .disabled(self.busy.is_some())
-                            .clicked()
-                        {
-                            choose = Some(a.id.clone());
+                    if accounts.len() > 1 {
+                        let palette = super::Palette::for_theme(ui.theme());
+                        for (index, account) in accounts.iter().enumerate() {
+                            let label = account.short_name(accounts);
+                            let color = account.color.unwrap_or(index) % palette.accounts.len();
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.row()
+                                    .size(7, 7)
+                                    .rounded_full()
+                                    .bg(palette.accounts[color]);
+                                let button = ui
+                                    .button(account.sender_label())
+                                    .aria_label(label)
+                                    .tooltip(&account.email)
+                                    .w_fill()
+                                    .disabled(self.busy.is_some());
+                                let button = if self.selected == account.id {
+                                    button
+                                } else {
+                                    button.ghost()
+                                };
+                                if button.clicked() {
+                                    choose = Some(account.id.clone());
+                                }
+                                let name = format!("{}{}", zh::MOVE_ACCOUNT_UP, label);
+                                if ui
+                                    .button(&name)
+                                    .icon(cpui::IconName::ChevronUp)
+                                    .icon_only()
+                                    .ghost()
+                                    .tooltip(&name)
+                                    .disabled(index == 0 || self.busy.is_some())
+                                    .clicked()
+                                {
+                                    action = Some(AccountAction::MoveUp(index));
+                                }
+                            });
                         }
                     }
                     if let Some(id) = choose
@@ -298,10 +354,15 @@ impl Preferences {
             (settings.autostart, settings.silent) = old;
             self.message = "设置登录启动失败，请检查当前用户权限".into();
         }
-        if let Some((id,u))=&self.pending && let Some(a)=accounts.iter().find(|p|p.id==*id)
-            && ui.alert_dialog("remove-account",format!("移除 {}？",a.email))
-                .description(format!("将删除本机 POP3 邮件 {} 封、草稿 {} 封、已发送 {} 封、标签关联 {} 条和活动提醒 {} 项。",u.local,u.drafts,u.sent,u.tags,u.reminders))
-                .cancel("取消").confirm("移除账户").danger().confirmed(){remove=self.pending.take();}
+        if let Some((id, usage)) = &self.pending
+            && let Some(account) = accounts.iter().find(|p| p.id == *id)
+            && ui.alert_dialog("remove-account", format!("移除 {}？", account.email))
+                .description(format!("将删除本机 POP3 邮件 {} 封、草稿 {} 封、已发送 {} 封、标签关联 {} 条和活动提醒 {} 项。",
+                    usage.local, usage.drafts, usage.sent, usage.tags, usage.reminders))
+                .cancel("取消").confirm("移除账户").danger().confirmed()
+        {
+            action = self.pending.take().map(|(id, usage)| AccountAction::Remove(id, usage));
+        }
         if diagnostic || export {
             self.pick = Some(self.selected.clone());
             ui.show_file_dialog(
@@ -342,7 +403,7 @@ impl Preferences {
                 let _ = tx.send(result);
             });
         }
-        Ok(remove)
+        Ok(action)
     }
 
     pub fn update(&mut self) -> bool {

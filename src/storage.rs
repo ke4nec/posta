@@ -68,8 +68,10 @@ impl Store {
         if tx.execute("DELETE FROM profiles WHERE id=?1", [id])? != 1 {
             return Err(Error::Conflict);
         }
-        tx.execute("UPDATE profiles SET config=json_set(config,'$.primary',json('true')) WHERE rowid=(SELECT min(rowid) FROM profiles)
-            AND NOT EXISTS(SELECT 1 FROM profiles WHERE json_extract(config,'$.primary'))",[])?;
+        if profile.primary {
+            tx.execute("UPDATE profiles SET config=json_set(config,'$.primary',json('true')) WHERE rowid=(SELECT min(rowid) FROM profiles)
+                AND NOT EXISTS(SELECT 1 FROM profiles WHERE json_extract(config,'$.primary'))",[])?;
+        }
         tx.commit()?;
         Ok(())
     }

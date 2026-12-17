@@ -1,6 +1,6 @@
 use super::Posta;
 use crate::{
-    components::reader::Reader,
+    components::{preferences::AccountAction, reader::Reader},
     outbox::{Result, now},
 };
 use cpui::{AppControl, Ui, Window};
@@ -29,7 +29,28 @@ impl Posta {
             self.reader.set_plain(self.settings.prefer_plain);
         }
         let (id, usage) = match result {
-            Ok(Some(remove)) => remove,
+            Ok(Some(AccountAction::Remove(id, usage))) => (id, usage),
+            Ok(Some(AccountAction::MoveUp(index))) => {
+                if let Err(error) =
+                    crate::account::Account::move_up(&mut live.accounts, &live.store, index)
+                {
+                    self.preferences.message = error.message().into();
+                    return;
+                }
+                if let Some(inbox) = &mut self.inbox {
+                    inbox.swap_accounts(index - 1, index);
+                }
+                if let Some(editor) = &mut self.editor
+                    && let Some(sender) = live
+                        .accounts
+                        .iter()
+                        .position(|a| a.id == editor.draft.content.account)
+                {
+                    editor.account = sender;
+                }
+                ui.request_repaint();
+                return;
+            }
             Err(e) => {
                 self.message = Some(e.message());
                 return;

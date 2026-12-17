@@ -1088,6 +1088,134 @@ fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
 }
 
 #[test]
+fn failed_account_changes_preserve_order_and_default_in_memory_and_on_disk() {
+    use crate::{account::Account, outbox::Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let mut first = Account::preset("a@example.org");
+    let mut second = Account::preset("b@example.org");
+    first.save(&store, "", false).unwrap();
+    second.save(&store, "", false).unwrap();
+    let mut accounts = Account::load(&store).unwrap();
+    let before = accounts.clone();
+    store
+        .0
+        .execute_batch(
+            "CREATE TEMP TABLE writes (id TEXT);
+         CREATE TEMP TRIGGER reject_second BEFORE UPDATE ON profiles BEGIN
+           INSERT INTO writes VALUES(NEW.id);
+           SELECT RAISE(ABORT, 'simulated write failure') WHERE (SELECT count(*) FROM writes) = 2;
+         END;",
+        )
+        .unwrap();
+    assert!(Account::set_default_sender(&mut accounts, &store, Some(&second.id)).is_err());
+    assert!(accounts == before);
+    assert!(Account::load(&store).unwrap() == before);
+    assert!(Account::move_up(&mut accounts, &store, 1).is_err());
+    assert!(accounts == before);
+    assert!(Account::load(&store).unwrap() == before);
+}
+
+#[test]
+fn default_sender_follows_explicit_choice_and_preserves_account_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut work = crate::account::Account::preset("work@example.org");
+    work.label = "工作".into();
+    work.paused = true;
+    work.save(&store, "", false).unwrap();
+    let mut home = crate::account::Account::preset("home@example.org");
+    home.label = "个人".into();
+    home.paused = true;
+    home.color = Some(1);
+    home.save(&store, "", false).unwrap();
+    let mut other = crate::account::Account::preset("other@example.org");
+    other.paused = true;
+    other.save(&store, "", false).unwrap();
+    for account in [&work, &home] {
+        store
+            .0
+            .execute("INSERT INTO folders VALUES(?1,'INBOX',9)", [&account.id])
+            .unwrap();
+        store.0.execute(
+            "INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+             VALUES(?1,'INBOX',9,42,1797379500,'山野俱乐部','club@hike.example','冬日徒步活动报名成功','路线与集合地点已确认',?2,0,0,?3)",
+            rusqlite::params![account.id, account.id == work.id, include_bytes!("../../assets/mail/trip.eml").as_slice()],
+        ).unwrap();
+    }
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    assert_eq!(live.sender(None, None).map(|a| &a.id), Some(&work.id));
+    let mut h = window(1280);
+    let mut inbox = live.inbox().unwrap();
+    inbox.folder = inbox::Folder::Account(1);
+    inbox.refresh();
+    let selected = inbox.key().unwrap();
+    h.app.inbox = Some(inbox);
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Button, "设置");
+    h.settle();
+    h.scroll_at((1050., 475.), 0., 310.);
+    h.settle();
+    capture(&h, "default-sender");
+    h.click(Role::ComboBox, "默认发件账户");
+    h.settle();
+    h.click(Role::ListBoxOption, "个人 · home@example.org");
+    h.settle();
+    let restored = crate::account::Account::load(&store).unwrap();
+    assert!(!restored[0].primary && restored[1].primary);
+    let live = h.app.live.as_ref().unwrap();
+    assert_eq!(live.sender(None, None).unwrap().id, home.id);
+    assert_eq!(live.sender(None, Some(&work.id)).unwrap().id, work.id);
+    h.click(Role::Button, "上移账户个人");
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    let live = h.app.live.as_ref().unwrap();
+    assert_eq!(inbox.key(), Some(selected));
+    assert_eq!(inbox.labels[0], "个人");
+    assert_eq!(inbox.unread, [0, 1, 0]);
+    assert!(matches!(inbox.folder, inbox::Folder::Account(0)));
+    for header in &inbox.headers {
+        assert_eq!(
+            inbox.records[header.sample].account,
+            live.accounts[header.account].id
+        );
+    }
+    assert_eq!(live.sender(None, None).unwrap().id, home.id);
+    assert!(h.get(Role::Button, "上移账户个人").node.is_disabled());
+    capture(&h, "account-order");
+    h.click(Role::ComboBox, "默认发件账户");
+    h.settle();
+    h.click(Role::ListBoxOption, "每次选择");
+    h.settle();
+    h.click(Role::Button, "完成设置");
+    h.settle();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    assert!(live.sender(None, None).is_none());
+    assert_eq!(live.accounts[0].id, home.id);
+    assert_eq!(live.accounts[1].id, work.id);
+    assert_eq!(live.accounts[0].color, Some(1));
+    assert_eq!(live.accounts[1].color, None);
+    assert_eq!(live.sender(h.app.inbox.as_ref(), None).unwrap().id, home.id);
+    let usage = live.store.usage(&other.id).unwrap();
+    live.store.remove_account(&other, &usage).unwrap();
+    let reopened = live::Live::open(dir.path().to_owned()).unwrap();
+    assert!(reopened.sender(None, None).is_none());
+    h.app.inbox.as_mut().unwrap().folder = inbox::Folder::Inbox;
+    h.app.compose(Editor::default());
+    assert!(
+        h.app
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .content
+            .account
+            .is_empty()
+    );
+}
+
+#[test]
 fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_existing_hold() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::outbox::Store::open(dir.path()).unwrap();

@@ -150,6 +150,24 @@ impl Inbox {
         }
     }
 
+    pub(super) fn swap_accounts(&mut self, first: usize, second: usize) {
+        self.labels.swap(first, second);
+        self.unread.swap(first, second);
+        let remap = |index: &mut usize| {
+            if *index == first {
+                *index = second;
+            } else if *index == second {
+                *index = first;
+            }
+        };
+        for header in &mut self.headers {
+            remap(&mut header.account);
+        }
+        if let Folder::Account(index) = &mut self.folder {
+            remap(index);
+        }
+    }
+
     pub fn generate(ids: Range<usize>) -> Vec<Header> {
         ids.map(|id| {
             let sample = id % SAMPLES.len();

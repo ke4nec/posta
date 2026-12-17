@@ -212,12 +212,7 @@ impl Editor {
                 choices.push((None, "选择发件账户".into()));
             }
             for (index, account) in accounts.iter().enumerate() {
-                let label = if account.label.is_empty() || account.label == account.email {
-                    account.email.clone()
-                } else {
-                    format!("{} · {}", account.label, account.email)
-                };
-                choices.push((Some(index), label));
+                choices.push((Some(index), account.sender_label()));
             }
         }
         if choices.len() == 1 {

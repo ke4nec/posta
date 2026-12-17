@@ -379,6 +379,65 @@ impl Account {
         }
     }
 
+    pub fn sender_label(&self) -> String {
+        if self.label.is_empty() || self.label == self.email {
+            self.email.clone()
+        } else {
+            format!("{} · {}", self.label, self.email)
+        }
+    }
+
+    pub fn set_default_sender(
+        accounts: &mut [Self],
+        store: &crate::outbox::Store,
+        selected: Option<&str>,
+    ) -> Result<()> {
+        let tx = store.0.unchecked_transaction()?;
+        for account in accounts.iter() {
+            let primary = selected == Some(account.id.as_str());
+            if tx.execute(
+                "UPDATE profiles SET config=json_set(config,'$.primary',json(?1)) WHERE id=?2",
+                rusqlite::params![if primary { "true" } else { "false" }, account.id],
+            )? != 1
+            {
+                return Err(Error::Conflict);
+            }
+        }
+        tx.commit()?;
+        for account in accounts {
+            account.primary = selected == Some(account.id.as_str());
+        }
+        Ok(())
+    }
+
+    pub fn move_up(
+        accounts: &mut [Self],
+        store: &crate::outbox::Store,
+        index: usize,
+    ) -> Result<()> {
+        if index == 0 || index >= accounts.len() {
+            return Err(Error::Invalid);
+        }
+        let mut ordered: Vec<_> = accounts.iter().collect();
+        ordered.swap(index - 1, index);
+        let tx = store.0.unchecked_transaction()?;
+        for (position, account) in (0_i32..).zip(ordered) {
+            if tx.execute(
+                "UPDATE profiles SET config=json_set(config,'$.position',?1) WHERE id=?2",
+                rusqlite::params![position, account.id],
+            )? != 1
+            {
+                return Err(Error::Conflict);
+            }
+        }
+        tx.commit()?;
+        accounts.swap(index - 1, index);
+        for (position, account) in (0_i32..).zip(accounts) {
+            account.position = position;
+        }
+        Ok(())
+    }
+
     pub fn update(&self, store: &crate::outbox::Store) -> Result<()> {
         let json = serde_json::to_string(self).map_err(|_| Error::Storage)?;
         if store.0.execute(
@@ -432,23 +491,31 @@ impl Account {
             }
             self.vault = Some(key);
         }
-        let json = serde_json::to_string(self).map_err(|_| Error::Storage)?;
-        let save = || -> Result<()> {
+        let save = || -> Result<bool> {
             let tx = store.0.unchecked_transaction()?;
-            if self.primary {
+            let mut profile = self.clone();
+            if !profile.primary {
+                profile.primary =
+                    tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM profiles)", [], |row| {
+                        row.get(0)
+                    })?;
+            }
+            if profile.primary {
                 tx.execute("UPDATE profiles SET config=json_set(config,'$.primary',json('false')) WHERE id!=?1",[&self.id])?;
             }
+            let json = serde_json::to_string(&profile).map_err(|_| Error::Storage)?;
             tx.execute("INSERT INTO profiles VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET config=excluded.config",rusqlite::params![self.id,json])?;
             tx.commit()?;
-            Ok(())
+            Ok(profile.primary)
         };
-        if save().is_err() {
+        let Ok(primary) = save() else {
             if let Some(key) = self.vault.take() {
                 crate::platform::vault::remove(&key);
             }
             self.vault = old;
             return Err(Error::Storage);
-        }
+        };
+        self.primary = primary;
         if let Some(key) = old {
             crate::platform::vault::remove(&key);
         }
