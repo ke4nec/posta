@@ -1004,23 +1004,71 @@ fn wizard_cancels_active_connection_and_keeps_the_form_for_retry() {
     );
 }
 
+fn wait_for_wizard_action(h: &mut Harness<Posta>, label: &str) {
+    let started = std::time::Instant::now();
+    loop {
+        h.frame();
+        if h.find(Role::Button, label).is_some() {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(12),
+            "missing action {label}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.settle();
+}
+
+#[test]
+fn wizard_offers_imap_after_uidl_rejection_and_keeps_the_pop_profile() {
+    use crate::{
+        account::{
+            Account,
+            loopback::{probe_smtp, reject_uidl},
+        },
+        components::wizard::Wizard,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut account = Account::preset("pop@example.org");
+    account.pop = true;
+    account.paused = true;
+    account.save(&live.store, "", false).unwrap();
+    let (incoming, receive) = reject_uidl();
+    let (outgoing, send) = probe_smtp(true);
+    account.incoming = incoming;
+    account.outgoing = outgoing;
+    live.wizard = Some(Wizard::new(Some(&account)));
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::PasswordInput, "授权码或应用专用密码");
+    h.type_text("synthetic");
+    h.click(Role::Button, "测试连接");
+    wait_for_wizard_action(&mut h, zh::SWITCH_IMAP);
+    receive.join().unwrap();
+    send.join().unwrap();
+    capture(&h, "wizard-uidl");
+    assert!(h.find(Role::Button, "保存并同步").is_none());
+    h.click(Role::Button, "改用 IMAP");
+    h.settle();
+    capture(&h, "wizard-switch");
+    assert!(h.find(Role::Button, "测试连接").is_some());
+    assert!(h.find(Role::Button, "保存并同步").is_none());
+    h.click(Role::Button, "取消");
+    h.settle();
+    let live = h.app.live.as_ref().unwrap();
+    assert!(live.wizard.is_none());
+    let saved = Account::load(&live.store).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].id, account.id);
+    assert!(saved[0].pop && saved[0].primary);
+}
+
 #[test]
 fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
-    fn wait_for_save(h: &mut Harness<Posta>, label: &str) {
-        let started = std::time::Instant::now();
-        loop {
-            h.frame();
-            if h.find(Role::Button, label).is_some() {
-                break;
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(12),
-                "missing action {label}"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        h.settle();
-    }
     use crate::{
         account::{
             Account,
@@ -1047,7 +1095,8 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     h.click(Role::PasswordInput, "授权码或应用专用密码");
     h.type_text("synthetic");
     h.click(Role::Button, "测试连接");
-    wait_for_save(&mut h, "仅保存收信");
+    wait_for_wizard_action(&mut h, "仅保存收信");
+    assert!(h.find(Role::Button, "改用 IMAP").is_some());
     receive.join().unwrap();
     send.join().unwrap();
     h.settle();
@@ -1081,7 +1130,7 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     h.click(Role::PasswordInput, "授权码或应用专用密码");
     h.type_text("synthetic");
     h.click(Role::Button, "测试连接");
-    wait_for_save(&mut h, "保存并同步");
+    wait_for_wizard_action(&mut h, "保存并同步");
     receive.join().unwrap();
     send.join().unwrap();
     h.click(Role::Button, "保存并同步");
@@ -2481,6 +2530,20 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
     );
     assert!(narrow.find(Role::Label, "发信待配置").is_some());
     capture(&narrow, "sync-error-narrow");
+    let live = narrow.app.live.as_mut().unwrap();
+    live.accounts[0].pop = true;
+    let worker = live.workers.get_mut(&profile.id).unwrap();
+    worker.uidl_missing = true;
+    worker.status = crate::outbox::Error::Uidl.message();
+    narrow.settle();
+    capture(&narrow, "sync-uidl-narrow");
+    narrow.click(Role::Button, zh::SWITCH_IMAP);
+    narrow.settle();
+    assert!(narrow.find(Role::Label, zh::POP_KEEP).is_some());
+    assert_eq!(
+        narrow.get(Role::TextInput, "IMAP 端口").node.value(),
+        Some("993")
+    );
 }
 
 #[test]

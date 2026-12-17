@@ -4,6 +4,7 @@ use crate::{
     diagnostics::{self, Phase},
     outbox::{Error, Result, Store},
     platform::vault,
+    zh,
 };
 use cpui::{FileDialog, IconName, Ui};
 use std::{
@@ -112,11 +113,18 @@ impl Drop for ConnectionTest {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum Origin {
+    New,
+    Existing,
+    FromPop,
+}
+
 pub struct Wizard {
     profile: Account,
     password: Zeroizing<String>,
     remember: bool,
-    existing: bool,
+    origin: Origin,
     stage: Stage,
     ports: [String; 2],
     buffer: SendBuffer,
@@ -239,7 +247,11 @@ impl Wizard {
             .unwrap_or_default();
         Self {
             password,
-            existing: existing.is_some(),
+            origin: if existing.is_some() {
+                Origin::Existing
+            } else {
+                Origin::New
+            },
             remember: existing.is_none() || profile.vault.is_some(),
             stage: if existing.is_some() {
                 Stage::Setup
@@ -261,6 +273,48 @@ impl Wizard {
             error: None,
             details: false,
         }
+    }
+
+    pub fn imap_from_pop(account: &Account) -> Self {
+        let mut wizard = Self::new(Some(account));
+        wizard.switch_to_imap();
+        wizard
+    }
+
+    fn switch_to_imap(&mut self) {
+        if self.origin == Origin::Existing {
+            // UIDLs, downloaded mail, drafts and pending sends belong to the POP account ID.
+            self.profile.id = uuid::Uuid::new_v4().to_string();
+            self.profile.vault = None;
+            self.profile.primary = false;
+            self.profile.paused = false;
+            self.profile.label.push_str(" · IMAP");
+            self.origin = Origin::FromPop;
+        }
+        self.set_protocol(false);
+        self.manual = true;
+        self.stage = Stage::Setup;
+        self.results = None;
+        self.details = false;
+        self.error = None;
+    }
+
+    fn set_protocol(&mut self, pop: bool) {
+        self.profile.pop = pop;
+        let endpoint = &mut self.profile.incoming;
+        endpoint.starttls = false;
+        endpoint.port = if pop { 995 } else { 993 };
+        self.ports[0] = endpoint.port.to_string();
+        let host = endpoint.host.trim().to_ascii_lowercase();
+        endpoint.host = if pop {
+            host.strip_prefix("imap.")
+                .map(|domain| format!("pop.{domain}"))
+        } else {
+            host.strip_prefix("pop.")
+                .or_else(|| host.strip_prefix("pop3."))
+                .map(|domain| format!("imap.{domain}"))
+        }
+        .unwrap_or_default();
     }
 
     fn configure(&mut self, manual: bool) {
@@ -293,6 +347,7 @@ impl Wizard {
     fn test(&mut self, store: &Store) -> Result<()> {
         let profile = &mut self.profile;
         if profile.email.parse::<lettre::Address>().is_err()
+            || profile.incoming.host.trim().is_empty()
             || self.password.is_empty()
             || self.password.contains(['\r', '\n', '\0'])
         {
@@ -341,7 +396,10 @@ impl Wizard {
         })
         .text_size(23)
         .font_semibold();
-        if self.existing {
+        if self.origin == Origin::FromPop {
+            ui.text(zh::POP_KEEP).muted().text_sm();
+        }
+        if self.origin != Origin::New {
             ui.text(&profile.email).font_semibold();
         } else if self.manual {
             field(ui, "邮箱地址", &mut profile.email);
@@ -365,20 +423,16 @@ impl Wizard {
             .aria_label("授权码或应用专用密码")
             .w_fill();
         if self.manual {
-            if !self.existing
-                && ui.segmented(&mut profile.pop).small().children(|s| {
+            let mut pop = profile.pop;
+            if self.origin == Origin::New
+                && ui.segmented(&mut pop).small().children(|s| {
                     s.item(false, "IMAP");
                     s.item(true, "POP3");
                 })
             {
-                profile.incoming.starttls = false;
-                self.ports[0] = if profile.pop { "995" } else { "993" }.into();
-                profile.incoming.host = if profile.pop {
-                    profile.incoming.host.replacen("imap.", "pop.", 1)
-                } else {
-                    profile.incoming.host.replacen("pop.", "imap.", 1)
-                };
+                self.set_protocol(pop);
             }
+            let profile = &mut self.profile;
             server(
                 ui,
                 if profile.pop { "POP3" } else { "IMAP" },
@@ -393,6 +447,7 @@ impl Wizard {
                 self.manual = true;
             }
         }
+        let profile = &mut self.profile;
         ui.checkbox(&mut self.remember, "保存到 Windows 凭据管理器");
         if !self.remember {
             ui.text("仅本次使用，下次启动需要重新输入。")
@@ -552,7 +607,14 @@ impl Wizard {
                                     }
                                     Stage::Results => {
                                         if let Some((receive, send)) = self.results {
-                                            ui.text(if receive.is_err() {
+                                            ui.text(if receive == Err(Error::Uidl) {
+                                                zh::UIDL_MISSING
+                                            } else if receive.is_ok()
+                                                && self.profile.pop
+                                                && self.origin == Origin::New
+                                            {
+                                                zh::POP_FIRST
+                                            } else if receive.is_err() {
                                                 "收信连接失败"
                                             } else if send.is_err() {
                                                 "收信已连接"
@@ -578,12 +640,17 @@ impl Wizard {
                                                 ),
                                             ] {
                                                 ui.text(name).font_semibold();
-                                                ui.text(
-                                                    result
-                                                        .err()
-                                                        .map(Error::message)
-                                                        .unwrap_or("加密连接与认证通过"),
-                                                );
+                                                if result == Err(Error::Uidl) {
+                                                    ui.text(zh::UIDL_REASON)
+                                                        .text_color(palette.warning);
+                                                } else {
+                                                    ui.text(
+                                                        result
+                                                            .err()
+                                                            .map(Error::message)
+                                                            .unwrap_or("加密连接与认证通过"),
+                                                    );
+                                                }
                                                 if self.details {
                                                     ui.text(format!(
                                                         "{} · {} · {:?}",
@@ -662,10 +729,14 @@ impl Wizard {
                                 Stage::Setup => {
                                     ui.spacer();
                                     if ui
-                                        .button(if self.existing { "取消" } else { "上一步" })
+                                        .button(if self.origin != Origin::New {
+                                            "取消"
+                                        } else {
+                                            "上一步"
+                                        })
                                         .clicked()
                                     {
-                                        if self.existing {
+                                        if self.origin != Origin::New {
                                             outcome = Some(Outcome::Close);
                                         } else {
                                             self.stage = Stage::Welcome;
@@ -690,16 +761,43 @@ impl Wizard {
                                     }
                                 }
                                 Stage::Results => {
+                                    let uidl_missing =
+                                        matches!(self.results, Some((Err(Error::Uidl), _)));
+                                    let pop_preview =
+                                        matches!(self.results, Some((Ok(Some(_)), _)));
                                     ui.spacer();
-                                    if ui.button("返回修改").clicked() {
+                                    if ui
+                                        .button(if uidl_missing || pop_preview {
+                                            "取消"
+                                        } else {
+                                            "返回修改"
+                                        })
+                                        .clicked()
+                                    {
                                         self.stage = Stage::Setup;
                                         self.error = None;
+                                    }
+                                    if uidl_missing || pop_preview {
+                                        let switch = ui.button(zh::SWITCH_IMAP);
+                                        let switch = if uidl_missing {
+                                            switch.primary()
+                                        } else {
+                                            switch.outline()
+                                        };
+                                        if switch.clicked() {
+                                            self.switch_to_imap();
+                                        }
                                     }
                                     if let Some((Ok(_), send)) = self.results {
                                         let session = self.error == Some(Error::Vault);
                                         if ui
                                             .button(if session {
                                                 "仅本次使用"
+                                            } else if pop_preview
+                                                && send.is_ok()
+                                                && self.origin == Origin::New
+                                            {
+                                                zh::START_POP
                                             } else if send.is_ok() {
                                                 "保存并同步"
                                             } else {
@@ -731,5 +829,96 @@ impl Wizard {
             });
         });
         outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_protocol_requires_a_fresh_test_and_keeps_local_pop_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let mut account = Account::preset("mail@example.org");
+        account.pop = true;
+        account.paused = true;
+        account.incoming = Endpoint::new("pop3.example.org", 110, "login");
+        account.incoming.starttls = true;
+        account.outgoing = Endpoint::new("mail.example.org", 587, "mail");
+        account.outgoing.starttls = true;
+        account.save(&store, "", false).unwrap();
+        let (incoming, server) = crate::account::loopback::serve_pop(1, 1);
+        let mut online = account.clone();
+        online.incoming = incoming;
+        store.sync_pop(&online, "synthetic", |_| true).unwrap();
+        server.join().unwrap();
+
+        let mut draft = crate::outbox::Draft::default();
+        draft.content.account.clone_from(&account.id);
+        draft.content.from.clone_from(&account.email);
+        draft.content.to = "receiver@example.org".into();
+        store.save(&draft, None).unwrap();
+        let queued = crate::outbox::Draft {
+            content: draft.content.clone(),
+            ..Default::default()
+        };
+        store.save(&queued, Some(0)).unwrap();
+
+        let mut wizard = Wizard::new(Some(&account));
+        wizard.profile.vault = Some("synthetic-id".into());
+        wizard.results = Some((Ok(Some(1)), Ok(None)));
+        wizard.details = true;
+        wizard.switch_to_imap();
+        assert!(wizard.results.is_none() && !wizard.details);
+        assert!(wizard.stage == Stage::Setup);
+        assert!(wizard.profile.vault.is_none());
+        assert!(!wizard.profile.primary && !wizard.profile.pop && !wizard.profile.paused);
+        assert_ne!(wizard.profile.id, account.id);
+        assert_eq!(wizard.profile.incoming.host, "imap.example.org");
+        assert_eq!(wizard.profile.incoming.user, "login");
+        assert_eq!(wizard.ports[0], "993");
+        assert!(!wizard.profile.incoming.starttls);
+        assert!(wizard.profile.outgoing == account.outgoing);
+        wizard.profile.save(&store, "", false).unwrap();
+        drop(store);
+
+        let store = Store::open(dir.path()).unwrap();
+        let accounts = Account::load(&store).unwrap();
+        assert_eq!(accounts.len(), 2);
+        assert!(accounts[0] == account);
+        assert_ne!(
+            accounts[0].short_name(&accounts),
+            accounts[1].short_name(&accounts)
+        );
+        assert_eq!(accounts[1].email, account.email);
+        assert!(!accounts[1].pop && !accounts[1].primary);
+        let owner: String = store
+            .0
+            .query_row(
+                "SELECT p.account FROM pop_ids p JOIN messages m ON p.account=m.account",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(owner, account.id);
+        assert_eq!(store.draft(&draft.id).unwrap().content.account, account.id);
+        assert_eq!(store.ready(&account.id, i64::MAX).unwrap(), Some(queued.id));
+        assert_eq!(store.ready(&accounts[1].id, i64::MAX).unwrap(), None);
+
+        let mut first = Wizard::new(None);
+        first.profile.email = "me@163.com".into();
+        first.configure(true);
+        let original = first.profile.id.clone();
+        first.set_protocol(true);
+        assert_eq!(first.profile.incoming.host, "pop.163.com");
+        first.results = Some((Ok(Some(3)), Ok(None)));
+        first.switch_to_imap();
+        assert!(first.results.is_none());
+        assert_eq!(first.profile.id, original);
+        assert_eq!(first.profile.incoming.host, "imap.163.com");
+        first.profile.incoming.host = "private.pop.example.org".into();
+        first.set_protocol(true);
+        assert!(first.profile.incoming.host.is_empty());
     }
 }

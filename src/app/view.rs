@@ -246,6 +246,7 @@ impl Posta {
                             .badge(count_label(inbox.unread[i]));
                         if let Some(live) = &mut self.live {
                             let profile = &mut live.accounts[i];
+                            let mut edit_account = false;
                             ui.row().w_fill().items_center().gap(3).children(|ui| {
                                 let status = live
                                     .workers
@@ -273,18 +274,32 @@ impl Posta {
                                 ) {
                                     self.message = Some(error.message());
                                 }
-                                if action(ui, I::Edit, "账户设置") {
-                                    if let Some(editor) = &mut self.editor
-                                        && !editor.save(&mut live.store)
-                                    {
-                                        return;
-                                    }
-                                    self.local = None;
-                                    live.wizard = Some(Wizard::new(Some(profile)));
-                                    ui.close_dialog("nav");
-                                }
+                                edit_account = action(ui, I::Edit, "账户设置");
                             });
                             let worker = live.workers.get(&profile.id);
+                            let mut switch = false;
+                            if worker.is_some_and(|w| w.uidl_missing) {
+                                ui.column().w_fill().px(10).gap(3).pb(4).children(|ui| {
+                                    ui.text(zh::UIDL_MISSING)
+                                        .text_sm()
+                                        .text_color(palette.warning);
+                                    switch = ui.button(zh::SWITCH_IMAP).small().outline().clicked();
+                                });
+                            }
+                            if edit_account || switch {
+                                if let Some(editor) = &mut self.editor
+                                    && !editor.save(&mut live.store)
+                                {
+                                    return;
+                                }
+                                self.local = None;
+                                live.wizard = Some(if switch {
+                                    Wizard::imap_from_pop(profile)
+                                } else {
+                                    Wizard::new(Some(profile))
+                                });
+                                ui.close_dialog("nav");
+                            }
                             if let Some(progress) = worker.and_then(|w| w.progress.as_ref()) {
                                 crate::components::sync_progress(ui, progress);
                             }

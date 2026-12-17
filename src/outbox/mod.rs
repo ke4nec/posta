@@ -37,7 +37,7 @@ pub enum Error {
 impl Error {
     pub fn message(self) -> &'static str {
         match self {
-            Self::Uidl => "此服务器缺少有效 UIDL，无法自动增量收取，请切换到 IMAP",
+            Self::Uidl => crate::zh::UIDL_SHORT,
             Self::Paused => "此邮件尚未缓存，请恢复账户同步后重试",
             Self::LowSpace => "磁盘可用空间不足，请释放空间后重试",
             Self::SignIn => "此邮件尚未缓存，请先在账户设置中登录",

@@ -53,6 +53,7 @@ pub(super) struct Worker {
     pub progress: Option<crate::sync::SyncProgress>,
     pub last_success: Option<String>,
     pub completed_sync: bool,
+    pub uidl_missing: bool,
     sync: Option<Receiver<Event>>,
     sending: Option<Receiver<Result<()>>>,
     copying: Option<Receiver<Result<()>>>,
@@ -97,6 +98,7 @@ impl Worker {
             progress: None,
             last_success: None,
             completed_sync: false,
+            uidl_missing: false,
             sync: None,
             cancel_sync: Default::default(),
             sending: None,
@@ -164,6 +166,7 @@ impl Worker {
                     Event::Complete => {
                         changed = true;
                         self.completed_sync = true;
+                        self.uidl_missing = false;
                         self.status = "已同步";
                         self.progress = None;
                         self.last_success = Some(db.0.query_row(
@@ -183,6 +186,9 @@ impl Worker {
                         done = true;
                     }
                     Event::Failed(error) => {
+                        if error == Error::Uidl {
+                            self.uidl_missing = true;
+                        }
                         self.status = error.message();
                         self.next_sync = match error {
                             Error::Auth | Error::OAuth | Error::Uidl => i64::MAX,
@@ -578,6 +584,42 @@ mod tests {
             notifications(&mut live, 16, true),
             [(account.id, "1 封新邮件".into())]
         );
+    }
+
+    #[test]
+    fn uidl_rejection_stops_automatic_sync_until_a_successful_retry() {
+        use crate::account::loopback::{reject_uidl, serve_pop};
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        let mut account = Account::preset("pop@example.org");
+        account.pop = true;
+        account.save(&db, "", false).unwrap();
+        let mut worker = Worker::new(&account);
+        worker.secret = Some(Zeroizing::new("test".into()));
+        for (rejected, (incoming, peer)) in [(true, reject_uidl()), (false, serve_pop(1, 1))] {
+            account.incoming = incoming;
+            worker.refresh();
+            let started = std::time::Instant::now();
+            loop {
+                worker.poll(dir.path(), &account, &db, false).unwrap();
+                if worker.sync.is_none() {
+                    break;
+                }
+                assert!(started.elapsed() < Duration::from_secs(12));
+                thread::sleep(Duration::from_millis(10));
+            }
+            peer.join().unwrap();
+            assert_eq!(worker.uidl_missing, rejected);
+            if rejected {
+                assert_eq!(worker.status, Error::Uidl.message());
+                assert_eq!(worker.next_sync, i64::MAX);
+                assert!(db.index().unwrap().is_empty());
+            } else {
+                assert!(worker.completed_sync);
+                assert_eq!(db.index().unwrap().len(), 1);
+                assert!(worker.next_sync < i64::MAX);
+            }
+        }
     }
 
     // This exercises the real socket read timeout. Keep it in the release acceptance suite.

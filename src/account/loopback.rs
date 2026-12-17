@@ -422,6 +422,18 @@ pub(crate) fn serve_inbox(
     (endpoint, worker)
 }
 
+pub(crate) fn reject_uidl() -> (Endpoint, thread::JoinHandle<()>) {
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let worker = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        stream.get_mut().write_all(b"+OK hello\r\n").unwrap();
+        command(&mut stream, "USER ", "+OK\r\n");
+        command(&mut stream, "PASS ", "+OK\r\n");
+        command(&mut stream, "UIDL", "-ERR unsupported\r\n");
+    });
+    (endpoint, worker)
+}
+
 pub(crate) fn serve_pop(first_uid: u32, total: u32) -> (Endpoint, thread::JoinHandle<()>) {
     let (endpoint, server, acceptor) = fixture("localhost", false);
     let worker = thread::spawn(move || {
