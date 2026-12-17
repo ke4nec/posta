@@ -155,7 +155,7 @@ impl Posta {
                         let mut reminders = false;
                         ui.sidebar_item(&mut reminders, true, "提醒")
                             .icon(I::Bell)
-                            .badge(count_label(self.center.count));
+                            .badge(count_label(self.center.due.len()));
                         if reminders {
                             self.center.open = true;
                             ui.close_dialog("nav");
@@ -434,9 +434,7 @@ impl Posta {
                 }
                 if let Some(live) = &mut self.live {
                     live.queue = None;
-                    live.actions.keys.clear();
-                    live.actions.selecting = false;
-                    live.actions.anchor = None;
+                    live.actions.clear_selection();
                     if let Some(editor) = &mut self.editor {
                         editor.save(&mut live.store);
                     }
@@ -786,6 +784,7 @@ impl Posta {
                         && let Some(command) = (MailActions {
                             record,
                             pinned: false,
+                            due: None,
                         })
                         .context(ui, &hit)
                     {
@@ -1058,6 +1057,11 @@ impl Posta {
             })
             .map(|record| MailActions {
                 record,
+                due: self
+                    .center
+                    .due
+                    .get(&record.key)
+                    .filter(|r| record.reminder == Some(r.due) && !r.missing),
                 pinned: inbox
                     .library
                     .catalog

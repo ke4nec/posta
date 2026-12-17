@@ -11,7 +11,7 @@ use cpui::Ui;
 pub struct Center {
     pub open: bool,
     pub focus: Option<i64>,
-    pub count: usize,
+    pub due: std::collections::HashMap<i64, Reminder>,
     date: String,
     filter: String,
     error: String,
@@ -19,6 +19,35 @@ pub struct Center {
 }
 
 impl Center {
+    pub fn refresh_due(
+        &mut self,
+        store: &Store,
+        stamp: i64,
+        desktop: Option<&Desktop>,
+    ) -> Result<()> {
+        let active = store
+            .reminders()?
+            .into_iter()
+            .filter(|r| !r.done && !r.paused && r.due <= stamp)
+            .map(|r| (r.key, r))
+            .collect::<std::collections::HashMap<_, _>>();
+        if let Some(desktop) = desktop {
+            let mut stale = self
+                .due
+                .values()
+                .filter(|old| active.get(&old.key).is_none_or(|r| r.due != old.due))
+                .peekable();
+            if stale.peek().is_some() {
+                desktop.remove_toast("due");
+            }
+            for reminder in stale {
+                desktop.remove_toast(&reminder.token());
+            }
+        }
+        self.due = active;
+        Ok(())
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
@@ -28,7 +57,8 @@ impl Center {
         settings: &mut Settings,
         desktop: Option<&Desktop>,
     ) -> Result<(bool, Option<i64>)> {
-        if self.open {
+        let opening = self.open;
+        if opening {
             ui.open_dialog("reminders");
             self.open = false;
             self.target = self.focus.take();
@@ -43,6 +73,14 @@ impl Center {
         let day: String =
             db.0.query_row("SELECT date('now','localtime')", [], |r| r.get(0))?;
         let reminders = db.reminders()?;
+        if opening {
+            self.filter.clear();
+            if let Some(key) = self.target
+                && let Some(reminder) = reminders.iter().find(|r| r.key == key)
+            {
+                self.date.clone_from(&reminder.display);
+            }
+        }
         let mut schedule = None;
         let mut finish = None;
         let mut link = None;
@@ -143,14 +181,18 @@ impl Center {
                                     }
                                     if !r.paused
                                         && ui
-                                            .button(if r.done { "重新提醒" } else { "延期" })
+                                            .button(if r.done {
+                                                "重新提醒"
+                                            } else {
+                                                crate::zh::SNOOZE
+                                            })
                                             .small()
                                             .clicked()
                                     {
                                         self.target = Some(r.key);
                                         self.date.clone_from(&r.display);
                                     }
-                                    if !r.done && ui.button("完成").small().clicked() {
+                                    if !r.done && ui.button(crate::zh::COMPLETE).small().clicked() {
                                         finish = Some((r.key, true));
                                     }
                                     if ui.button("取消提醒").ghost().small().clicked() {

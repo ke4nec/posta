@@ -82,7 +82,7 @@ impl MailRow<'_> {
             .reminder
             .is_some_and(|stamp| stamp <= crate::outbox::now());
         let reminder = if due {
-            "提醒已到期"
+            crate::zh::REMINDER_DUE
         } else if self.reminder.is_some() {
             "已设提醒"
         } else {

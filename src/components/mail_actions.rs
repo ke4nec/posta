@@ -10,6 +10,7 @@ pub enum MailAction {
     Read(bool),
     Star(bool),
     Remind,
+    CompleteReminder(i64),
     Tags,
     Organize,
     Contacts,
@@ -27,6 +28,7 @@ pub enum MailAction {
 pub struct MailActions<'a> {
     pub record: &'a Record,
     pub pinned: bool,
+    pub due: Option<&'a crate::reminders::Reminder>,
 }
 
 impl MailActions<'_> {

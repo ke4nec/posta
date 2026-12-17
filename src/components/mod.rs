@@ -158,6 +158,17 @@ pub(super) enum Banner {
 
 impl Banner {
     pub(super) fn show(self, ui: &mut Ui<'_>, message: &str, action: Option<&str>) -> bool {
+        self.with_actions(ui, message, |ui| {
+            action.is_some_and(|label| ui.button(label).small().ghost().clicked())
+        })
+    }
+
+    pub(super) fn with_actions<R>(
+        self,
+        ui: &mut Ui<'_>,
+        message: &str,
+        actions: impl FnOnce(&mut Ui<'_>) -> R,
+    ) -> R {
         let mut theme = ui.theme();
         let palette = Palette::for_theme(theme);
         let contrast = theme.foreground == theme.muted_foreground;
@@ -186,7 +197,7 @@ impl Banner {
                 .children(|ui| {
                     ui.icon(icon).size(17);
                     ui.text(message).text_size(13).line_height(20.8).w_fill();
-                    action.is_some_and(|label| ui.button(label).small().ghost().clicked())
+                    actions(ui)
                 })
         })
     }

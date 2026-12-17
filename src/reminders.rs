@@ -61,6 +61,20 @@ impl Store {
         Ok(())
     }
 
+    pub fn complete_due(&self, key: i64, due: i64) -> Result<()> {
+        let changed = self.0.execute(
+            "UPDATE reminders SET done=1 WHERE message=?1 AND due=?2 AND done=0
+             AND due<=unixepoch() AND NOT EXISTS (
+                SELECT 1 FROM messages m JOIN roles r ON r.account=m.account AND r.name=m.folder
+                WHERE m.key=?1 AND r.role IN ('junk','trash'))",
+            params![key, due],
+        )?;
+        if changed != 1 {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
     pub fn finish_reminder(&self, key: i64, done: bool) -> Result<()> {
         let sql = if key < 0 && done {
             "UPDATE sent_reminders SET done=1 WHERE target=-?1"

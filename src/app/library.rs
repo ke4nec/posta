@@ -82,6 +82,13 @@ impl Posta {
                     self.center.open = true;
                     self.center.focus = Some(target);
                 }
+                MailAction::CompleteReminder(due) => {
+                    if let Err(error) = live.store.complete_due(target, due) {
+                        self.message = Some(error.message());
+                    }
+                    live.reload = true;
+                    self.last_tick = 0;
+                }
                 MailAction::Contacts | MailAction::Files => {
                     lib.contact_files = action == MailAction::Files;
                     ui.open_dialog("choose-contact");

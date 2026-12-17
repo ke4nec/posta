@@ -486,6 +486,17 @@ impl Reader {
                         if restoring {
                             ui.text(zh::RESTORE_PENDING).text_sm().muted();
                         }
+                    } else if let Some(due) = actions.and_then(|a| a.due) {
+                        let message = format!("{} · {}", zh::REMINDER_DUE, due.display);
+                        Banner::Warning.with_actions(ui, &message, |ui| {
+                            if ui.button(zh::SNOOZE).small().ghost().clicked() {
+                                command = Some(Command::Mail(MailAction::Remind));
+                            }
+                            if ui.button(zh::COMPLETE).small().ghost().clicked() {
+                                command =
+                                    Some(Command::Mail(MailAction::CompleteReminder(due.due)));
+                            }
+                        });
                     }
                     if !self.junk {
                         self.remote_notice(ui, mail);

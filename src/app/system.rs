@@ -217,6 +217,28 @@ impl Posta {
         }
     }
 
+    pub(super) fn activate_reminder(&mut self, token: &str) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        if let Err(error) = self
+            .center
+            .refresh_due(&live.store, now(), self.desktop.as_ref())
+        {
+            self.message = Some(error.message());
+            return;
+        }
+        if token == "due" && !self.center.due.is_empty() {
+            self.center.open = true;
+        } else if let Some(reminder) = self.center.due.values().find(|r| r.token() == token) {
+            if reminder.missing {
+                self.center.open = true;
+            } else {
+                self.locate_mail(reminder.key);
+            }
+        }
+    }
+
     pub(super) fn locate_mail(&mut self, key: i64) {
         let (Some(live), Some(inbox)) = (&mut self.live, &mut self.inbox) else {
             return;
@@ -247,6 +269,8 @@ impl Posta {
             return;
         };
         live.queue = None;
+        live.actions.clear_selection();
+        self.loading = None;
         self.local = None;
         inbox.library.reset();
         inbox.query.clear();
@@ -289,31 +313,15 @@ impl Posta {
             live.reload = live.poll(app.waker(), self.desktop.as_mut(), self.settings.notify)?;
         }
         let due = live.store.claim_reminders(stamp)?;
-        let rows = live.store.reminders()?;
-        self.center.count = rows
-            .iter()
-            .filter(|r| !r.done && !r.paused && r.due <= stamp)
-            .count();
+        self.center
+            .refresh_due(&live.store, stamp, self.desktop.as_ref())?;
         if let Some(desktop) = &mut self.desktop {
-            let active: std::collections::HashSet<_> = rows
-                .iter()
-                .filter(|r| !r.done && !r.paused && r.due <= stamp)
-                .map(|r| r.token())
-                .collect();
-            let mut stale = self.due_tokens.difference(&active).peekable();
-            if stale.peek().is_some() {
-                desktop.remove_toast("due");
-            }
-            for token in stale {
-                desktop.remove_toast(token);
-            }
-            self.due_tokens = active;
             desktop.status(
                 self.inbox
                     .as_ref()
                     .map(|v| v.unread.iter().sum())
                     .unwrap_or_default(),
-                self.center.count,
+                self.center.due.len(),
             );
             if !due.is_empty() && self.settings.notify && self.settings.due_notify {
                 let first = &due[0];
@@ -354,9 +362,6 @@ impl Posta {
                 let r = &inbox.records[inbox.headers[i].sample];
                 !r.trash && !r.junk
             });
-        if allowed && self.center.focus.is_none() && self.center.open && self.reading {
-            self.center.focus = key;
-        }
         match self.center.show(
             ui,
             &mut live.store,

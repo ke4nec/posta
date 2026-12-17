@@ -32,6 +32,12 @@ pub struct Organizer {
 }
 
 impl Organizer {
+    pub fn clear_selection(&mut self) {
+        self.selecting = false;
+        self.keys.clear();
+        self.anchor = None;
+    }
+
     pub fn interrupt_reading(&mut self) {
         self.viewing = None;
         self.since = None;
@@ -326,9 +332,7 @@ impl Organizer {
                 .children(|ui| {
                     if self.expanded && ui.button("收起整理").small().ghost().clicked() {
                         self.expanded = false;
-                        self.selecting = false;
-                        self.keys.clear();
-                        self.anchor = None;
+                        self.clear_selection();
                         self.summary.clear();
                     }
                     if self.folder_panel && ui.button("收起文件夹").small().ghost().clicked() {
@@ -635,9 +639,7 @@ impl Organizer {
             self.folder_panel = true;
             self.summary.insert_str(0, "请先指定特殊文件夹 · ");
         }
-        self.keys.clear();
-        self.selecting = false;
-        self.anchor = None;
+        self.clear_selection();
         Ok(true)
     }
 }

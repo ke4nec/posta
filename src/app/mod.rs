@@ -95,7 +95,6 @@ pub struct Posta {
     last_tick: i64,
     visual_check: Option<std::time::Instant>,
     visuals: platform::VisualPreferences,
-    due_tokens: std::collections::HashSet<String>,
     preferences: crate::components::preferences::Preferences,
 }
 
@@ -136,7 +135,6 @@ impl Default for Posta {
             last_tick: 0,
             visual_check: None,
             visuals: Default::default(),
-            due_tokens: Default::default(),
             preferences: Default::default(),
         }
     }
@@ -461,27 +459,7 @@ impl App for Posta {
                         self.force_quit = true;
                         app.request_close(Window::MAIN);
                     }
-                    Activation::Reminder(token) => {
-                        let key = self
-                            .live
-                            .as_ref()
-                            .and_then(|l| l.store.reminders().ok())
-                            .and_then(|rows| {
-                                rows.into_iter().find(|r| {
-                                    r.token() == token
-                                        && !r.done
-                                        && !r.paused
-                                        && !r.missing
-                                        && r.due <= crate::outbox::now()
-                                })
-                            })
-                            .map(|r| r.key);
-                        if let Some(key) = key {
-                            self.locate_mail(key);
-                        } else {
-                            self.center.open = true;
-                        }
-                    }
+                    Activation::Reminder(token) => self.activate_reminder(&token),
                     Activation::Compose {
                         to,
                         cc,

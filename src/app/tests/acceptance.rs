@@ -283,6 +283,185 @@ fn offline_invoice_search_returns_to_the_same_filtered_result() {
 }
 
 #[test]
+fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("claims@example.org");
+    account.id = "claims".into();
+    account.paused = true;
+    account.pop = true;
+    account.save(&db, "", false).unwrap();
+    db.0.execute_batch(
+        "
+        INSERT INTO folders VALUES('claims','INBOX',0),('claims','Archive',0);
+        INSERT INTO roles VALUES('claims','archive','Archive');
+    ",
+    )
+    .unwrap();
+    let wire = include_bytes!("../../../assets/mail/invoice.eml");
+    for uid in [1, 2] {
+        db.0.execute(
+            "INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+             VALUES('claims','INBOX',0,?1,unixepoch()+?1,'云行出行','bill@trip.example','电子发票已开具','',0,0,1,?2)",
+            rusqlite::params![uid, wire.as_slice()],
+        ).unwrap();
+    }
+    let key = db.0.last_insert_rowid();
+    let invoice = db.tag(None, "发票", 0, 0).unwrap();
+    let pending = db.tag(None, "待报销", 0, 1).unwrap();
+    for tag in [invoice, pending] {
+        db.apply_tag(&[key], tag, true).unwrap();
+    }
+    db.priority(&[key], 1).unwrap();
+    let open = || {
+        let live = live::Live::open(dir.path().to_owned()).unwrap();
+        let mut h = window(1280);
+        h.app.inbox = Some(live.inbox().unwrap());
+        h.app.live = Some(live);
+        wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
+        h.settle();
+        h
+    };
+    let mut h = open();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(key));
+    let star = h
+        .all(Role::Button)
+        .into_iter()
+        .find(|button| button.name() == Some(zh::ADD_STAR) && button.center().0 > 680.)
+        .unwrap();
+    h.click_at(star.center());
+    h.settle();
+    h.click(Role::Button, "稍后提醒");
+    h.settle();
+    h.click(Role::Button, "1 小时后");
+    h.settle();
+    h.click(Role::Button, "关闭提醒");
+    h.settle();
+    let scheduled = db.reminders().unwrap().pop().unwrap();
+    assert_eq!(scheduled.key, key);
+    assert!(scheduled.due > crate::outbox::now());
+    h.click(Role::Button, "归档");
+    h.settle();
+    assert_eq!(db.locate(key).unwrap().folder, "Archive");
+    drop(h);
+
+    // Simulate the deadline passing while the application is closed.
+    let now = crate::outbox::now();
+    db.schedule(key, now - 60, now - 120).unwrap();
+    drop(db);
+    let mut db = Store::open(dir.path()).unwrap();
+    let due = db.claim_reminders(now).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].key, key);
+    let token = due[0].token();
+    let mut h = open();
+    let other = h.app.inbox.as_ref().unwrap().key().unwrap();
+    assert_ne!(other, key);
+    for (role, name) in [
+        (Role::Button, "发票"),
+        (Role::Button, "待报销"),
+        (Role::Link, zh::STARS),
+    ] {
+        h.click(role, name);
+        h.settle();
+        let inbox = h.app.inbox.as_ref().unwrap();
+        assert_eq!(inbox.visible.len(), 1, "{name}");
+        assert_eq!(inbox.row_key(0), Some(key), "{name}");
+    }
+    h.click(Role::Link, zh::INBOX);
+    h.settle();
+    h.click(Role::Button, "高级搜索");
+    h.settle();
+    h.click(Role::Button, "全部账户");
+    h.settle();
+    h.click(Role::Button, "高");
+    h.settle();
+    h.click(Role::Button, "搜索");
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert_eq!(inbox.visible.len(), 1);
+    assert_eq!(inbox.row_key(0), Some(key));
+    assert_eq!(inbox.library.criteria.priorities, [1]);
+    h.click(Role::Link, zh::INBOX);
+    h.settle();
+    let actions = &mut h.app.live.as_mut().unwrap().actions;
+    actions.selecting = true;
+    actions.keys.insert(other);
+    actions.anchor = Some(other);
+    let (pending_file, incoming) = mpsc::channel();
+    h.app.loading = Some(incoming);
+    h.app.activate_reminder(&token);
+    assert!(
+        pending_file
+            .send(mail::parse(include_bytes!("../../../assets/mail/code.eml")))
+            .is_err()
+    );
+    wait_until(&mut h, |app| {
+        let live = app.live.as_ref().unwrap();
+        live.loaded == Some(key) && live.body.is_some()
+    });
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert_eq!(inbox.key(), Some(key));
+    assert_eq!(inbox.title(), "Archive");
+    assert!(h.app.reading);
+    let actions = &h.app.live.as_ref().unwrap().actions;
+    assert!(!actions.selecting && actions.keys.is_empty() && actions.anchor.is_none());
+    assert!(db.claim_reminders(now).unwrap().is_empty());
+    assert!(!db.reminders().unwrap()[0].done);
+    h.app.activate_reminder("due");
+    h.settle();
+    assert!(h.find(Role::Label, "已到期").is_some());
+    assert!(h.find(Role::Button, "设置提醒").is_none());
+    h.click(Role::Button, "关闭提醒");
+    h.settle();
+    let label = format!("{} · {}", zh::REMINDER_DUE, due[0].display);
+    capture(&h, "invoice-due");
+    click_banner(&mut h, &label, zh::SNOOZE);
+    assert!(h.find(Role::Button, "1 小时后").is_some());
+    h.click(Role::Button, "关闭提醒");
+    h.settle();
+    h.resize(480, 600);
+    h.settle();
+    capture(&h, "invoice-due-narrow");
+    click_banner(&mut h, &label, zh::COMPLETE);
+    h.settle();
+    assert!(db.reminders().unwrap()[0].done);
+    assert!(h.find(Role::Label, &label).is_none());
+    h.app.activate_reminder(&token);
+    assert!(!h.app.center.open && h.app.center.due.is_empty());
+    h.app.activate_reminder("due");
+    assert!(!h.app.center.open);
+    let records = db.index().unwrap();
+    let original = records.iter().find(|r| r.key == key).unwrap();
+    assert!(original.starred && original.reminder.is_none());
+    assert_eq!(original.priority, 1);
+    assert!(original.tags.contains(&pending) && original.tags.contains(&invoice));
+    let copy = records.iter().find(|r| r.key == other).unwrap();
+    assert!(copy.tags.is_empty() && !copy.starred && copy.reminder.is_none());
+    assert_eq!(copy.priority, 0);
+
+    // A delayed click on the previous schedule must not finish a replacement.
+    db.schedule(key, now + 3600, now).unwrap();
+    assert!(db.complete_due(key, due[0].due).is_err());
+    h.app.activate_reminder(&token);
+    assert!(!h.app.center.open);
+    let replacement = db.reminders().unwrap().pop().unwrap();
+    assert_eq!(replacement.due, now + 3600);
+    assert!(!replacement.done);
+
+    db.schedule(other, now - 60, now - 120).unwrap();
+    db.0.execute("INSERT INTO missing(message) VALUES(?1)", [other])
+        .unwrap();
+    let missing = db.claim_reminders(now).unwrap().pop().unwrap();
+    assert!(missing.missing);
+    h.app.activate_reminder(&missing.token());
+    h.settle();
+    assert!(h.find(Role::Label, "原邮件待定位").is_some());
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(key));
+}
+
+#[test]
 fn repairing_a_smart_folder_keeps_valid_scope_and_deleting_it_preserves_mail() {
     let dir = tempfile::tempdir().unwrap();
     let mut db = Store::open(dir.path()).unwrap();
