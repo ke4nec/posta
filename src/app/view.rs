@@ -501,7 +501,12 @@ impl Posta {
                         .bg(theme.muted)
                         .items_center()
                         .px(6)
-                        .focus_within(|s| s.border(1, theme.ring))
+                        .hover(|s| s.bg(theme.muted.mix(theme.secondary, 0.28)))
+                        .focus_within(|s| {
+                            s.bg(theme.surface)
+                                .border(1, theme.ring)
+                                .ring(2, theme.surface.mix(theme.ring, 0.14))
+                        })
                         .children(|ui| {
                             let input = ui
                                 .text_input(&mut inbox.query)

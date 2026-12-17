@@ -33,6 +33,10 @@ pub struct Palette {
     pub danger: Color,
     pub line: Color,
     pub indicator: Color,
+    pub mark: Color,
+    pub mark_ink: Color,
+    pub current_mark: Color,
+    pub current_ink: Color,
     pub accounts: [Color; 3],
 }
 
@@ -53,6 +57,10 @@ impl Palette {
             danger: theme.foreground,
             line: theme.border,
             indicator: theme.ring,
+            mark: theme.foreground,
+            mark_ink: theme.background,
+            current_mark: theme.accent,
+            current_ink: theme.accent_foreground,
             accounts: [theme.foreground; 3],
         }
     }
@@ -96,6 +104,7 @@ impl Palette {
 
     fn new(dark: bool) -> Self {
         let pair = |light, night| Color::hex(if dark { night } else { light });
+        let mark_ink = pair(0x513a0d, 0xfff3c5);
         Self {
             side: pair(0xf7f7f9, 0x18191b),
             tint: pair(0xedf5ff, 0x1d334c),
@@ -107,6 +116,10 @@ impl Palette {
             danger: pair(0xb32a2a, 0xff9390),
             line: pair(0xeff0f3, 0x292b30),
             indicator: pair(0x0a7cff, 0x58adff),
+            mark: pair(0xfff1a6, 0x5b4b26),
+            mark_ink,
+            current_mark: pair(0xffc65c, 0x874615),
+            current_ink: mark_ink,
             accounts: [
                 pair(0x16834f, 0x58cf87),
                 pair(0x246bce, 0x7db8ff),

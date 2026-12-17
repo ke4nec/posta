@@ -536,6 +536,51 @@ fn composition_cancellation_keeps_search_and_find_ready_for_typing() {
 }
 
 #[test]
+fn dark_search_marks_repeated_hits_and_distinguishes_the_active_match() {
+    let mut h = window(1080);
+    let inbox = h.app.inbox.as_mut().unwrap();
+    let sample = inbox.headers[inbox.selected.unwrap()].sample;
+    inbox.samples[sample].subject = "票A1 · 票a1".into();
+    h.settle();
+    h.click(Role::Button, zh::THEME);
+    h.settle();
+    h.click(Role::TextInput, zh::SEARCH);
+    h.type_text("票a1");
+    h.settle();
+
+    let frame = h.snapshot();
+    let subject = h
+        .all(Role::Label)
+        .into_iter()
+        .find(|e| e.name() == Some("票A1 · 票a1"))
+        .unwrap()
+        .rect();
+    let marked =
+        |x: usize, y: usize| frame.pixels[y * frame.width as usize + x] & 0xffffff == 0x5b4b26;
+    let y = subject.y as usize + 2;
+    let spans = (subject.x as usize..subject.right() as usize)
+        .filter(|&x| marked(x, y) && !marked(x - 1, y))
+        .count();
+    assert_eq!(spans, 2, "both case variants in the subject must be marked");
+
+    h.shortcut(Shortcut::command('f'));
+    h.settle();
+    h.type_text("路");
+    h.settle();
+    assert!(h.find(Role::Label, "1 / 3").is_some());
+    let frame = h.snapshot();
+    let start = h.get(Role::Button, zh::REPLY).rect().x as usize;
+    for color in [0x5b4b26, 0x874615] {
+        assert!(
+            frame
+                .pixels
+                .chunks_exact(frame.width as usize)
+                .any(|row| row[start..].iter().any(|p| p & 0xffffff == color))
+        );
+    }
+}
+
+#[test]
 fn reader_find_tracks_keyboard_direction_composition_and_focus() {
     let mut h = window(1280);
     h.settle();

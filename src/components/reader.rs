@@ -318,6 +318,7 @@ impl Reader {
 
     fn matches(&self, ui: &mut Ui<'_>, text: &str, size: f32) {
         let current = ui.theme();
+        let palette = Palette::for_theme(current);
         let mut number = 0;
         for line in text.lines() {
             let first = number;
@@ -326,10 +327,12 @@ impl Reader {
                     let mut last = 0;
                     for (offset, part) in line.match_indices(&self.query) {
                         rich.text(&line[last..offset]);
-                        let selected = number == self.hit;
-                        rich.text(part)
-                            .bg(cpui::Color::hex(if selected { 0xffc65c } else { 0xfff1a6 }))
-                            .text_color(cpui::Color::hex(0x513a0d));
+                        let (background, ink) = if number == self.hit {
+                            (palette.current_mark, palette.current_ink)
+                        } else {
+                            (palette.mark, palette.mark_ink)
+                        };
+                        rich.text(part).bg(background).text_color(ink);
                         number += 1;
                         last = offset + part.len();
                     }
@@ -826,10 +829,13 @@ impl Reader {
                                 ui.row()
                                     .w_fill()
                                     .items_center()
-                                    .p(12)
-                                    .gap(10)
+                                    .px(12)
+                                    .py(9)
+                                    .gap(11)
                                     .rounded(9)
-                                    .bg(theme.background.mix(theme.muted, 0.58))
+                                    .bg(theme.surface.mix(theme.muted, 0.58))
+                                    .border(1, palette.line)
+                                    .hover(|s| s.bg(theme.muted).border(1, theme.border))
                                     .children(|ui| {
                                         ui.icon(IconName::FileText)
                                             .size(26)

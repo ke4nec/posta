@@ -25,35 +25,41 @@ pub struct MailRow<'a> {
 
 fn result_line(ui: &mut Ui<'_>, text: &str, query: &str, subject: bool, bold: bool) {
     let size = if subject { 13.5 } else { 12.5 };
-    let offset = if query.is_empty() {
-        None
-    } else if query.is_ascii() {
+    let find = |text: &str| {
+        if query.is_empty() {
+            return None;
+        }
+        // ASCII case folding preserves byte offsets even for a mixed Chinese/Latin query.
         text.as_bytes()
             .windows(query.len())
             .position(|part| part.eq_ignore_ascii_case(query.as_bytes()))
-    } else {
-        text.find(query)
     };
-    if let Some(start) = offset {
-        let theme = ui.theme();
-        let (background, foreground) = if Palette::for_theme(theme).tint == theme.background {
-            (theme.accent, theme.accent_foreground)
-        } else {
-            (cpui::Color::hex(0xfff1a6), cpui::Color::hex(0x513a0d))
-        };
-        let (before, rest) = text.split_at(start);
-        let (hit, after) = rest.split_at(query.len());
+    if let Some(start) = find(text) {
+        let palette = Palette::for_theme(ui.theme());
         ui.rich_text::<()>(|rich| {
-            for (part, marked) in [(before, false), (hit, true), (after, false)] {
+            let mut append = |part: &str, marked: bool| {
                 let run = if bold {
                     rich.bold(part)
                 } else {
                     rich.text(part)
                 };
                 if marked {
-                    run.bg(background).text_color(foreground);
+                    run.bg(palette.mark).text_color(palette.mark_ink);
+                } else if !subject {
+                    run.muted();
                 }
+            };
+            let mut remaining = text;
+            let mut next = Some(start);
+            while let Some(offset) = next {
+                let (before, rest) = remaining.split_at(offset);
+                let (hit, after) = rest.split_at(query.len());
+                append(before, false);
+                append(hit, true);
+                remaining = after;
+                next = find(remaining);
             }
+            append(remaining, false);
         })
         .w_fill()
         .line_height(18)
