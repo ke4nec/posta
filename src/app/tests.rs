@@ -1365,6 +1365,65 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
 }
 
 #[test]
+fn wizard_tracks_the_new_address_only_for_automatic_logins() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
+    h.type_text("first@qq.com");
+    h.click(Role::Button, "继续");
+    h.settle();
+    h.click(Role::Button, zh::MANUAL_SETUP);
+    h.settle();
+    let receive = "收信 · IMAP · 登录用户名";
+    let send = "发信 · SMTP · 登录用户名";
+    h.click(Role::TextInput, receive);
+    h.key(Key::Home);
+    h.type_text("custom-");
+    h.settle();
+    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
+    h.key(Key::Home);
+    h.type_text("new-");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_EMAIL).node.value(),
+        Some("new-first@qq.com")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, receive).node.value(),
+        Some("custom-first@qq.com")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, send).node.value(),
+        Some("new-first@qq.com")
+    );
+
+    h.click(Role::TextInput, send);
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("fixed-login");
+    h.click(Role::TextInput, receive);
+    h.shortcut(Shortcut::command('a'));
+    h.key(Key::Backspace);
+    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
+    h.shortcut(Shortcut::command('a'));
+    h.key(Key::Backspace);
+    h.type_text("next");
+    h.type_text("@example.org");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, receive).node.value(),
+        Some("next@example.org")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, send).node.value(),
+        Some("fixed-login")
+    );
+}
+
+#[test]
 fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     let dir = tempfile::tempdir().unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();

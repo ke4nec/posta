@@ -132,6 +132,7 @@ pub struct Wizard {
     stage: Stage,
     ports: [String; 2],
     buffer: SendBuffer,
+    custom_login: [bool; 2],
     order: String,
     manual: bool,
     enterprise: bool,
@@ -147,11 +148,13 @@ pub enum Outcome {
     Ready(String, vault::Passwords),
 }
 
-fn field(ui: &mut Ui<'_>, label: &str, value: &mut String) {
+fn field(ui: &mut Ui<'_>, label: &str, value: &mut String) -> bool {
+    let mut changed = false;
     ui.column().w_fill().gap(4).children(|ui| {
         ui.text(label).muted().text_sm();
-        ui.text_input(value).aria_label(label).w_fill();
+        changed = ui.text_input(value).aria_label(label).w_fill().changed();
     });
+    changed
 }
 
 fn server(
@@ -159,6 +162,7 @@ fn server(
     title: &str,
     endpoint: &mut Endpoint,
     port: &mut String,
+    custom_login: &mut bool,
     (tls, upgrade): (u16, u16),
 ) {
     ui.text(title).font_semibold();
@@ -194,10 +198,15 @@ fn server(
         });
         ui.column().w_fill().gap(4).children(|ui| {
             ui.text(zh::SERVER_LOGIN).muted().text_sm();
-            ui.text_input(&mut endpoint.user)
+            if ui
+                .text_input(&mut endpoint.user)
                 .aria_label(format!("{title} · {}", zh::SERVER_LOGIN))
                 .placeholder(zh::ACCOUNT_EMAIL)
-                .w_fill();
+                .w_fill()
+                .changed()
+            {
+                *custom_login = !endpoint.user.trim().is_empty();
+            }
         });
     });
 }
@@ -327,6 +336,7 @@ impl Wizard {
                 Stage::Welcome
             },
             order: profile.position.to_string(),
+            custom_login: [false; 2],
             ports: [
                 profile.incoming.port.to_string(),
                 profile.outgoing.port.to_string(),
@@ -392,6 +402,7 @@ impl Wizard {
             return;
         }
         self.profile = Account::preset(email);
+        self.custom_login = [false; 2];
         if self.enterprise {
             self.profile.incoming.host = "imap.exmail.qq.com".into();
             self.profile.outgoing.host = "smtp.exmail.qq.com".into();
@@ -455,6 +466,20 @@ impl Wizard {
         Ok(())
     }
 
+    fn address_field(&mut self, ui: &mut Ui<'_>) {
+        let profile = &mut self.profile;
+        if field(ui, zh::ACCOUNT_EMAIL, &mut profile.email) {
+            for (endpoint, custom) in [&mut profile.incoming, &mut profile.outgoing]
+                .into_iter()
+                .zip(self.custom_login)
+            {
+                if !custom {
+                    endpoint.user.clone_from(&profile.email);
+                }
+            }
+        }
+    }
+
     fn setup(&mut self, ui: &mut Ui<'_>) {
         let title = if self.manual {
             zh::MANUAL_SETUP.to_owned()
@@ -495,7 +520,7 @@ impl Wizard {
                             self.set_protocol(pop);
                         }
                     });
-                    field(ui, zh::ACCOUNT_EMAIL, &mut self.profile.email);
+                    self.address_field(ui);
                 });
             } else {
                 ui.text(&self.profile.email).font_semibold();
@@ -511,6 +536,7 @@ impl Wizard {
                 incoming,
                 &mut profile.incoming,
                 &mut self.ports[0],
+                &mut self.custom_login[0],
                 ports,
             );
             server(
@@ -518,6 +544,7 @@ impl Wizard {
                 zh::SMTP_SEND,
                 &mut profile.outgoing,
                 &mut self.ports[1],
+                &mut self.custom_login[1],
                 (465, 587),
             );
         } else {
