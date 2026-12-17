@@ -418,6 +418,47 @@ fn enabled() -> bool {
     true
 }
 
+pub(crate) struct MailPreset {
+    pub domain: String,
+    pub incoming: Endpoint,
+    pub outgoing: Endpoint,
+    pub auto_sent: bool,
+}
+
+impl MailPreset {
+    pub fn for_email(email: &str) -> Self {
+        let domain = email
+            .split_once('@')
+            .map(|(_, d)| d)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let (imap, smtp) = match domain.as_str() {
+            "qq.com" | "foxmail.com" => ("imap.qq.com", "smtp.qq.com"),
+            "163.com" => ("imap.163.com", "smtp.163.com"),
+            "126.com" => ("imap.126.com", "smtp.126.com"),
+            "yeah.net" => ("imap.yeah.net", "smtp.yeah.net"),
+            "aliyun.com" => ("imap.aliyun.com", "smtp.aliyun.com"),
+            "icloud.com" | "me.com" => ("imap.mail.me.com", "smtp.mail.me.com"),
+            "gmail.com" => ("imap.gmail.com", "smtp.gmail.com"),
+            "fastmail.com" => ("imap.fastmail.com", "smtp.fastmail.com"),
+            _ => ("", ""),
+        };
+        Self {
+            incoming: Endpoint::new(imap, 993, email),
+            outgoing: Endpoint::new(
+                smtp,
+                if smtp == "smtp.mail.me.com" { 587 } else { 465 },
+                email,
+            ),
+            auto_sent: matches!(
+                domain.as_str(),
+                "gmail.com" | "qq.com" | "163.com" | "126.com" | "yeah.net"
+            ),
+            domain,
+        }
+    }
+}
+
 impl Account {
     pub fn short_name(&self, accounts: &[Self]) -> &str {
         if accounts
@@ -582,43 +623,21 @@ impl Account {
     }
 
     pub fn preset(email: &str) -> Self {
-        let domain = email
-            .split_once('@')
-            .map(|(_, d)| d)
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let (imap, smtp) = match domain.as_str() {
-            "qq.com" | "foxmail.com" => ("imap.qq.com", "smtp.qq.com"),
-            "163.com" => ("imap.163.com", "smtp.163.com"),
-            "126.com" => ("imap.126.com", "smtp.126.com"),
-            "yeah.net" => ("imap.yeah.net", "smtp.yeah.net"),
-            "aliyun.com" => ("imap.aliyun.com", "smtp.aliyun.com"),
-            "icloud.com" | "me.com" => ("imap.mail.me.com", "smtp.mail.me.com"),
-            "gmail.com" => ("imap.gmail.com", "smtp.gmail.com"),
-            "fastmail.com" => ("imap.fastmail.com", "smtp.fastmail.com"),
-            _ => ("", ""),
-        };
+        let preset = MailPreset::for_email(email);
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             email: email.into(),
-            label: domain.clone(),
+            label: preset.domain,
             color: None,
-            incoming: Endpoint::new(imap, 993, email),
-            outgoing: Endpoint::new(
-                smtp,
-                if smtp == "smtp.mail.me.com" { 587 } else { 465 },
-                email,
-            ),
+            incoming: preset.incoming,
+            outgoing: preset.outgoing,
             can_send: false,
             size: None,
             signature: String::new(),
             vault: None,
             days: 90,
             sent: "Sent".into(),
-            auto_sent: matches!(
-                domain.as_str(),
-                "gmail.com" | "qq.com" | "163.com" | "126.com" | "yeah.net"
-            ),
+            auto_sent: preset.auto_sent,
             undo: 0,
             pop: false,
             paused: false,

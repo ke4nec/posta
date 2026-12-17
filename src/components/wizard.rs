@@ -1,6 +1,6 @@
 use super::{Artwork, Palette, action, proxy::ProxyEditor, rule, send_buffer::SendBuffer};
 use crate::{
-    account::{Account, Endpoint, MailSocket},
+    account::{Account, Endpoint, MailPreset, MailSocket},
     diagnostics::{self, Phase},
     outbox::{Error, Result, Store},
     platform::vault,
@@ -133,6 +133,8 @@ pub struct Wizard {
     ports: [String; 2],
     buffer: SendBuffer,
     custom_login: [bool; 2],
+    custom_label: bool,
+    custom_auto_sent: bool,
     order: String,
     manual: bool,
     enterprise: bool,
@@ -149,12 +151,18 @@ pub enum Outcome {
 }
 
 fn field(ui: &mut Ui<'_>, label: &str, value: &mut String) -> bool {
-    let mut changed = false;
     ui.column().w_fill().gap(4).children(|ui| {
         ui.text(label).muted().text_sm();
-        changed = ui.text_input(value).aria_label(label).w_fill().changed();
-    });
-    changed
+        ui.text_input(value).aria_label(label).w_fill().changed()
+    })
+}
+
+fn address_hint(email: &str) -> Option<Error> {
+    let (_, domain) = email.rsplit_once('@')?;
+    ["outlook.com", "hotmail.com", "live.com"]
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(domain))
+        .then_some(Error::OAuth)
 }
 
 fn server(
@@ -337,6 +345,8 @@ impl Wizard {
             },
             order: profile.position.to_string(),
             custom_login: [false; 2],
+            custom_label: false,
+            custom_auto_sent: false,
             ports: [
                 profile.incoming.port.to_string(),
                 profile.outgoing.port.to_string(),
@@ -403,18 +413,13 @@ impl Wizard {
         }
         self.profile = Account::preset(email);
         self.custom_login = [false; 2];
+        self.custom_label = false;
+        self.custom_auto_sent = false;
         if self.enterprise {
             self.profile.incoming.host = "imap.exmail.qq.com".into();
             self.profile.outgoing.host = "smtp.exmail.qq.com".into();
         }
-        self.error = if matches!(
-            self.profile.label.as_str(),
-            "outlook.com" | "hotmail.com" | "live.com"
-        ) {
-            Some(Error::OAuth)
-        } else {
-            None
-        };
+        self.error = address_hint(&self.profile.email);
         self.ports = [
             self.profile.incoming.port.to_string(),
             self.profile.outgoing.port.to_string(),
@@ -467,8 +472,15 @@ impl Wizard {
     }
 
     fn address_field(&mut self, ui: &mut Ui<'_>) {
+        if field(ui, zh::ACCOUNT_EMAIL, &mut self.profile.email) {
+            self.address_changed();
+        }
+    }
+
+    fn address_changed(&mut self) {
         let profile = &mut self.profile;
-        if field(ui, zh::ACCOUNT_EMAIL, &mut profile.email) {
+        self.error = address_hint(&profile.email);
+        if self.manual {
             for (endpoint, custom) in [&mut profile.incoming, &mut profile.outgoing]
                 .into_iter()
                 .zip(self.custom_login)
@@ -477,27 +489,50 @@ impl Wizard {
                     endpoint.user.clone_from(&profile.email);
                 }
             }
+            return;
+        }
+
+        let preset = MailPreset::for_email(&profile.email);
+        if profile.incoming.host != preset.incoming.host
+            || profile.outgoing.host != preset.outgoing.host
+        {
+            self.passwords = vault::Passwords::default();
+        }
+        profile.incoming = preset.incoming;
+        profile.outgoing = preset.outgoing;
+        self.ports = [
+            profile.incoming.port.to_string(),
+            profile.outgoing.port.to_string(),
+        ];
+        if !self.custom_label {
+            profile.label = preset.domain;
+        }
+        if !self.custom_auto_sent {
+            profile.auto_sent = preset.auto_sent;
+        }
+    }
+
+    fn preset_fields(&mut self, ui: &mut Ui<'_>) {
+        self.address_field(ui);
+        if field(ui, zh::ACCOUNT_LABEL, &mut self.profile.label) {
+            self.custom_label = !self.profile.label.trim().is_empty();
         }
     }
 
     fn setup(&mut self, ui: &mut Ui<'_>) {
         let title = if self.manual {
             zh::MANUAL_SETUP.to_owned()
+        } else if self.profile.incoming.host.is_empty() {
+            zh::ADD_MAILBOX.to_owned()
         } else {
             let domain = self
                 .profile
                 .email
-                .split_once('@')
+                .rsplit_once('@')
                 .map_or("", |(_, domain)| domain);
             let provider = PROVIDERS
                 .iter()
-                .find(|(_, preset)| {
-                    if self.enterprise {
-                        preset.is_empty()
-                    } else {
-                        preset.eq_ignore_ascii_case(domain)
-                    }
-                })
+                .find(|(_, preset)| preset.eq_ignore_ascii_case(domain))
                 .map_or(domain, |&(name, _)| name);
             zh::connect_provider(provider)
         };
@@ -547,9 +582,13 @@ impl Wizard {
                 &mut self.custom_login[1],
                 (465, 587),
             );
+        } else if ui.window_size().0 <= 450. {
+            self.preset_fields(ui);
         } else {
-            ui.text(&self.profile.email).font_semibold();
-            field(ui, zh::ACCOUNT_LABEL, &mut self.profile.label);
+            ui.row()
+                .w_fill()
+                .gap(14)
+                .children(|ui| self.preset_fields(ui));
         }
         let password_label = if self.manual {
             zh::INCOMING_PASSWORD
@@ -558,10 +597,14 @@ impl Wizard {
         };
         ui.column().w_fill().gap(4).children(|ui| {
             ui.text(password_label).muted().text_sm();
-            ui.text_input(&mut self.passwords.incoming)
+            let input = ui
+                .text_input(&mut self.passwords.incoming)
                 .password()
                 .aria_label(password_label)
                 .w_fill();
+            if !self.manual {
+                input.placeholder(zh::PRESET_PASSWORD_HINT);
+            }
         });
         if self.manual {
             ui.column().w_fill().gap(4).children(|ui| {
@@ -573,12 +616,21 @@ impl Wizard {
                     .w_fill();
             });
         } else {
-            ui.alert(zh::SETUP_HINT);
+            let matched = !self.profile.incoming.host.is_empty();
+            ui.alert(if matched {
+                zh::SETUP_HINT
+            } else {
+                zh::NO_PRESET
+            });
             ui.row().w_fill().items_center().children(|ui| {
-                ui.column().w_fill().children(|ui| {
-                    ui.text("IMAP + SMTP").font_semibold();
-                    ui.text(zh::PRESET_SECURITY).text_sm().muted();
-                });
+                if matched {
+                    ui.column().w_fill().children(|ui| {
+                        ui.text("IMAP + SMTP").font_semibold();
+                        ui.text(zh::PRESET_SECURITY).text_sm().muted();
+                    });
+                } else {
+                    ui.spacer();
+                }
                 if ui.button(zh::MANUAL_SETUP).ghost().clicked() {
                     self.manual = true;
                 }
@@ -615,7 +667,12 @@ impl Wizard {
         if profile.notify {
             ui.checkbox(&mut profile.preview, "在通知中预览发件人和主题");
         }
-        ui.checkbox(&mut profile.auto_sent, "服务器自动保存已发送副本");
+        if ui
+            .checkbox(&mut profile.auto_sent, "服务器自动保存已发送副本")
+            .changed()
+        {
+            self.custom_auto_sent = true;
+        }
         if !profile.auto_sent {
             field(ui, "已发送文件夹", &mut profile.sent);
         }
@@ -855,11 +912,11 @@ impl Wizard {
                                 .gap(10)
                                 .children(|ui| match self.stage {
                                     Stage::Welcome => {
-                                        ui.text("添加邮箱").text_size(24).font_semibold();
+                                        ui.text(zh::ADD_MAILBOX).text_size(24).font_semibold();
                                         ui.text("选择你的邮箱服务商，或直接输入邮箱地址。").muted();
-                                        ui.text("邮箱地址").font_semibold();
+                                        ui.text(zh::ACCOUNT_EMAIL).font_semibold();
                                         ui.text_input(&mut self.profile.email)
-                                            .aria_label("邮箱地址")
+                                            .aria_label(zh::ACCOUNT_EMAIL)
                                             .placeholder("name@example.com")
                                             .w_fill();
                                         let columns = if narrow { 2 } else { 3 };
@@ -953,7 +1010,11 @@ impl Wizard {
                                     if ui
                                         .button("测试连接")
                                         .primary()
-                                        .disabled(self.proxy.value().is_none())
+                                        .disabled(
+                                            self.proxy.value().is_none()
+                                                || (!self.manual
+                                                    && self.profile.incoming.host.is_empty()),
+                                        )
                                         .clicked()
                                     {
                                         self.error = self.test(store).err();
@@ -1049,6 +1110,33 @@ impl Wizard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preset_changes_drop_credentials_before_switching_servers() {
+        let mut wizard = Wizard::new(None);
+        wizard.profile.email = "me@qq.com".into();
+        wizard.configure(false);
+        let id = wizard.profile.id.clone();
+        wizard.passwords = vault::Passwords::from("synthetic");
+        wizard.profile.email = "new@QQ.com".into();
+        wizard.address_changed();
+        assert!(wizard.passwords.valid());
+        assert_eq!(wizard.profile.outgoing.user, "new@QQ.com");
+
+        wizard.profile.email = "new@icloud.com".into();
+        wizard.address_changed();
+        assert!(!wizard.passwords.valid());
+        assert_eq!(wizard.profile.label, "icloud.com");
+        assert!(wizard.profile.outgoing.starttls);
+        assert!(!wizard.profile.auto_sent);
+        assert_eq!(wizard.profile.id, id);
+
+        wizard.profile.email = "new@Outlook.com".into();
+        wizard.address_changed();
+        assert!(wizard.profile.incoming.host.is_empty());
+        assert!(wizard.profile.outgoing.host.is_empty());
+        assert!(matches!(wizard.error, Some(Error::OAuth)));
+    }
 
     #[test]
     fn receive_only_save_restores_the_stored_sender_choice_after_retesting() {

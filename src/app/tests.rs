@@ -1424,6 +1424,49 @@ fn wizard_tracks_the_new_address_only_for_automatic_logins() {
 }
 
 #[test]
+fn wizard_rematches_servers_on_the_preset_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
+    h.type_text("mail@qq.com");
+    h.click(Role::Button, "继续");
+    h.settle();
+    assert!(h.find(Role::Label, "连接QQ 邮箱").is_some());
+    h.click(Role::TextInput, zh::ACCOUNT_LABEL);
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("生活");
+    h.settle();
+    assert!(h.find(Role::Label, "连接QQ 邮箱").is_some());
+    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("mail@icloud.com");
+    h.settle();
+    assert!(h.find(Role::Label, "连接iCloud").is_some());
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_LABEL).node.value(),
+        Some("生活")
+    );
+    h.resize(480, 800);
+    h.settle();
+    capture(&h, "wizard-preset-narrow");
+    h.click(Role::Button, zh::MANUAL_SETUP);
+    h.settle();
+    for (label, expected) in [
+        ("收信 · IMAP · 服务器", "imap.mail.me.com"),
+        ("收信 · IMAP · 登录用户名", "mail@icloud.com"),
+        ("发信 · SMTP · 服务器", "smtp.mail.me.com"),
+        ("发信 · SMTP · 登录用户名", "mail@icloud.com"),
+        ("发信 · SMTP · 端口", "587"),
+    ] {
+        assert_eq!(h.get(Role::TextInput, label).node.value(), Some(expected));
+    }
+}
+
+#[test]
 fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     let dir = tempfile::tempdir().unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
@@ -1450,6 +1493,7 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     assert!(h.find(Role::Label, "连接QQ 邮箱").is_some());
     h.click(Role::TextInput, zh::ACCOUNT_LABEL);
+    h.shortcut(Shortcut::command('a'));
     h.type_text("生活");
     h.settle();
     assert!(h.find(Role::Label, "连接QQ 邮箱").is_some());
