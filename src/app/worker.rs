@@ -137,7 +137,17 @@ impl Worker {
     }
 
     pub fn poll(&mut self, root: &Path, account: &Account, db: &Store, exit: bool) -> Result<bool> {
-        let stamp = now();
+        self.poll_at(root, account, db, exit, now())
+    }
+
+    fn poll_at(
+        &mut self,
+        root: &Path,
+        account: &Account,
+        db: &Store,
+        exit: bool,
+        stamp: i64,
+    ) -> Result<bool> {
         if self.proxy != account.incoming.proxy {
             self.proxy.clone_from(&account.incoming.proxy);
             if !account.paused && account.interval != u32::MAX {
@@ -306,15 +316,16 @@ fn receive(root: &Path, account: &Account, password: &str, tx: &Sender<Event>) -
         db.process_folders(account, password)?;
     }
     let update = |progress| tx.send(Event::Index(progress)).is_ok();
-    if account.pop {
+    let supports_idle = if account.pop {
         if !crate::storage::enough_space(root) {
             return Err(Error::Storage);
         }
         db.sync_pop(account, password, update)?;
+        false
     } else {
-        db.sync(account, password, update)?;
-    }
-    if tx.send(Event::Complete).is_err() || account.pop || account.interval != 0 {
+        db.sync(account, password, update)?
+    };
+    if tx.send(Event::Complete).is_err() || !supports_idle || account.interval != 0 {
         return Ok(());
     }
     let socket = account.incoming.connect()?;
@@ -619,6 +630,49 @@ mod tests {
                 assert_eq!(db.index().unwrap().len(), 1);
                 assert!(worker.next_sync < i64::MAX);
             }
+        }
+    }
+
+    #[test]
+    fn imap_without_idle_polls_on_deadline_and_reports_only_new_mail() {
+        use crate::account::loopback::serve_inbox;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        let mut account = Account::preset("mail@example.org");
+        account.save(&db, "", false).unwrap();
+        db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',9)", [&account.id])
+            .unwrap();
+        let mut worker = Worker::new(&account);
+        worker.secret = Some(Zeroizing::new("test".into()));
+        for total in 1..=2 {
+            let (incoming, peer) = serve_inbox(total, false, false);
+            account.incoming = incoming;
+            if total == 2 {
+                let deadline = worker.next_sync;
+                worker
+                    .poll_at(dir.path(), &account, &db, false, deadline - 1)
+                    .unwrap();
+                assert!(worker.sync.is_none());
+                assert_eq!(db.index().unwrap().len(), 1);
+            }
+            let start = worker.next_sync.max(now());
+            let started = std::time::Instant::now();
+            loop {
+                worker
+                    .poll_at(dir.path(), &account, &db, false, start)
+                    .unwrap();
+                if worker.sync.is_none() {
+                    break;
+                }
+                assert!(started.elapsed() < Duration::from_secs(12));
+                thread::sleep(Duration::from_millis(10));
+            }
+            peer.join().unwrap();
+            assert_eq!(worker.status, "已同步");
+            assert_eq!(worker.next_sync, start + 300);
+            assert_eq!(db.index().unwrap().len(), total as usize);
+            let arrivals = db.collect_arrivals(&account.id, true).unwrap();
+            assert_eq!(arrivals.len(), (total - 1) as usize);
         }
     }
 

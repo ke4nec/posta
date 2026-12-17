@@ -324,12 +324,13 @@ impl Store {
         Ok(raw.to_vec())
     }
 
+    /// Returns whether the authenticated server advertised IDLE during this sync.
     pub fn sync(
         &mut self,
         profile: &Account,
         secret: &str,
         mut changed: impl FnMut(SyncProgress) -> bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut session = profile.incoming.imap(secret)?;
         self.sync_folder(&mut session, profile, "INBOX", &mut changed)?;
         let list = session.list(None, Some("*")).map_err(|_| Error::Network)?;
@@ -353,7 +354,7 @@ impl Store {
             self.sync_folder(&mut session, profile, entry.name(), &mut changed)?;
         }
         let _ = session.logout();
-        Ok(())
+        Ok(caps.has_str("IDLE"))
     }
 
     fn sync_folder(
