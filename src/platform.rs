@@ -24,6 +24,7 @@ pub fn clipboard_files() -> Vec<std::path::PathBuf> {
     }
 }
 
+pub mod startup;
 pub mod transport;
 pub mod uninstall;
 pub mod vault;
@@ -371,29 +372,6 @@ impl Desktop {
         }
         events
     }
-}
-
-pub fn startup(enabled: bool, silent: bool) -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    let mut reg = std::process::Command::new("reg.exe");
-    reg.creation_flags(0x08000000)
-        .arg(if enabled { "add" } else { "delete" })
-        .args([
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-            "/v",
-            "Posta",
-            "/f",
-        ]);
-    if enabled {
-        let exe = std::env::current_exe()?;
-        let suffix = if silent { " --tray" } else { "" };
-        reg.args(["/t", "REG_SZ", "/d"])
-            .arg(format!("\"{}\"{suffix}", exe.display()));
-    }
-    if !reg.output()?.status.success() {
-        return Err(std::io::Error::other("startup"));
-    }
-    Ok(())
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

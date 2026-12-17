@@ -144,9 +144,13 @@ fn general(ui: &mut Ui<'_>, settings: &mut Settings) {
             .aria_label("关闭主窗口时");
         });
         rule(ui);
-        ui.switch(&mut settings.autostart, "登录 Windows 时启动");
-        if settings.autostart {
-            ui.switch(&mut settings.silent, "静默启动到托盘");
+        if let Some(issue) = settings.startup_issue {
+            ui.text(issue).muted();
+        } else {
+            ui.switch(&mut settings.autostart, zh::LOGIN_STARTUP);
+            if settings.autostart {
+                ui.switch(&mut settings.silent, zh::STARTUP_SILENT);
+            }
         }
     });
 }
@@ -951,10 +955,14 @@ impl Preferences {
             action = Some(PreferencesAction::Close);
         }
         if old != (settings.autostart, settings.silent)
-            && crate::platform::startup(settings.autostart, settings.silent).is_err()
+            && crate::platform::startup::set(settings.autostart, settings.silent).is_err()
         {
             (settings.autostart, settings.silent) = old;
-            self.message = "设置登录启动失败，请检查当前用户权限".into();
+            settings.apply_startup(crate::platform::startup::current());
+            self.message = settings
+                .startup_issue
+                .unwrap_or(zh::STARTUP_WRITE_FAILED)
+                .into();
         }
         let mut path = None;
         if let Some(outcome) = ui.file_dialog_outcome(removal::PICKER) {

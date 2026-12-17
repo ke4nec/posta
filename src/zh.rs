@@ -1,5 +1,10 @@
 pub const FOLLOW_SYSTEM: &str = "跟随系统主题";
 pub const SETTINGS_FAILED: &str = "无法读写窗口设置，本次更改将仅在当前窗口生效。";
+pub const LOGIN_STARTUP: &str = "登录 Windows 时启动";
+pub const STARTUP_SILENT: &str = "静默启动到托盘";
+pub const STARTUP_CONFLICT: &str = "登录启动项已被其他程序占用，请检查 Windows 启动设置。";
+pub const STARTUP_READ_FAILED: &str = "无法读取登录启动项，请检查当前用户权限。";
+pub const STARTUP_WRITE_FAILED: &str = "设置登录启动失败，请检查当前用户权限。";
 pub const BAD_MAIL: &str = "无法识别邮件，请选择有效的 EML 文件。";
 pub const READ_FAILED: &str = "读取邮件失败，请检查文件是否可用。";
 pub const ATTACHMENT: &str = "附件";

@@ -43,7 +43,10 @@ pub struct Settings {
     pub notify: bool,
     pub due_notify: bool,
     pub reminder_intro: bool,
+    #[serde(skip)]
     pub autostart: bool,
+    #[serde(skip)]
+    pub startup_issue: Option<&'static str>,
     pub silent: bool,
 }
 
@@ -67,6 +70,7 @@ impl Default for Settings {
             due_notify: true,
             reminder_intro: false,
             autostart: false,
+            startup_issue: None,
             silent: false,
         }
     }
@@ -77,7 +81,25 @@ impl Settings {
         let Some(root) = platform::data_root() else {
             return Err(io::ErrorKind::NotFound.into());
         };
-        Self::load_from(&root)
+        let mut settings = Self::load_from(&root)?;
+        settings.apply_startup(platform::startup::current());
+        Ok(settings)
+    }
+
+    pub fn apply_startup(&mut self, state: io::Result<platform::startup::Startup>) {
+        use platform::startup::Startup;
+        self.autostart = matches!(state, Ok(Startup::Window | Startup::Tray));
+        self.startup_issue = match state {
+            Ok(Startup::Off) => None,
+            Ok(mode) => {
+                self.silent = mode == Startup::Tray;
+                None
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                Some(crate::zh::STARTUP_CONFLICT)
+            }
+            Err(_) => Some(crate::zh::STARTUP_READ_FAILED),
+        };
     }
 
     pub(crate) fn load_from(root: &Path) -> io::Result<Self> {
@@ -256,6 +278,32 @@ mod tests {
         let small = (Rect::new(40., 0., 1024., 720.), true);
         assert_eq!(visible_bounds(saved, false, [small].into_iter()), small.0);
         assert_eq!(visible_bounds(saved, false, std::iter::empty()), saved);
+    }
+
+    #[test]
+    fn retained_preferences_cannot_reenable_a_removed_login_entry() {
+        use platform::startup::Startup;
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        std::fs::create_dir(&config).unwrap();
+        std::fs::write(
+            config.join("window.json"),
+            br#"{"autostart":true,"silent":true,"compact":true}"#,
+        )
+        .unwrap();
+        let mut settings = Settings::load_from(dir.path()).unwrap();
+        settings.apply_startup(Ok(Startup::Off));
+        assert!(!settings.autostart && settings.silent && settings.compact);
+        settings.apply_startup(Ok(Startup::Window));
+        assert!(settings.autostart && !settings.silent);
+        settings.apply_startup(Ok(Startup::Tray));
+        assert!(settings.autostart && settings.silent);
+        settings.apply_startup(Err(io::ErrorKind::AlreadyExists.into()));
+        assert!(!settings.autostart);
+        assert_eq!(settings.startup_issue, Some(crate::zh::STARTUP_CONFLICT));
+        settings.save(dir.path()).unwrap();
+        let reopened = Settings::load_from(dir.path()).unwrap();
+        assert!(reopened.startup_issue.is_none() && reopened.compact);
     }
 
     #[test]
