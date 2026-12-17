@@ -532,6 +532,7 @@ impl Posta {
         if live.actions.selecting {
             let valid: std::collections::HashSet<_> = visible.iter().map(|r| r.key).collect();
             live.actions.keys.retain(|key| valid.contains(key));
+            live.actions.anchor = live.actions.anchor.filter(|key| valid.contains(key));
         }
         let rendered = !self.preferences.open
             && self.editor.as_ref().is_none_or(|e| e.collapsed)

@@ -445,8 +445,11 @@ impl Organizer {
                         .small()
                         .clicked()
                     {
-                        self.selecting = !self.selecting;
-                        self.keys.clear();
+                        if self.selecting {
+                            self.clear_selection();
+                        } else {
+                            self.selecting = true;
+                        }
                     }
                     if self.selecting && ui.button("全选").small().clicked() {
                         self.keys.extend(visible.iter().map(|r| r.key));

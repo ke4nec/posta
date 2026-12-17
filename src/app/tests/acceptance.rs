@@ -481,6 +481,52 @@ fn mixed_mailbox_copies() -> (tempfile::TempDir, Store) {
 }
 
 #[test]
+fn keyboard_ranges_restart_at_the_new_selection_after_exiting_multiselect() {
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute_batch("
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES(3,'home','INBOX',0,11,unixepoch()-30,'测试','a@example.org','第三封','',1,0,0),
+              (4,'home','INBOX',0,12,unixepoch()-40,'测试','a@example.org','第四封','',1,0,0);
+    ").unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.settings.auto_read = 255;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click_at((351., 177.));
+    h.settle();
+    h.shortcut(Shortcut::new(Key::Down).shift());
+    h.settle();
+    let selection = |h: &Harness<Posta>| h.app.live.as_ref().unwrap().actions.keys.clone();
+    assert_eq!(selection(&h), [1, 2].into());
+    capture(&h, "keyboard-batch");
+    h.click(Role::Button, "退出多选");
+    h.settle();
+    let third = h.get(Role::Label, "第三封").center();
+    h.click_at(third);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(3));
+    h.shortcut(Shortcut::new(Key::Down).shift());
+    h.settle();
+    assert_eq!(
+        selection(&h),
+        [3, 4].into(),
+        "previous range leaked into the new selection"
+    );
+    h.shortcut(Shortcut::command('q'));
+    h.settle();
+    let unread: Vec<_> = db
+        .index()
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.unread)
+        .map(|r| r.key)
+        .collect();
+    assert_eq!(unread, [1, 2]);
+}
+
+#[test]
 fn star_controls_respect_read_only_mail_and_local_copies() {
     let (dir, db) = mixed_mailbox_copies();
     db.0.execute("INSERT INTO rights VALUES('work','INBOX',1,'star')", [])
