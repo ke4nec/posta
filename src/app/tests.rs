@@ -4,6 +4,131 @@ use cpui_test::{Harness, Role, Setup};
 mod acceptance;
 
 #[test]
+fn recipient_chips_keep_mixed_addresses_and_narrow_actions_accessible() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("work@example.org");
+    account.paused = true;
+    account.save(&store, None).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.resize(480, 600);
+    h.settle();
+    h.shortcut(Shortcut::command('n'));
+    h.settle();
+    let editor = h.app.editor.as_mut().unwrap();
+    let address =
+        "a.long.address.with.several.dots.that.exceeds.the.chip.width@department.example.org";
+    editor.to = address.into();
+    editor.cc = "alex@example.org; broken@; taylor@example.org".into();
+    h.settle();
+    h.click(Role::TextInput, zh::SUBJECT);
+    h.settle();
+    capture(&h, "recipient-chips-480");
+    for name in [address, "alex@example.org", "broken@", "taylor@example.org"] {
+        let rect = h.get(Role::Button, name).rect();
+        assert!(
+            rect.x >= 0. && rect.right() <= 480. - 18.,
+            "{name}: {rect:?}"
+        );
+    }
+    let remove = format!("{} {address}", zh::REMOVE_ADDRESS);
+    assert!(h.get(Role::Button, &remove).rect().right() < 480.);
+    let wrapped = h.get(Role::Button, address).rect();
+    assert!(wrapped.h >= 36., "long address must wrap: {wrapped:?}");
+    h.click_at((wrapped.x + 15., wrapped.bottom() - 7.));
+    h.settle();
+    assert!(h.find(Role::MenuItem, "移动到密送").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!h.app.editor.as_ref().unwrap().collapsed);
+    assert_eq!(h.focused().unwrap().name(), Some(address));
+    h.key(Key::Enter);
+    h.settle();
+    assert!(
+        h.find(Role::MenuItem, "移动到抄送").is_some(),
+        "keyboard menu"
+    );
+    h.key(Key::Escape);
+    h.settle();
+    h.key(Key::Space);
+    h.settle();
+    assert!(h.find(Role::MenuItem, "移动到密送").is_some(), "Space menu");
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, "taylor@example.org");
+    h.settle();
+    capture(&h, "recipient-move-480");
+    h.click(Role::MenuItem, "移动到密送");
+    h.settle();
+    let editor = h.app.editor.as_ref().unwrap();
+    assert_eq!(editor.cc, "alex@example.org, broken@");
+    assert_eq!(editor.bcc, "taylor@example.org");
+    h.click(Role::Button, "broken@");
+    h.settle();
+    h.key(Key::Down);
+    h.key(Key::Enter);
+    h.settle();
+    let editor = h.app.editor.as_ref().unwrap();
+    assert!(!editor.cc.contains("broken@"));
+    assert!(editor.to.contains("broken@") || editor.bcc.contains("broken@"));
+    h.click(Role::Button, "移除地址 broken@");
+    h.settle();
+    assert_eq!(h.app.editor.as_ref().unwrap().cc, "alex@example.org");
+    let editor = h.app.editor.as_ref().unwrap();
+    assert_eq!(editor.to, address);
+    assert_eq!(editor.bcc, "taylor@example.org");
+    h.resize(1280, 800);
+    h.ctx.set_themes(Palette::theme(true), Palette::theme(true));
+    h.settle();
+    let wide = h.get(Role::Button, address).rect();
+    assert!(wide.h < wrapped.h, "chip must shrink with reflow: {wide:?}");
+    capture(&h, "recipient-chips-1280-dark");
+    h.resize(480, 600);
+    h.settle();
+    let edit = h
+        .all(Role::Button)
+        .into_iter()
+        .find(|n| n.name() == Some(zh::EDIT_ADDRESS))
+        .unwrap()
+        .rect();
+    h.click_at((edit.x + 12., edit.y + 12.));
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some(zh::TO));
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("\"陈, 霞\" <chen@example.org>；broken@, jane@example.org");
+    h.settle();
+    capture(&h, "recipient-edit-480");
+    h.click(Role::TextInput, zh::SUBJECT);
+    h.settle();
+    assert!(
+        h.find(Role::Button, "\"陈, 霞\" <chen@example.org>")
+            .is_some()
+    );
+    let (light, dark) = Palette::themes(crate::platform::VisualPreferences {
+        contrast: Some(crate::platform::ContrastColors {
+            background: cpui::Color::hex(0x000000),
+            text: cpui::Color::hex(0xffffff),
+            highlight: cpui::Color::hex(0xffff00),
+            highlighted_text: cpui::Color::hex(0x000000),
+        }),
+        ..Default::default()
+    });
+    h.ctx.set_themes(light, dark);
+    h.settle();
+    capture(&h, "recipient-contrast-480");
+    h.click(Role::Button, "\"陈, 霞\" <chen@example.org>");
+    h.settle();
+    h.click(Role::MenuItem, "移动到抄送");
+    h.settle();
+    let editor = h.app.editor.as_ref().unwrap();
+    assert_eq!(editor.to, "broken@, jane@example.org");
+    assert_eq!(editor.cc, "alex@example.org, \"陈, 霞\" <chen@example.org>");
+}
+
+#[test]
 fn title_and_panes_follow_the_window() {
     let mut h = window(1080);
     h.settle();

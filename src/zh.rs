@@ -41,6 +41,15 @@ pub const NEW: &str = "写邮件";
 pub const RESUME: &str = "继续编辑";
 pub const MINIMIZE: &str = "收起编辑器";
 pub const TO: &str = "收件人";
+pub const BCC: &str = "密送";
+pub const INVALID_ADDRESS: &str = "地址无效";
+pub const MOVE_ADDRESS: &str = "移动到其他收件栏";
+pub const REMOVE_ADDRESS: &str = "移除地址";
+pub const EDIT_ADDRESS: &str = "编辑地址";
+
+pub fn move_address_to(label: &str) -> String {
+    format!("移动到{label}")
+}
 pub const FROM: &str = "发件人";
 pub const SUBJECT: &str = "主题";
 pub const BODY: &str = "正文";

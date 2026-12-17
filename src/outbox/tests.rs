@@ -49,6 +49,50 @@ fn draft() -> Draft {
 }
 
 #[test]
+fn quoted_recipient_separators_and_invalid_parts_survive_draft_editing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let mut letter = draft();
+    letter.content.to =
+        "\"陈, 霞\" <chen@example.org>；\"A\\\"; B\" <b@example.org>\r\nc@example.org".into();
+    letter.content.cc = "other@example.org".into();
+    letter.content.bcc = "secret@example.org".into();
+    let (recipients, wire) = letter.prepare().unwrap();
+    assert_eq!(
+        recipients,
+        [
+            "chen@example.org",
+            "b@example.org",
+            "c@example.org",
+            "other@example.org",
+            "secret@example.org",
+        ]
+    );
+    let message = String::from_utf8_lossy(&wire);
+    let headers = message.split_once("\r\n\r\n").unwrap().0.to_lowercase();
+    assert!(!headers.contains("secret@example.org"));
+    assert!(!headers.contains("\nbcc:"));
+    db.save(&letter, None).unwrap();
+    for invalid in [
+        "good@example.org, broken@, other@example.org",
+        "\"open, good@example.org",
+        "\"line\nbreak\" <user@example.org>",
+        "good@example.org trailing",
+        "; ， ;",
+    ] {
+        letter.content.cc = invalid.into();
+        assert!(
+            matches!(db.save(&letter, Some(0)), Err(Error::Invalid)),
+            "{invalid:?}"
+        );
+        assert_eq!(
+            db.draft(&letter.id).unwrap().content.cc,
+            "other@example.org"
+        );
+    }
+}
+
+#[test]
 fn unwritable_diagnostics_do_not_change_recipient_results() {
     let dir = tempfile::tempdir().unwrap();
     let draft = draft();

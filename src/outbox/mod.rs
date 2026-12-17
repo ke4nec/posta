@@ -3,7 +3,7 @@ pub mod smtp;
 pub(crate) mod tests;
 
 use crate::mail::attachment::Attachment;
-use lettre::message::{Mailbox, Mailboxes, Message, MultiPart, SinglePart, header::ContentType};
+use lettre::message::{Mailbox, Message, MultiPart, SinglePart, header::ContentType};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -114,41 +114,35 @@ impl Default for Draft {
     }
 }
 
-pub fn addresses(value: &str) -> Result<Vec<Mailbox>> {
-    if value.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut normalized = String::new();
+/// Keep the original spelling (including quoted display names) when editing a list.
+pub(crate) fn address_parts(value: &str) -> impl Iterator<Item = &str> {
     let mut quoted = false;
     let mut escaped = false;
-    for ch in value.chars() {
-        match ch {
-            '"' if !escaped => {
+    value
+        .split(move |ch| {
+            if ch == '"' && !escaped {
                 quoted = !quoted;
-                normalized.push(ch);
             }
-            '\r' | '\n' if quoted => return Err(Error::Invalid),
-            '\r' | '\n' | ',' | ';' | '，' | '；' if !quoted => {
-                if !normalized.trim_end().ends_with(',') && !normalized.trim().is_empty() {
-                    normalized.push(',');
-                }
-            }
-            _ => normalized.push(ch),
+            escaped = ch == '\\' && !escaped;
+            !quoted && matches!(ch, '\r' | '\n' | ',' | ';' | '，' | '；')
+        })
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+}
+
+pub fn addresses(value: &str) -> Result<Vec<Mailbox>> {
+    let mut recipients = Vec::new();
+    for part in address_parts(value) {
+        // A newline inside a quoted name cannot be copied to an outgoing header.
+        if part.contains(['\r', '\n']) {
+            return Err(Error::Invalid);
         }
-        escaped = ch == '\\' && !escaped;
+        recipients.push(part.parse::<Mailbox>().map_err(|_| Error::Invalid)?);
     }
-    if quoted {
+    if recipients.is_empty() && !value.trim().is_empty() {
         return Err(Error::Invalid);
     }
-    let list = normalized
-        .trim()
-        .trim_end_matches(',')
-        .parse::<Mailboxes>()
-        .map_err(|_| Error::Invalid)?;
-    if list.iter().next().is_none() {
-        return Err(Error::Invalid);
-    }
-    Ok(list.into_iter().collect())
+    Ok(recipients)
 }
 
 impl Draft {
