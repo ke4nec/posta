@@ -14,14 +14,7 @@ const SAMPLES: [&[u8]; 7] = [
     include_bytes!("../../assets/mail/code.eml"),
 ];
 
-#[derive(Default, PartialEq, Copy, Clone)]
-pub enum Folder {
-    #[default]
-    Inbox,
-    Starred,
-    Account(usize),
-    Server(usize),
-}
+pub use crate::components::library::{Filter, Folder};
 
 impl Folder {
     pub fn title(self) -> &'static str {
@@ -32,8 +25,6 @@ impl Folder {
         }
     }
 }
-
-pub use crate::components::library::Filter;
 
 pub struct Header {
     pub sample: usize,

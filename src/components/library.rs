@@ -13,6 +13,36 @@ use std::{
 };
 
 #[derive(Default, PartialEq, Copy, Clone)]
+pub enum Folder {
+    #[default]
+    Inbox,
+    Starred,
+    Account(usize),
+    Server(usize),
+}
+
+impl Folder {
+    pub fn resolve(
+        accounts: &[Account],
+        folders: &[(String, String)],
+        owner: &str,
+        folder: &str,
+    ) -> Option<Self> {
+        if folder == "INBOX" {
+            return accounts
+                .iter()
+                .position(|a| a.id == owner)
+                .map(Self::Account);
+        }
+        let name = crate::sync::decode_folder(folder);
+        folders
+            .iter()
+            .position(|(id, label)| id == owner && *label == name)
+            .map(Self::Server)
+    }
+}
+
+#[derive(Default, PartialEq, Copy, Clone)]
 pub enum Filter {
     #[default]
     All,
@@ -330,40 +360,48 @@ impl Library {
         }
         Ok(changed)
     }
-    pub fn navigation(
-        &mut self,
+    pub fn pinned_folders(
+        &self,
         ui: &mut Ui<'_>,
         accounts: &[Account],
-        query: &mut String,
-    ) -> bool {
+        folders: &[(String, String)],
+        current: &mut Option<Folder>,
+    ) {
+        if self.catalog.pins.is_empty() {
+            return;
+        }
+        ui.key("pins", |ui| {
+            ui.collapsible("常用文件夹")
+                .default_open(true)
+                .children(|ui| {
+                    for (id, folder) in &self.catalog.pins {
+                        let Some(account) = accounts.iter().find(|a| a.id == *id) else {
+                            continue;
+                        };
+                        let Some(target) = Folder::resolve(accounts, folders, id, folder) else {
+                            continue;
+                        };
+                        let name = match target {
+                            Folder::Server(i) => &folders[i].1,
+                            _ => "收件箱",
+                        };
+                        let label = account.short_name(accounts);
+                        ui.key((id, folder), |ui| {
+                            ui.sidebar_item(
+                                current,
+                                Some(target),
+                                format_args!("{label} · {name}"),
+                            )
+                            .icon(cpui::IconName::FolderOpen);
+                        });
+                    }
+                });
+        });
+    }
+
+    pub fn navigation(&mut self, ui: &mut Ui<'_>, query: &mut String) -> bool {
         let mut selected = None;
         let mut smart = None;
-        if !self.catalog.pins.is_empty() {
-            ui.key("pins", |ui| {
-                ui.collapsible("常用文件夹")
-                    .default_open(true)
-                    .children(|ui| {
-                        for (id, folder) in &self.catalog.pins {
-                            if let Some(a) = accounts.iter().find(|a| a.id == *id) {
-                                let name = crate::sync::decode_folder(folder);
-                                if ui
-                                    .button(format!("{} · {}", a.short_name(accounts), name))
-                                    .ghost()
-                                    .w_fill()
-                                    .clicked()
-                                {
-                                    selected = Some(Criteria {
-                                        accounts: vec![id.clone()],
-                                        folder: Some(name),
-                                        include_deleted: true,
-                                        ..Default::default()
-                                    });
-                                }
-                            }
-                        }
-                    })
-            });
-        }
         if !self.catalog.tags.is_empty() || !self.catalog.groups.is_empty() {
             ui.key("tags-group", |ui| {
                 ui.collapsible("标签").default_open(true).children(|ui| {

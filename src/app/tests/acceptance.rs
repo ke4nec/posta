@@ -384,6 +384,141 @@ fn repairing_a_smart_folder_keeps_valid_scope_and_deleting_it_preserves_mail() {
 }
 
 #[test]
+fn pinned_folders_keep_account_identity_and_unread_navigation_stays_in_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    for (id, label) in [("work", "工作"), ("home", "个人")] {
+        let mut account = Account::preset(&format!("{id}@example.org"));
+        account.id = id.into();
+        account.label = label.into();
+        account.paused = true;
+        account.primary = id == "work";
+        account.save(&db, "", false).unwrap();
+    }
+    db.0.execute_batch("
+        INSERT INTO folders VALUES('work','INBOX',1),('home','INBOX',1),
+                                  ('work','Trips',1),('home','Trips',1),('work','Tasks',1);
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES (1,'work','Trips',1,1,110,'出行','a@example.org','出差','',1,0,0),
+               (2,'home','Trips',1,1,108,'出行','a@example.org','度假','',1,0,0),
+               (3,'work','Tasks',1,1,109,'工作','b@example.org','新任务','',1,0,0),
+               (4,'work','Tasks',1,2,107,'工作','b@example.org','已读任务','',0,0,0),
+               (5,'work','Tasks',1,3,106,'工作','b@example.org','星标任务','',1,1,0),
+               (6,'work','Tasks',1,4,105,'工作','b@example.org','旧任务','',1,0,0),
+               (7,'home','INBOX',1,1,104,'个人','c@example.org','已读通知','',0,0,0);
+    ").unwrap();
+    db.0.execute(
+        "UPDATE messages SET body=?1",
+        [include_bytes!("../../../assets/mail/ride.eml").as_slice()],
+    )
+    .unwrap();
+    db.pin("work", "Trips", true).unwrap();
+    db.pin("home", "Trips", true).unwrap();
+    db.pin("work", "Tasks", true).unwrap();
+    db.pin("home", "INBOX", true).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let work = "工作 · Trips";
+    let home = "个人 · Trips";
+    let tasks = "工作 · Tasks";
+    let inbox = live.inbox().unwrap();
+    let mut h = window(1280);
+    h.app.settings.auto_read = 255;
+    h.app.inbox = Some(inbox);
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Link, home);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    let wait_for_body = |h: &mut Harness<Posta>, key| {
+        wait_until(h, |app| {
+            app.live
+                .as_ref()
+                .is_some_and(|live| live.loaded == Some(key) && live.body.is_some())
+        });
+    };
+    wait_for_body(&mut h, 2);
+    h.settle();
+    capture(&h, "pins-home");
+    h.click(Role::Button, "整理");
+    h.settle();
+    capture(&h, "pins-menu");
+    h.click(Role::MenuItem, "置顶");
+    h.settle();
+    let pins = db.catalog().unwrap().pins;
+    assert_eq!(pins[0], ("home".into(), "Trips".into()));
+    assert_eq!(pins[1], ("work".into(), "Trips".into()));
+    h.click(Role::Button, "整理");
+    h.settle();
+    h.click(Role::MenuItem, "取消固定");
+    h.settle();
+    assert!(h.find(Role::Link, home).is_none());
+    assert!(h.find(Role::Link, work).is_some());
+    assert!(
+        db.folders()
+            .unwrap()
+            .contains(&("home".into(), "Trips".into()))
+    );
+    assert!(db.index().unwrap().iter().any(|r| r.key == 2));
+    h.click(Role::Link, tasks);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 4);
+    h.click(Role::RadioButton, zh::UNREAD);
+    h.click(Role::Button, "时间");
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert_eq!(inbox.visible.len(), 3);
+    assert_eq!(
+        [inbox.row_key(0), inbox.row_key(1), inbox.row_key(2)],
+        [Some(5), Some(3), Some(6)]
+    );
+    assert_eq!(db.view_sort("folder:work:Tasks").unwrap(), 1);
+    h.click(Role::Link, work);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+    h.click(Role::Link, tasks);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(5));
+    assert!(h.find(Role::Button, zh::EXIT_SEARCH).is_none());
+    h.click_at((350., 176.));
+    h.settle();
+    wait_for_body(&mut h, 5);
+    h.settle();
+    capture(&h, "pins-tasks");
+    for key in [3, 6] {
+        h.key(Key::F8);
+        h.settle();
+        assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(key));
+        wait_for_body(&mut h, key);
+    }
+    h.key(Key::F8);
+    h.settle();
+    capture(&h, "pins-wrap");
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(6));
+    h.key(Key::F8);
+    h.settle();
+    h.click(Role::Button, "从头查找");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(5));
+    h.key(Key::F8);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(3));
+    assert_eq!(db.index().unwrap().iter().filter(|r| r.unread).count(), 5);
+
+    h.click(Role::RadioButton, zh::ALL);
+    h.click(Role::Link, "个人 · 收件箱");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(7));
+    h.click_at((350., 176.));
+    h.key(Key::F8);
+    h.settle();
+    capture(&h, "pins-read");
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(7));
+    assert!(h.find(Role::Label, "当前范围内没有未读邮件").is_some());
+}
+
+#[test]
 fn arrivals_follow_the_view_and_preserve_scroll_and_selection() {
     let dir = tempfile::tempdir().unwrap();
     let db = Store::open(dir.path()).unwrap();

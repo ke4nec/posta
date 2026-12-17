@@ -162,11 +162,17 @@ impl Posta {
                         editor.collapsed = false;
                         ui.close_dialog("nav");
                     }
+                    if let Some(live) = &self.live {
+                        inbox.library.pinned_folders(
+                            ui,
+                            &live.accounts,
+                            &inbox.folders,
+                            &mut current,
+                        );
+                    }
                     let origin = inbox.search_origin(self.top);
                     if let Some(live) = &mut self.live
-                        && inbox
-                            .library
-                            .navigation(ui, &live.accounts, &mut inbox.query)
+                        && inbox.library.navigation(ui, &mut inbox.query)
                     {
                         live.queue = None;
                         inbox.library.return_to.get_or_insert(origin);

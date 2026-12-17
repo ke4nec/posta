@@ -110,13 +110,12 @@ impl Posta {
             return;
         };
         let record = &inbox.records[inbox.headers[i].sample];
-        let folder = if record.folder == "INBOX" {
-            super::inbox::Folder::Account(inbox.headers[i].account)
-        } else if let Some(n) = inbox.folders.iter().position(|(a, f)| {
-            a == &record.account && f == &crate::sync::decode_folder(&record.folder)
-        }) {
-            super::inbox::Folder::Server(n)
-        } else {
+        let Some(folder) = super::inbox::Folder::resolve(
+            &live.accounts,
+            &inbox.folders,
+            &record.account,
+            &record.folder,
+        ) else {
             self.message = Some("原邮件待定位");
             return;
         };
