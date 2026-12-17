@@ -507,6 +507,86 @@ fn tab_to(h: &mut Harness<Posta>, role: Role, name: &str) {
 }
 
 #[test]
+fn crowded_draft_keeps_body_and_footer_accessible() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("work@example.org");
+    account.paused = true;
+    account.save(&store, None).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = Harness::with(
+        Setup::new()
+            .size(960, 516)
+            .scale(2.)
+            .fonts(options().fonts)
+            .theme(Palette::theme(false)),
+        Posta {
+            inbox: Some(live.inbox().unwrap()),
+            live: Some(live),
+            ..Posta::default()
+        },
+    );
+    h.ctx.set_locale(cpui::Locale::zh_cn());
+    h.settle();
+    h.shortcut(Shortcut::command('n'));
+    h.settle();
+    let editor = h.app.editor.as_mut().unwrap();
+    let group = "test.one@example.org, test.two@example.org, test.three@example.org, test.four@example.org, test.five@example.org";
+    editor.to = group.into();
+    editor.cc = group.into();
+    editor.bcc = group.into();
+    editor.signature = "项目组".into();
+    let png = include_bytes!("../../../assets/logo.png").as_slice();
+    for _ in 0..3 {
+        editor.attach_screenshot(cpui::ClipboardImage::from_png(png).unwrap());
+    }
+    h.settle();
+    for (width, height) in [(960, 516), (480, 600), (1280, 800)] {
+        h.resize(width, height);
+        h.settle();
+        let send = h.get(Role::Button, zh::SEND).rect();
+        let body = h.get(Role::MultilineTextInput, zh::BODY).rect();
+        let discard = h.get(Role::Button, zh::DISCARD).rect();
+        assert!(discard.y >= 52.);
+        assert!(body.h >= 152.);
+        assert!(send.bottom() <= height as f32);
+        assert!(h.get(Role::Button, zh::ATTACH).rect().bottom() <= height as f32);
+    }
+    h.resize(960, 516);
+    h.settle();
+    h.click(Role::TextInput, zh::SUBJECT);
+    h.settle();
+    h.key(Key::Tab);
+    h.settle();
+    let body = h.get(Role::MultilineTextInput, zh::BODY).rect();
+    capture(&h, "short-compose-body");
+    assert_eq!(h.focused().unwrap().name(), Some(zh::BODY));
+    assert!(body.bottom() <= h.get(Role::Button, zh::SEND).rect().y);
+    h.type_text("请查收附件。");
+    h.settle();
+    tab_to(&mut h, Role::Button, zh::REMOVE);
+    let remove = h.focused().unwrap().rect();
+    capture(&h, "short-compose-files");
+    assert!(remove.bottom() <= h.get(Role::Button, zh::SEND).rect().y);
+    h.key(Key::Enter);
+    h.settle();
+    assert_eq!(h.app.editor.as_ref().unwrap().draft.files.len(), 2);
+    h.click(Role::Button, zh::DISCARD);
+    h.settle();
+    let keep = h.get(Role::Button, zh::KEEP).rect();
+    assert!(keep.y >= 52. && keep.bottom() <= 516.);
+    h.click(Role::Button, zh::KEEP);
+    h.settle();
+    h.click(Role::Button, "存草稿");
+    h.settle();
+    let id = &h.app.editor.as_ref().unwrap().draft.id;
+    let saved = store.draft(id).unwrap();
+    assert_eq!(saved.files.len(), 2);
+    assert_eq!(saved.content.body, "请查收附件。");
+    assert_eq!(saved.content.bcc, group);
+}
+
+#[test]
 fn keyboard_search_pages_to_attachment_and_replies_above_quote() {
     let (dir, db) = mixed_mailbox_copies();
     db.0.execute(

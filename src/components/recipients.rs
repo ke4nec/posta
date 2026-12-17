@@ -133,8 +133,9 @@ impl Recipients {
             let label = LABELS[index];
             ui.key(label, |ui| {
                 let mut blur = false;
-                ui.row().w_fill().items_center().gap(5).children(|ui| {
-                    ui.text(label).w(58).muted();
+                let field_width = ui.available_width();
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.text(label).w(44).muted();
                     let parts: Vec<_> = address_parts(input).collect();
                     if self.active != Some(index) && !parts.is_empty() {
                         let mut change = None;
@@ -145,7 +146,8 @@ impl Recipients {
                                 .gap(4)
                                 .items_center()
                                 .children(|ui| {
-                                    let max_width = ui.available_width() - 8.;
+                                    // Field label, edit button, and the two row gaps.
+                                    let max_width = field_width - 44. - 32. - 2. * 8.;
                                     for (i, address) in parts.iter().enumerate() {
                                         ui.key(i, |ui| {
                                             if let Some(operation) =

@@ -405,16 +405,19 @@ impl Editor {
         } else if self.collapsed {
             340.0
         } else {
-            (width * 0.51).clamp(550.0, 740.0)
+            (width - 36.0).min(620.0)
         };
+        let right = if full { 0.0 } else { 18.0 };
+        let bottom = if full || self.collapsed { 0.0 } else { 16.0 };
+        // Keep the main title bar reachable even when the work area is short.
+        let available = height - 52.0 - bottom;
         let h = if self.collapsed {
             52.0
         } else if full {
-            height - 52.0
+            available
         } else {
-            (height * 0.78).clamp(454.0, 700.0)
+            available.min(580.0)
         };
-        let right = if full { 0.0 } else { 18.0 };
         let mut remove = false;
         let composing = !ui.input().preedit.is_empty();
         let active = self.editing && !self.collapsed && !composing && self.confirmation.is_none();
@@ -458,10 +461,10 @@ impl Editor {
                 });
             }
         }
-        ui.overlay(Place::At(width - w - right, height - h))
+        ui.overlay(Place::At(width - w - right, height - h - bottom))
             .size(w, h)
             .bg(theme.background)
-            .rounded_t(13)
+            .rounded(13)
             .bordered()
             .shadow_lg()
             .children(|ui| {
@@ -579,96 +582,101 @@ impl Editor {
                             }
                         });
                     }
-                    ui.row()
-                        .h(34)
-                        .w_fill()
-                        .items_center()
-                        .gap(6)
-                        .children(|ui| {
-                            ui.text(zh::FROM).w(58).muted();
-                            self.sender_field(ui, accounts, store.is_none());
-                        });
-                    rule(ui);
-                    if store.is_some() {
-                        self.editing |= self.recipients.show(ui, &mut self.draft.content, entries);
-                    } else {
-                        ui.row().w_fill().items_center().children(|ui| {
-                            ui.text(zh::TO).w(64).muted();
-                            ui.textarea(&mut self.to)
-                                .aria_label(zh::TO)
-                                .placeholder(zh::PASTE)
-                                .multiline(1)
-                                .max_rows(3)
-                                .unframed()
-                                .w_fill();
-                        });
-                        rule(ui);
-                    }
-                    ui.row().w_fill().items_center().children(|ui| {
-                        ui.text(zh::SUBJECT).w(64).muted();
-                        self.editing |= ui
-                            .text_input(&mut self.subject)
-                            .aria_label(zh::SUBJECT)
-                            .placeholder(zh::SUBJECT)
-                            .unframed()
+                    // Keep confirmation and send actions in view while editing long drafts.
+                    ui.scroll().fill().gap(4).children(|ui| {
+                        ui.row()
+                            .h(34)
                             .w_fill()
-                            .response()
-                            .focused();
-                    });
-                    rule(ui);
-                    let edit = ui
-                        .textarea(&mut self.body)
-                        .aria_label(zh::BODY)
-                        .unframed()
-                        .h_fill()
-                        .w_fill()
-                        .response();
-                    self.editing |= edit.focused();
-                    if self.restore {
-                        ui.focus(&edit);
-                        if let Some(range) = &self.selection {
-                            ui.select_text(&edit, range.clone());
+                            .items_center()
+                            .gap(8)
+                            .children(|ui| {
+                                ui.text(zh::FROM).w(44).muted();
+                                self.sender_field(ui, accounts, store.is_none());
+                            });
+                        rule(ui);
+                        if store.is_some() {
+                            self.editing |=
+                                self.recipients.show(ui, &mut self.draft.content, entries);
+                        } else {
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.text(zh::TO).w(44).muted();
+                                ui.textarea(&mut self.to)
+                                    .aria_label(zh::TO)
+                                    .placeholder(zh::PASTE)
+                                    .multiline(1)
+                                    .max_rows(3)
+                                    .unframed()
+                                    .w_fill();
+                            });
+                            rule(ui);
                         }
-                        self.restore = false;
-                    } else if let Some(selection) = ui.text_selection(&edit) {
-                        self.selection = Some(selection.range());
-                    }
-                    if store.is_some() {
-                        ui.row().w_fill().items_center().children(|ui| {
-                            ui.text("签名").w(64).muted();
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.text(zh::SUBJECT).w(44).muted();
                             self.editing |= ui
-                                .text_input(&mut self.signature)
-                                .aria_label("签名")
+                                .text_input(&mut self.subject)
+                                .aria_label(zh::SUBJECT)
+                                .placeholder(zh::SUBJECT)
                                 .unframed()
                                 .w_fill()
                                 .response()
                                 .focused();
                         });
-                    }
-                    if !self.draft.files.is_empty() {
-                        let mut delete = None;
-                        ui.scroll().w_fill().max_h(74).children(|ui| {
-                            for (i, file) in self.draft.files.iter().enumerate() {
-                                ui.row().w_fill().gap(6).items_center().children(|ui| {
-                                    ui.icon(IconName::Paperclip).size(14);
-                                    ui.text(format!(
-                                        "{}  ·  {}",
-                                        file.name,
-                                        file_size(file.data.len())
-                                    ))
-                                    .w_fill()
-                                    .truncate();
-                                    if action(ui, IconName::Close, zh::REMOVE) {
-                                        delete = Some(i);
-                                    }
-                                });
-                            }
+                        rule(ui);
+                        let edit = ui.column().fill().min_h(152).children(|ui| {
+                            ui.textarea(&mut self.body)
+                                .aria_label(zh::BODY)
+                                .unframed()
+                                .h_fill()
+                                .w_fill()
+                                .response()
                         });
-                        if let Some(index) = delete {
-                            self.draft.files.remove(index);
-                            self.changed();
+                        self.editing |= edit.focused();
+                        if self.restore {
+                            ui.focus(&edit);
+                            if let Some(range) = &self.selection {
+                                ui.select_text(&edit, range.clone());
+                            }
+                            self.restore = false;
+                        } else if let Some(selection) = ui.text_selection(&edit) {
+                            self.selection = Some(selection.range());
                         }
-                    }
+                        if store.is_some() {
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.text("签名").w(44).muted();
+                                self.editing |= ui
+                                    .text_input(&mut self.signature)
+                                    .aria_label("签名")
+                                    .unframed()
+                                    .w_fill()
+                                    .response()
+                                    .focused();
+                            });
+                        }
+                        if !self.draft.files.is_empty() {
+                            let mut delete = None;
+                            ui.scroll().w_fill().max_h(74).children(|ui| {
+                                for (i, file) in self.draft.files.iter().enumerate() {
+                                    ui.row().w_fill().gap(6).items_center().children(|ui| {
+                                        ui.icon(IconName::Paperclip).size(14);
+                                        ui.text(format!(
+                                            "{}  ·  {}",
+                                            file.name,
+                                            file_size(file.data.len())
+                                        ))
+                                        .w_fill()
+                                        .truncate();
+                                        if action(ui, IconName::Close, zh::REMOVE) {
+                                            delete = Some(i);
+                                        }
+                                    });
+                                }
+                            });
+                            if let Some(index) = delete {
+                                self.draft.files.remove(index);
+                                self.changed();
+                            }
+                        }
+                    });
                     rule(ui);
                     ui.row().w_fill().gap(8).items_center().children(|ui| {
                         let size = self.draft.files.iter().map(|f| f.data.len()).sum::<usize>();
