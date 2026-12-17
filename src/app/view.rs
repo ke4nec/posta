@@ -9,7 +9,7 @@ use crate::components::{
 use crate::settings::Mode;
 use crate::{
     components::{
-        MailTitleBar, Palette, action,
+        MailLayout, Palette, action,
         editor::Editor,
         library::{NavigationAction, count_label},
         mail_actions::{MailAction, MailActions},
@@ -72,7 +72,7 @@ impl Posta {
             });
             return;
         }
-        let bar = MailTitleBar::new(ui.window_size().0, self.collapsed);
+        let bar = MailLayout::new(ui.window_size().0, self.collapsed);
         if bar.sidebar {
             let mut nav = self.nav;
             ui.resizable(&mut nav)
@@ -461,9 +461,9 @@ impl Posta {
         });
     }
 
-    fn work(&mut self, ui: &mut Ui<'_>, bar: &MailTitleBar) {
+    fn work(&mut self, ui: &mut Ui<'_>, bar: &MailLayout) {
         let width = ui.window_size().0;
-        let narrow = width < 760.0;
+        let narrow = width < MailLayout::TWO_PANE_WIDTH;
         // CPUI initially measures children against the window. Constrain both
         // splits so wide mail content cannot expand their first layout.
         let available = if bar.sidebar {
@@ -475,14 +475,14 @@ impl Posta {
             ui.row()
                 .h(51)
                 .w_fill()
-                .px(MailTitleBar::PADDING)
+                .px(MailLayout::PADDING)
                 .items_center()
-                .gap(MailTitleBar::GAP)
+                .gap(MailLayout::GAP)
                 .drag_window()
                 .children(|ui| {
                     if !bar.sidebar {
                         if action(ui, I::Menu, zh::SHOW_NAV) {
-                            if width >= MailTitleBar::SIDEBAR_WIDTH {
+                            if width >= MailLayout::SIDEBAR_WIDTH {
                                 self.collapsed = false;
                             } else {
                                 ui.open_dialog("nav");
@@ -546,7 +546,7 @@ impl Posta {
                                 self.loading = None;
                                 self.reader = Reader::new(&self.settings);
                             }
-                            if bar.search_width > 300.0 && inbox.query.is_empty() {
+                            if width >= MailLayout::SIDEBAR_WIDTH && inbox.query.is_empty() {
                                 ui.text("Ctrl K").text_sm().muted();
                             }
                             if self.live.is_some() && action(ui, I::List, "高级搜索") {
@@ -630,7 +630,7 @@ impl Posta {
                     self.list(ui);
                 }
             } else {
-                let initial = (width * 0.28).clamp(336.0, 410.0) - DIVIDER;
+                let initial = MailLayout::default_list_width(width) - DIVIDER;
                 let preferred = self.list.unwrap_or(initial);
                 let mut list = preferred;
                 let reading_width = (available - list - DIVIDER).max(MIN_READER);
@@ -674,7 +674,7 @@ impl Posta {
                             .font_semibold()
                             .text_size(17);
                         ui.spacer();
-                        if ui.window_size().0 < 760.
+                        if ui.window_size().0 < MailLayout::TWO_PANE_WIDTH
                             && ui
                                 .button(zh::BATCH_ACTIONS)
                                 .primary()
@@ -1061,7 +1061,8 @@ impl Posta {
             if let Some(id) = select {
                 inbox.selected = Some(id);
                 self.reader = Reader::new(&self.settings);
-                self.reading = move_to.is_none() || ui.window_size().0 >= 760.0;
+                self.reading =
+                    move_to.is_none() || ui.window_size().0 >= MailLayout::TWO_PANE_WIDTH;
                 ui.request_repaint();
                 self.loading = None;
                 self.local = None;

@@ -26,6 +26,16 @@ fn title_and_panes_follow_the_window() {
     };
     check_bounds(&h, 1080.);
 
+    for (width, list_width) in [(760, 300.), (900, 333.), (1079, 350.)] {
+        h.resize(width, 720);
+        h.settle();
+        let reply = h.get(Role::Button, zh::REPLY).rect();
+        assert_eq!(reply.x, list_width + 10.);
+        assert_eq!(reply.w, 32.);
+        assert!(h.find(Role::Label, "Ctrl K").is_none());
+        check_bounds(&h, width as f32);
+    }
+
     h.resize(1440, 720);
     h.settle();
     // Drag both dividers to their limits, then shrink to the two-pane minimum.
@@ -465,7 +475,11 @@ fn header_details_close_before_leaving_the_message() {
     assert!(h.find(Role::Label, zh::CC).is_some());
     let recipient = &h.app.local.as_ref().unwrap().letter.recipient;
     let field = h.find(Role::Label, recipient).unwrap().rect();
-    assert!(field.h >= 40. && field.x + field.w <= 456.);
+    assert!(field.h >= 40., "long recipients must wrap");
+    assert!(
+        field.right() <= 480. - 18.,
+        "recipient extends into the margin"
+    );
     h.click(Role::Label, "Read the details.");
     h.settle();
     assert!(h.find(Role::Label, zh::SENT_AT).is_some());

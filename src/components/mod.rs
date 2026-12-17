@@ -217,12 +217,13 @@ impl Banner {
     }
 }
 
-pub(crate) struct MailTitleBar {
+pub(crate) struct MailLayout {
     pub sidebar: bool,
     pub search_width: f32,
 }
 
-impl MailTitleBar {
+impl MailLayout {
+    pub const TWO_PANE_WIDTH: f32 = 760.0;
     pub const SIDEBAR_WIDTH: f32 = 1080.0;
     pub const PADDING: f32 = 12.0;
     pub const GAP: f32 = 5.0;
@@ -233,6 +234,14 @@ impl MailTitleBar {
         Self {
             sidebar: width >= Self::SIDEBAR_WIDTH && !collapsed,
             search_width: (width * 0.38).clamp(360.0, 620.0).min(width - 268.0),
+        }
+    }
+
+    pub fn default_list_width(width: f32) -> f32 {
+        if width < Self::SIDEBAR_WIDTH {
+            (width * 0.37).clamp(300.0, 350.0)
+        } else {
+            (width * 0.28).clamp(336.0, 410.0)
         }
     }
 

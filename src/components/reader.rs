@@ -1,5 +1,5 @@
 use super::mail_actions::{MailAction, MailActions};
-use super::{Artwork, Banner, Palette, account, action, remote::RemoteImages, rule};
+use super::{Artwork, Banner, MailLayout, Palette, account, action, remote::RemoteImages, rule};
 use crate::mail::attachment::Attachment;
 use crate::{
     mail::{
@@ -377,41 +377,48 @@ impl Reader {
         let mut command = None;
         let scale = 1.0 + self.zoom as f32 / 10.0;
         let width = ui.available_width();
-        let tight = width < 560.0;
+        let window = ui.window_size().0;
+        let single = window < MailLayout::TWO_PANE_WIDTH;
+        let compact = window < MailLayout::SIDEBAR_WIDTH || width < 460.0;
+        let small_toolbar = window <= 1220.0;
+        let reply_all_in_menu = small_toolbar || width < 560.0;
         let theme = ui.theme();
         let palette = Palette::for_theme(theme);
+        let inset = if single {
+            8
+        } else if small_toolbar {
+            10
+        } else {
+            16
+        };
         ui.row()
             .w_fill()
-            .px(12)
+            .px(inset)
             .h(45)
-            .gap(3)
+            .gap(if small_toolbar { 2 } else { 3 })
             .items_center()
             .children(|ui| {
                 if (narrow || origin.is_none()) && action(ui, IconName::ArrowLeft, zh::BACK) {
                     command = Some(Command::Back);
                 }
-                let compact = width < 460.;
-                let reply = ui.button(zh::REPLY).ghost().icon(IconName::Undo);
-                if (if compact {
-                    reply.icon_only().tooltip(zh::REPLY)
-                } else {
-                    reply
-                })
-                .clicked()
-                {
+                let mail_button = |ui: &mut Ui<'_>, label: &str, icon| {
+                    if !compact {
+                        return ui.button(label).ghost().icon(icon).clicked();
+                    }
+                    // CPUI makes icon-only buttons square using the theme control height.
+                    let mut button_theme = theme;
+                    if single {
+                        button_theme.control_height = 29.;
+                    }
+                    ui.with_theme(button_theme, |ui| action(ui, icon, label))
+                };
+                if mail_button(ui, zh::REPLY, IconName::Undo) {
                     command = Some(Command::Reply);
                 }
-                if !tight && ui.button("全部回复").ghost().clicked() {
+                if !reply_all_in_menu && ui.button("全部回复").ghost().clicked() {
                     command = Some(Command::ReplyAll);
                 }
-                let forward = ui.button(zh::FORWARD).ghost().icon(IconName::Redo);
-                if (if compact {
-                    forward.icon_only().tooltip(zh::FORWARD)
-                } else {
-                    forward
-                })
-                .clicked()
-                {
+                if mail_button(ui, zh::FORWARD, IconName::Redo) {
                     command = Some(Command::Forward);
                 }
                 if let Some(actions) = actions {
@@ -444,7 +451,7 @@ impl Reader {
                     ui.focus(&more);
                 }
                 ui.dropdown_menu(&more).children(|ui| {
-                    if tight && ui.menu_item("全部回复").clicked() {
+                    if reply_all_in_menu && ui.menu_item("全部回复").clicked() {
                         command = Some(Command::ReplyAll);
                     }
                     if ui.menu_item(zh::COPY).clicked() {
@@ -520,7 +527,13 @@ impl Reader {
                 });
             });
         }
-        let pad = (ui.window_size().0 * 0.028).clamp(24.0, 48.0);
+        let pad = if single {
+            18.0
+        } else if window < MailLayout::SIDEBAR_WIDTH {
+            20.0
+        } else {
+            (window * 0.028).clamp(24.0, 48.0)
+        };
         let content_width = (width - 2. * pad).clamp(200., 620.);
         let sender_width = content_width - 38. - 11.;
         let (_, area) = ui
@@ -570,13 +583,13 @@ impl Reader {
                     if !self.junk {
                         self.remote_notice(ui, mail);
                     }
-                    ui.row().w_fill().h(14);
+                    ui.row().w_fill().h(if single { 7 } else { 14 });
                     if origin.is_none() {
                         ui.text(zh::LOCAL).text_sm().text_color(palette.accent);
                     }
                     ui.row().w_fill().items_start().gap(4).children(|ui| {
                         ui.text(&mail.subject)
-                            .text_size(22)
+                            .text_size(if single { 20 } else { 22 })
                             .line_height(30)
                             .font_semibold()
                             .w_fill()

@@ -1,4 +1,4 @@
-use crate::{components::MailTitleBar, platform};
+use crate::{components::MailLayout, platform};
 use cpui::{Appearance, Options, Ui};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -151,9 +151,9 @@ fn visible_bounds(
 ) -> cpui::Rect {
     // A collapsed sidebar puts the navigation buttons and search field at the
     // leading edge. At minimum width only 27 logical pixels remain for dragging.
-    let bar = MailTitleBar::new(window.w, collapsed);
+    let bar = MailLayout::new(window.w, collapsed);
     let drag_left = window.x + bar.drag_start();
-    let drag_right = window.right() - MailTitleBar::RIGHT_CONTROLS;
+    let drag_right = window.right() - MailLayout::RIGHT_CONTROLS;
     // A title bar straddling two work areas can have its drag strip split in half.
     let required = 64.0_f32.min((drag_right - drag_left) * 0.5);
 
