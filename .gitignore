@@ -31,3 +31,4 @@ desktop.ini
 
 # 评审报告（不纳入版本库）
 /docs/review-reports/
+.mimosa/
