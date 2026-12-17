@@ -169,8 +169,7 @@ impl Library {
     }
 
     pub fn validate(&mut self, accounts: &[Account], folders: &[(String, String)]) {
-        let ids = accounts.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
-        self.invalid = !self.criteria.valid(&self.catalog, &ids, folders);
+        self.invalid = !self.criteria.valid(&self.catalog, accounts, folders);
     }
     pub fn active(&self) -> bool {
         self.smart.is_some()
@@ -430,8 +429,9 @@ impl Library {
     pub fn advanced(
         &mut self,
         ui: &mut Ui<'_>,
-        db: &Store,
+        db: &mut Store,
         accounts: &[Account],
+        folders: &[(String, String)],
         query: &mut String,
     ) -> Result<bool> {
         let mut apply = false;
@@ -557,12 +557,10 @@ impl Library {
                             toggle(&mut c.tags, t.id);
                         }
                     }
-                    if self.invalid && ui.button("移除失效条件").small().clicked() {
-                        c.tags
-                            .retain(|id| self.catalog.tags.iter().any(|t| t.id == *id));
-                        c.group = None;
-                        c.accounts.retain(|id| accounts.iter().any(|a| a.id == *id));
-                        c.folder = None;
+                    if !c.valid(&self.catalog, accounts, folders)
+                        && ui.button("移除失效条件").small().clicked()
+                    {
+                        c.remove_invalid(&self.catalog, accounts, folders);
                     }
                     if !self.create_search {
                         ui.text_input(name).placeholder("智能文件夹名称").w_fill();
@@ -600,7 +598,7 @@ impl Library {
                 });
             });
         if remove && let Some(id) = editing_id {
-            db.0.execute("DELETE FROM searches WHERE id=?1", [id])?;
+            db.delete_search(id)?;
             self.restore = true;
             query.clear();
             self.catalog = db.catalog()?;

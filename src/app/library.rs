@@ -257,7 +257,13 @@ impl Posta {
             ui.open_dialog("advanced");
         }
         if ui.is_dialog_open("advanced") {
-            match lib.advanced(ui, &live.store, &live.accounts, &mut inbox.query) {
+            match lib.advanced(
+                ui,
+                &mut live.store,
+                &live.accounts,
+                &inbox.folders,
+                &mut inbox.query,
+            ) {
                 Ok(true) => {
                     if lib.active() && !lib.restore {
                         lib.return_to.get_or_insert(origin);

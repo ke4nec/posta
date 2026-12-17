@@ -283,6 +283,107 @@ fn offline_invoice_search_returns_to_the_same_filtered_result() {
 }
 
 #[test]
+fn repairing_a_smart_folder_keeps_valid_scope_and_deleting_it_preserves_mail() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("claims@example.org");
+    account.paused = true;
+    account.id = "claims".into();
+    account.save(&db, "", false).unwrap();
+    db.0.execute_batch("
+        INSERT INTO folders VALUES('claims','INBOX',1),('claims','Archive',1);
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES (1,'claims','INBOX',1,1,unixepoch(),'出行','a@example.org','本月电子发票','',0,0,1),
+               (2,'claims','INBOX',1,2,unixepoch(),'出行','a@example.org','发票副本','',0,0,1),
+               (3,'claims','Archive',1,3,unixepoch(),'出行','a@example.org','已归档发票','',0,0,1);
+    ").unwrap();
+    let group = db.group(None, "财务").unwrap();
+    let invoice = db.tag(None, "发票", group, 0).unwrap();
+    let claim = db.tag(None, "待报销", group, 1).unwrap();
+    db.apply_tag(&[1, 2, 3], invoice, true).unwrap();
+    db.apply_tag(&[1, 3], claim, true).unwrap();
+    let criteria = Criteria {
+        accounts: vec![account.id.clone()],
+        folder: Some("INBOX".into()),
+        group: Some(group),
+        month: true,
+        tags: vec![invoice, claim],
+        all_tags: true,
+        ..Default::default()
+    };
+    let id = db.save_search(None, "本月待报销", &criteria).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let inbox = live.inbox().unwrap();
+    let mut h = window(1280);
+    h.app.live = Some(live);
+    h.app.inbox = Some(inbox);
+    h.settle();
+    h.click(Role::Button, "本月待报销");
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert_eq!(inbox.visible.len(), 1);
+    assert_eq!(inbox.key(), Some(1));
+    db.apply_tag(&[1], claim, false).unwrap();
+    h.app.live.as_mut().unwrap().reload = true;
+    wait_until(&mut h, |app| app.inbox.as_ref().unwrap().visible.is_empty());
+    db.0.execute("DELETE FROM tags WHERE id=?1", [claim])
+        .unwrap();
+    h.app.live.as_mut().unwrap().reload = true;
+    wait_until(&mut h, |app| app.inbox.as_ref().unwrap().library.invalid);
+    h.settle();
+    assert!(
+        h.find(Role::Label, "条件已失效，请编辑范围或标签")
+            .is_some()
+    );
+    capture(&h, "smart-invalid");
+    h.click(Role::Button, "编辑条件");
+    h.settle();
+    h.scroll_at((1060., 512.), 0., 900.);
+    h.settle();
+    capture(&h, "smart-repair");
+    h.click(Role::Button, "移除失效条件");
+    h.settle();
+    let draft = &h.app.inbox.as_ref().unwrap().library.editing;
+    assert_eq!(draft.folder, criteria.folder);
+    assert_eq!(draft.group, Some(group));
+    assert_eq!(draft.accounts, criteria.accounts);
+    assert_eq!(draft.tags, vec![invoice]);
+    h.click(Role::Button, "更新智能文件夹");
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert!(!inbox.library.invalid);
+    assert_eq!(inbox.visible.len(), 2);
+    assert_eq!(inbox.library.smart, Some(id));
+    let saved = db.catalog().unwrap().searches.remove(0).2;
+    assert_eq!(saved.folder, criteria.folder);
+    assert_eq!(saved.group, Some(group));
+    assert_eq!(saved.tags, vec![invoice]);
+    h.click(Role::Button, zh::EXIT_SEARCH);
+    h.settle();
+    h.click(Role::Button, "本月待报销");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 2);
+    h.click(Role::Button, "时间");
+    h.settle();
+    let scope = format!("search:{id}");
+    assert_eq!(db.view_sort(&scope).unwrap(), 1);
+    capture(&h, "smart-restored");
+    h.click(Role::Button, "编辑条件");
+    h.settle();
+    h.scroll_at((1060., 512.), 0., 900.);
+    h.settle();
+    h.click(Role::Button, "删除智能文件夹");
+    h.settle();
+    assert!(db.catalog().unwrap().searches.is_empty());
+    assert_eq!(db.view_sort(&scope).unwrap(), 0);
+    assert!(h.find(Role::Button, "本月待报销").is_none());
+    assert!(h.app.inbox.as_ref().unwrap().library.smart.is_none());
+    let records = db.index().unwrap();
+    assert_eq!(records.len(), 3);
+    assert!(records.iter().all(|r| r.tags == vec![invoice]));
+}
+
+#[test]
 fn arrivals_follow_the_view_and_preserve_scroll_and_selection() {
     let dir = tempfile::tempdir().unwrap();
     let db = Store::open(dir.path()).unwrap();

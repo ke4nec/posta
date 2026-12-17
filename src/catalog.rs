@@ -183,6 +183,14 @@ impl Store {
         let data = serde_json::to_string(criteria).map_err(|_| Error::Invalid)?;
         Ok(self.0.query_row("INSERT INTO searches(id,name,criteria) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET name=excluded.name,criteria=excluded.criteria RETURNING id",params![id,name,data],|r|r.get(0))?)
     }
+    pub fn delete_search(&mut self, id: i64) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute("DELETE FROM sorts WHERE view=?1", [format!("search:{id}")])?;
+        tx.execute("DELETE FROM searches WHERE id=?1", [id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn pin(&self, account: &str, folder: &str, pin: bool) -> Result<()> {
         let sql = if pin {
             "INSERT OR IGNORE INTO pins VALUES(?1,?2,coalesce((SELECT max(position)+1 FROM pins),1))"
@@ -257,7 +265,7 @@ impl Criteria {
     pub fn valid(
         &self,
         catalog: &Catalog,
-        accounts: &[String],
+        accounts: &[crate::account::Account],
         folders: &[(String, String)],
     ) -> bool {
         self.tags
@@ -265,15 +273,40 @@ impl Criteria {
             .all(|id| catalog.tags.iter().any(|t| t.id == *id))
             && self
                 .group
-                .is_none_or(|id| catalog.groups.iter().any(|t| t.0 == id))
-            && self.accounts.iter().all(|a| accounts.contains(a))
-            && self.folder.as_ref().is_none_or(|name| {
-                name == "INBOX"
-                    || self.accounts.len() == 1
-                        && folders
-                            .iter()
-                            .any(|(a, n)| a == &self.accounts[0] && n == name)
-            })
+                .is_none_or(|id| catalog.groups.iter().any(|g| g.0 == id))
+            && self
+                .accounts
+                .iter()
+                .all(|id| accounts.iter().any(|a| a.id == *id))
+            && self.folder_valid(folders)
+    }
+
+    fn folder_valid(&self, folders: &[(String, String)]) -> bool {
+        self.folder.as_ref().is_none_or(|name| {
+            name == "INBOX"
+                || self.accounts.len() == 1
+                    && folders
+                        .iter()
+                        .any(|(a, n)| a == &self.accounts[0] && n == name)
+        })
+    }
+
+    pub fn remove_invalid(
+        &mut self,
+        catalog: &Catalog,
+        accounts: &[crate::account::Account],
+        folders: &[(String, String)],
+    ) {
+        self.tags
+            .retain(|id| catalog.tags.iter().any(|t| t.id == *id));
+        self.group = self
+            .group
+            .filter(|id| catalog.groups.iter().any(|g| g.0 == *id));
+        self.accounts
+            .retain(|id| accounts.iter().any(|a| a.id == *id));
+        if !self.folder_valid(folders) {
+            self.folder = None;
+        }
     }
     pub fn validate_input(&self) -> bool {
         let valid_day = |s: &str| {
