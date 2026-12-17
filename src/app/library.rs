@@ -7,6 +7,15 @@ use crate::{account::Account, catalog::Criteria, components::reader::Reader};
 use cpui::Ui;
 
 impl Inbox {
+    pub fn search_origin(&self, top: (usize, f32)) -> crate::components::library::SearchOrigin {
+        crate::components::library::SearchOrigin {
+            key: self.key(),
+            top,
+            filter: self.filter,
+            sort: self.library.criteria.sort,
+        }
+    }
+
     pub fn view_id(&self, accounts: &[Account]) -> String {
         if let Some(id) = self.library.smart {
             return format!("search:{id}");
@@ -52,7 +61,8 @@ impl Posta {
             live.actions.request = None;
             return;
         }
-        let key = inbox.key();
+        let origin = inbox.search_origin(self.top);
+        let key = origin.key;
         let mut refresh = false;
         let mut jump = None;
         let mut show_tags = std::mem::take(&mut inbox.library.create_tags);
@@ -125,7 +135,7 @@ impl Posta {
                 });
         }
         if let Some((id, address)) = contact {
-            lib.return_to = Some((key, self.top));
+            lib.return_to.get_or_insert(origin);
             lib.start(
                 Criteria {
                     accounts: vec![id],
@@ -164,7 +174,7 @@ impl Posta {
                 .px(12)
                 .gap(5)
                 .children(|ui| {
-                    if ui.button("返回列表").small().ghost().clicked() {
+                    if ui.button(crate::zh::EXIT_SEARCH).small().ghost().clicked() {
                         lib.restore = true;
                     }
                     if ui
@@ -213,49 +223,9 @@ impl Posta {
                     }
                 });
         }
-        if lib.active() {
-            let c = &mut lib.criteria;
-            ui.row()
-                .w_fill()
-                .px(12)
-                .gap(4)
-                .items_center()
-                .children(|ui| {
-                    if c.month && ui.button("本月 ×").small().ghost().clicked() {
-                        c.month = false;
-                        refresh = true;
-                    }
-                    if c.attachment != 0
-                        && ui
-                            .button(if c.attachment == 1 {
-                                "有附件 ×"
-                            } else {
-                                "无附件 ×"
-                            })
-                            .small()
-                            .ghost()
-                            .clicked()
-                    {
-                        c.attachment = 0;
-                        refresh = true;
-                    }
-                    let mut remove = None;
-                    for tag in &lib.catalog.tags {
-                        if c.tags.contains(&tag.id)
-                            && ui
-                                .button(format!("{} ×", tag.name))
-                                .small()
-                                .ghost()
-                                .clicked()
-                        {
-                            remove = Some(tag.id);
-                        }
-                    }
-                    if let Some(id) = remove {
-                        c.tags.retain(|t| *t != id);
-                        refresh = true;
-                    }
-                });
+        if lib.active() && lib.filters(ui, &live.accounts) {
+            lib.restore |= !lib.active();
+            refresh = true;
         }
         if lib.files_open {
             jump = lib.files(ui, &live.root, &inbox.records, &live.accounts);
@@ -277,12 +247,11 @@ impl Posta {
                     }
                     Folder::Starred => lib.editing.star = 1,
                 }
-                if inbox.filter == Filter::Unread {
-                    lib.editing.read = -1;
-                }
-                if inbox.filter == Filter::Attachment {
-                    lib.editing.attachment = 1;
-                }
+            }
+            match inbox.filter {
+                Filter::Unread => lib.editing.read = 2,
+                Filter::Attachment => lib.editing.attachment = 1,
+                Filter::All => {}
             }
             lib.editing.keyword.clone_from(&inbox.query);
             ui.open_dialog("advanced");
@@ -290,8 +259,12 @@ impl Posta {
         if ui.is_dialog_open("advanced") {
             match lib.advanced(ui, &live.store, &live.accounts, &mut inbox.query) {
                 Ok(true) => {
-                    lib.return_to.get_or_insert((key, self.top));
-                    inbox.filter = Filter::All;
+                    if lib.active() && !lib.restore {
+                        lib.return_to.get_or_insert(origin);
+                        inbox.filter = Filter::All;
+                    } else {
+                        lib.restore = true;
+                    }
                     refresh = true;
                 }
                 Err(e) => self.message = Some(e.message()),
@@ -315,11 +288,16 @@ impl Posta {
         }
         if lib.restore {
             lib.restore = false;
+            self.reading = false;
+            self.reader = Reader::new(self.settings.zoom);
+            let origin = lib.return_to.take();
             lib.reset();
             inbox.query.clear();
-            if let Some((k, top)) = lib.return_to.take() {
-                jump = k;
-                self.top = top;
+            if let Some(origin) = origin {
+                jump = origin.key;
+                self.top = origin.top;
+                inbox.filter = origin.filter;
+                lib.criteria.sort = origin.sort;
                 self.restore_list = true;
                 self.jump = None;
             }

@@ -22,6 +22,53 @@ pub struct MailRow<'a> {
     pub compact: bool,
 }
 
+fn result_line(ui: &mut Ui<'_>, text: &str, query: &str, subject: bool, bold: bool) {
+    let size = if subject { 13.5 } else { 12.5 };
+    let offset = if query.is_empty() {
+        None
+    } else if query.is_ascii() {
+        text.as_bytes()
+            .windows(query.len())
+            .position(|part| part.eq_ignore_ascii_case(query.as_bytes()))
+    } else {
+        text.find(query)
+    };
+    if let Some(start) = offset {
+        let theme = ui.theme();
+        let (background, foreground) = if Palette::for_theme(theme).tint == theme.background {
+            (theme.accent, theme.accent_foreground)
+        } else {
+            (cpui::Color::hex(0xfff1a6), cpui::Color::hex(0x513a0d))
+        };
+        let (before, rest) = text.split_at(start);
+        let (hit, after) = rest.split_at(query.len());
+        ui.rich_text::<()>(|rich| {
+            for (part, marked) in [(before, false), (hit, true), (after, false)] {
+                let run = if bold {
+                    rich.bold(part)
+                } else {
+                    rich.text(part)
+                };
+                if marked {
+                    run.bg(background).text_color(foreground);
+                }
+            }
+        })
+        .w_fill()
+        .line_height(18)
+        .text_size(size)
+        .truncate();
+    } else {
+        ui.text(text)
+            .w_fill()
+            .line_height(18)
+            .text_size(size)
+            .when(bold, |t| t.font_bold())
+            .when(!subject, |t| t.muted())
+            .truncate();
+    }
+}
+
 impl MailRow<'_> {
     pub fn show(&self, ui: &mut Ui<'_>, art: &Artwork) -> (Response, bool) {
         let theme = ui.theme();
@@ -112,11 +159,7 @@ impl MailRow<'_> {
                             .items_center()
                             .gap(6)
                             .children(|ui| {
-                                ui.text(self.subject)
-                                    .text_size(13.5)
-                                    .when(self.unread, |t| t.font_bold())
-                                    .w_fill()
-                                    .truncate();
+                                result_line(ui, self.subject, self.highlight, true, self.unread);
                                 if let Some(tag) = self.tags.first() {
                                     let count = self.tags.len() - 1;
                                     let suffix = if count > 0 {
@@ -184,29 +227,7 @@ impl MailRow<'_> {
                                 }
                             });
                         if !self.compact {
-                            if !self.highlight.is_empty()
-                                && let Some((before, after)) =
-                                    self.preview.split_once(self.highlight)
-                            {
-                                ui.rich_text::<()>(|rich| {
-                                    rich.text(before);
-                                    rich.text(self.highlight)
-                                        .bg(cpui::Color::hex(0xfff1a6))
-                                        .text_color(cpui::Color::hex(0x513a0d));
-                                    rich.text(after);
-                                })
-                                .w_fill()
-                                .line_height(18)
-                                .text_size(12.5)
-                                .truncate();
-                            } else {
-                                ui.text(self.preview)
-                                    .w_fill()
-                                    .line_height(18)
-                                    .text_size(12.5)
-                                    .muted()
-                                    .truncate();
-                            }
+                            result_line(ui, self.preview, self.highlight, false, false);
                         }
                     });
                 });

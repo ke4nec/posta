@@ -144,6 +144,145 @@ fn offline_first_frame_and_queries() {
 }
 
 #[test]
+fn offline_invoice_search_returns_to_the_same_filtered_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("invoices@example.org");
+    account.paused = true;
+    account.id = "billing".into();
+    account.interval = u32::MAX;
+    account.save(&db, "", false).unwrap();
+    db.0.execute_batch("
+        INSERT INTO folders VALUES('billing','INBOX',1);
+        WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<44)
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        SELECT x,'billing','INBOX',1,x,unixepoch('2026-12-16 12:00','utc')+x,
+               '测试','billing@example.org','电子发票已开具','',1,0,1 FROM n;
+        UPDATE messages SET stamp=unixepoch('2026-12-15 23:59:59','utc') WHERE key=41;
+        UPDATE messages SET stamp=unixepoch('2026-12-17 00:00:00','utc') WHERE key=42;
+        UPDATE messages SET attachment=0 WHERE key=43;
+        UPDATE messages SET unread=0 WHERE key=1;
+        UPDATE messages SET subject='出行通知' WHERE key=44;
+    ").unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let inbox = live.inbox().unwrap();
+    let mut h = window(600);
+    h.app.live = Some(live);
+    h.app.inbox = Some(inbox);
+    h.settle();
+    h.click(Role::TextInput, zh::SEARCH);
+    h.type_text("发票");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 43);
+    h.click(Role::Button, "高级搜索");
+    h.settle();
+    h.scroll_at((411., 512.), 0., 316.);
+    h.settle();
+    h.click(Role::RadioButton, zh::WITH_FILES);
+    for label in ["起始日期 YYYY-MM-DD", "截止日期 YYYY-MM-DD"] {
+        h.click(Role::TextInput, label);
+        h.type_text("2026-12-16");
+        h.settle();
+    }
+    capture(&h, "invoice-criteria");
+    h.click(Role::Button, "搜索");
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    let keys: Vec<_> = (0..inbox.visible.len())
+        .map(|i| inbox.row_key(i).unwrap())
+        .collect();
+    assert_eq!(keys, (1..=40).rev().collect::<Vec<_>>());
+    h.scroll_at((290., 430.), 0., 857.);
+    h.settle();
+    let top = h.app.top;
+    assert!(top.0 > 0);
+    h.click_at((296., 425.));
+    wait_until(&mut h, |app| {
+        app.live.as_ref().unwrap().body_error.is_some()
+    });
+    h.settle();
+    assert!(
+        h.find(Role::Label, crate::outbox::Error::Paused.message())
+            .is_some()
+    );
+    let selected = h.app.inbox.as_ref().unwrap().key().unwrap();
+    capture(&h, "invoice-offline");
+    h.click(Role::Button, zh::BACK);
+    h.settle();
+    assert!(!h.app.reading);
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert_eq!(inbox.query, "发票");
+    assert_eq!(inbox.library.criteria.attachment, 1);
+    assert_eq!(inbox.library.criteria.from, "2026-12-16");
+    assert_eq!(inbox.library.criteria.through, "2026-12-16");
+    assert_eq!(inbox.visible.len(), 40);
+    assert_eq!(inbox.key(), Some(selected));
+    assert_eq!(h.app.top.0, top.0);
+    assert!((h.app.top.1 - top.1).abs() < 1.);
+    h.key(Key::Down);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(selected - 1));
+    capture(&h, "invoice-results");
+    let live = h.app.live.as_mut().unwrap();
+    let profile = &mut live.accounts[0];
+    profile.paused = false;
+    profile.incoming.host = "127.0.0.1".into();
+    profile.incoming.proxy.clear();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    profile.incoming.port = listener.local_addr().unwrap().port();
+    drop(listener);
+    live.workers.get_mut(&profile.id).unwrap().secret = Some("test".to_owned().into());
+    h.key(Key::Enter);
+    wait_until(&mut h, |app| {
+        app.live.as_ref().unwrap().body_error == Some(crate::outbox::Error::Network)
+    });
+    h.settle();
+    assert!(h.find(Role::Label, zh::BODY_OFFLINE).is_some());
+    capture(&h, "invoice-network");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!h.app.reading);
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(selected - 1));
+    for (condition, count) in [
+        ("起始 2026-12-16 ×", 41),
+        ("截止 2026-12-16 ×", 42),
+        ("有附件 ×", 43),
+    ] {
+        h.click(Role::Button, condition);
+        h.settle();
+        assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), count);
+    }
+    h.click(Role::Button, zh::EXIT_SEARCH);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 44);
+    assert_eq!(h.app.top.0, 0);
+    h.click(Role::RadioButton, zh::UNREAD);
+    h.click(Role::Button, "时间");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 43);
+    h.click(Role::TextInput, zh::SEARCH);
+    h.type_text("发票");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 42);
+    h.click(Role::Button, "高级搜索");
+    h.settle();
+    h.click(Role::Button, "搜索");
+    h.settle();
+    assert!(h.find(Role::Button, "未读 ×").is_some());
+    h.click(Role::Button, "星标优先");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().library.criteria.sort, 2);
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 42);
+    h.click(Role::Button, zh::EXIT_SEARCH);
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert!(inbox.filter == inbox::Filter::Unread);
+    assert_eq!(inbox.visible.len(), 43);
+    assert_eq!(inbox.library.criteria.sort, 1);
+    assert_eq!(db.view_sort("inbox").unwrap(), 1);
+}
+
+#[test]
 fn arrivals_follow_the_view_and_preserve_scroll_and_selection() {
     let dir = tempfile::tempdir().unwrap();
     let db = Store::open(dir.path()).unwrap();

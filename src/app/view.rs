@@ -162,12 +162,14 @@ impl Posta {
                         editor.collapsed = false;
                         ui.close_dialog("nav");
                     }
+                    let origin = inbox.search_origin(self.top);
                     if let Some(live) = &mut self.live
                         && inbox
                             .library
                             .navigation(ui, &live.accounts, &mut inbox.query)
                     {
                         live.queue = None;
+                        inbox.library.return_to.get_or_insert(origin);
                         inbox.library.validate(&live.accounts, &inbox.folders);
                         if let Some(id) = inbox.library.smart
                             && let Ok(Some(mode)) =
@@ -348,7 +350,6 @@ impl Posta {
             {
                 inbox.folder = folder;
                 inbox.library.reset();
-                inbox.library.return_to = None;
                 inbox.query.clear();
                 if let Some(live) = &self.live {
                     inbox.library.criteria.sort = live
@@ -469,7 +470,8 @@ impl Posta {
                                     if inbox.query.is_empty() {
                                         inbox.library.restore = true;
                                     } else if inbox.library.return_to.is_none() {
-                                        inbox.library.return_to = Some((inbox.key(), self.top));
+                                        inbox.library.return_to =
+                                            Some(inbox.search_origin(self.top));
                                         if !inbox.library.active() {
                                             inbox.scope_current(&live.accounts);
                                         }
@@ -614,14 +616,15 @@ impl Posta {
                         {
                             let mode = (sort + 1) % 3;
                             inbox.library.criteria.sort = mode;
-                            if live
-                                .store
-                                .0
-                                .execute(
-                                    "INSERT OR REPLACE INTO sorts VALUES(?1,?2)",
-                                    rusqlite::params![inbox.view_id(&live.accounts), mode],
-                                )
-                                .is_err()
+                            if (!inbox.library.active() || inbox.library.smart.is_some())
+                                && live
+                                    .store
+                                    .0
+                                    .execute(
+                                        "INSERT OR REPLACE INTO sorts VALUES(?1,?2)",
+                                        rusqlite::params![inbox.view_id(&live.accounts), mode],
+                                    )
+                                    .is_err()
                             {
                                 self.message = Some("无法保存排序");
                             }
@@ -976,12 +979,13 @@ impl Posta {
                 .filter(|l| l.loaded == inbox.key())
                 .and_then(|l| l.body_error);
             ui.column().fill().center().children(|ui| {
-                ui.text(error.map(|e| e.message()).unwrap_or(if empty {
-                    zh::EMPTY
-                } else {
-                    zh::OPENING
-                }))
-                .muted();
+                let hint = match error {
+                    Some(crate::outbox::Error::Network) => zh::BODY_OFFLINE,
+                    Some(error) => error.message(),
+                    None if empty => zh::EMPTY,
+                    None => zh::OPENING,
+                };
+                ui.text(hint).muted();
                 if error.is_some()
                     && let Some(live) = &mut self.live
                     && ui.button("重试读取正文").clicked()

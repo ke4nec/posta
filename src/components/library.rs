@@ -12,6 +12,22 @@ use std::{
     time::Duration,
 };
 
+#[derive(Default, PartialEq, Copy, Clone)]
+pub enum Filter {
+    #[default]
+    All,
+    Unread,
+    Attachment,
+}
+
+#[derive(Clone, Copy)]
+pub struct SearchOrigin {
+    pub key: Option<i64>,
+    pub top: (usize, f32),
+    pub filter: Filter,
+    pub sort: i32,
+}
+
 #[derive(Default)]
 pub struct Library {
     pub catalog: Catalog,
@@ -29,7 +45,7 @@ pub struct Library {
     pub files_open: bool,
     pub contact_files: bool,
     pub editing: Criteria,
-    pub return_to: Option<(Option<i64>, (usize, f32))>,
+    pub return_to: Option<SearchOrigin>,
     pub restore: bool,
     pub backfill: bool,
     pub next_unread: bool,
@@ -91,6 +107,11 @@ fn choice(ui: &mut Ui<'_>, label: &str, on: bool) -> bool {
 
 impl Library {
     pub fn reset(&mut self) {
+        self.return_to = None;
+        self.clear_search();
+    }
+
+    fn clear_search(&mut self) {
         self.criteria = Criteria::default();
         self.smart = None;
         self.search_name.clear();
@@ -102,7 +123,7 @@ impl Library {
     }
 
     pub fn start(&mut self, criteria: Criteria, query: &mut String) {
-        self.reset();
+        self.clear_search();
         query.clone_from(&criteria.keyword);
         self.criteria = criteria;
     }
@@ -159,6 +180,105 @@ impl Library {
                     ..Default::default()
                 }
     }
+    pub fn filters(&mut self, ui: &mut Ui<'_>, accounts: &[Account]) -> bool {
+        let c = &mut self.criteria;
+        let mut changed = false;
+        ui.scroll().w_fill().h(32).both_axes().children(|ui| {
+            ui.row().px(12).gap(4).items_center().children(|ui| {
+                let mut remove = |label: &str| {
+                    let clicked = ui.button(format!("{label} ×")).small().ghost().clicked();
+                    changed |= clicked;
+                    clicked
+                };
+                if c.month && remove("本月") {
+                    c.month = false;
+                }
+                for (label, field) in [
+                    ("起始", &mut c.from),
+                    ("截止", &mut c.through),
+                    ("发件人", &mut c.sender),
+                    ("收件人", &mut c.to),
+                    ("抄送", &mut c.cc),
+                    ("主题", &mut c.subject),
+                    ("正文", &mut c.body),
+                    ("附件名", &mut c.filename),
+                    ("往来", &mut c.contact),
+                    ("最小 KB", &mut c.min_kb),
+                    ("最大 KB", &mut c.max_kb),
+                ] {
+                    if !field.is_empty() && remove(&format!("{label} {field}")) {
+                        field.clear();
+                    }
+                }
+                for (value, yes, no) in [
+                    (&mut c.attachment, "有附件", "无附件"),
+                    (&mut c.read, "已读", "未读"),
+                    (&mut c.star, "星标", "未加星"),
+                    (&mut c.reminder, "有提醒", "无提醒"),
+                ] {
+                    if *value != 0 && remove(if *value == 1 { yes } else { no }) {
+                        *value = 0;
+                    }
+                }
+                c.priorities.retain(|priority| {
+                    !remove(match priority {
+                        1 => "高优先级",
+                        -1 => "低优先级",
+                        _ => "普通优先级",
+                    })
+                });
+                c.tags.retain(|id| {
+                    let name = self
+                        .catalog
+                        .tags
+                        .iter()
+                        .find(|tag| tag.id == *id)
+                        .map_or("失效标签", |tag| tag.name.as_str());
+                    !remove(&format!("标签 {name}"))
+                });
+                if c.tags.is_empty() {
+                    c.all_tags = false;
+                }
+                if let Some(id) = c.group {
+                    let group = self
+                        .catalog
+                        .groups
+                        .iter()
+                        .find(|group| group.0 == id)
+                        .map_or("失效分组", |group| group.1.as_str());
+                    if remove(&format!("分组 {group}")) {
+                        c.group = None;
+                    }
+                }
+                if c.include_deleted && remove("包含垃圾邮件和回收站") {
+                    c.include_deleted = false;
+                }
+                if let Some(folder) = &c.folder {
+                    let name = if folder == "INBOX" {
+                        "收件箱"
+                    } else {
+                        folder
+                    };
+                    if remove(&format!("文件夹 {name}")) {
+                        c.folder = None;
+                    }
+                }
+                let previous_accounts = c.accounts.len();
+                c.accounts.retain(|id| {
+                    let name = accounts
+                        .iter()
+                        .find(|a| a.id == *id)
+                        .map_or("失效账户", |a| a.short_name(accounts));
+                    !remove(&format!("账户 {name}"))
+                });
+                if previous_accounts != c.accounts.len() && c.folder.as_deref() != Some("INBOX") {
+                    c.folder = None;
+                }
+            });
+        });
+        changed
+    }
+
     pub fn body_search(
         &mut self,
         ui: &mut Ui<'_>,
@@ -481,7 +601,7 @@ impl Library {
             });
         if remove && let Some(id) = editing_id {
             db.0.execute("DELETE FROM searches WHERE id=?1", [id])?;
-            self.reset();
+            self.restore = true;
             query.clear();
             self.catalog = db.catalog()?;
             ui.close_dialog("advanced");

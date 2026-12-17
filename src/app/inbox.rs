@@ -33,13 +33,7 @@ impl Folder {
     }
 }
 
-#[derive(Default, PartialEq, Copy, Clone)]
-pub enum Filter {
-    #[default]
-    All,
-    Unread,
-    Attachment,
-}
+pub use crate::components::library::Filter;
 
 pub struct Header {
     pub sample: usize,
