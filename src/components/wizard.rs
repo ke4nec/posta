@@ -61,7 +61,7 @@ impl ConnectionTest {
                 if probe.lock().unwrap().cancelled {
                     return Err(Error::Conflict);
                 }
-                let socket = endpoint.connect()?;
+                let socket = endpoint.connect(&account.id)?;
                 let mut state = probe.lock().unwrap();
                 if state.cancelled {
                     return Err(Error::Conflict);

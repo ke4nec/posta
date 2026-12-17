@@ -196,7 +196,7 @@ impl Store {
         let Some((folder,validity,operation,target))=self.0.query_row("UPDATE folder_ops SET state='running' WHERE account=?1 AND state IN ('scan','ready')
             RETURNING folder,validity,operation,target",[account],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u32>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()? else{return Ok(());};
         let result = (|| -> Result<()> {
-            let mut session = profile.incoming.imap(password)?;
+            let mut session = profile.incoming.imap(&profile.id, password)?;
             if operation == "create" {
                 session.create(&target).map_err(|_| Error::Rejected)?;
             } else {
@@ -213,7 +213,7 @@ impl Store {
                 }
                 // Use a fresh authenticated session to avoid CLOSE on the selected mailbox.
                 drop(session);
-                let mut session = profile.incoming.imap(password)?;
+                let mut session = profile.incoming.imap(&profile.id, password)?;
                 match operation.as_str() {
                     "rename" => session
                         .rename(&folder, &target)

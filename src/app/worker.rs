@@ -328,7 +328,7 @@ fn receive(root: &Path, account: &Account, password: &str, tx: &Sender<Event>) -
     if tx.send(Event::Complete).is_err() || !supports_idle || account.interval != 0 {
         return Ok(());
     }
-    let socket = account.incoming.connect()?;
+    let socket = account.incoming.connect(&account.id)?;
     if tx.send(Event::Socket(socket.clone())).is_err() {
         return Ok(());
     }
@@ -353,9 +353,12 @@ fn receive(root: &Path, account: &Account, password: &str, tx: &Sender<Event>) -
 
 fn deliver(root: &Path, account: &Account, password: &str, id: &str) -> Result<()> {
     let mut db = Store::open(root)?;
-    let (mut smtp, limit) = account.outgoing.smtp(password).inspect_err(|&error| {
-        diagnostics::record(root, &account.id, Phase::SmtpConnect, error, None);
-    })?;
+    let (mut smtp, limit) = account
+        .outgoing
+        .smtp(&account.id, password)
+        .inspect_err(|&error| {
+            diagnostics::record(root, &account.id, Phase::SmtpConnect, error, None);
+        })?;
     if !Account::load(&db)?
         .iter()
         .any(|a| a == account && !a.paused)

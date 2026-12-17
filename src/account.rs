@@ -3,41 +3,87 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use native_tls::{Protocol, TlsConnector, TlsStream};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
+    sync::{Arc, Condvar, LazyLock, Mutex},
 };
 use zeroize::Zeroizing;
+
+// Profiles are loaded independently by the UI and background jobs. Count by stable ID.
+static CONNECTIONS: LazyLock<Mutex<HashMap<String, usize>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static AVAILABLE: Condvar = Condvar::new();
+
+struct ConnectionSlot(String);
+
+impl ConnectionSlot {
+    fn acquire(account: &str) -> Result<Self> {
+        let counts = CONNECTIONS.lock().unwrap();
+        let (mut counts, timeout) = AVAILABLE
+            .wait_timeout_while(counts, std::time::Duration::from_secs(25), |active| {
+                active.get(account).copied().unwrap_or_default() >= 2
+            })
+            .unwrap();
+        if timeout.timed_out() {
+            return Err(Error::Network);
+        }
+        *counts.entry(account.to_owned()).or_default() += 1;
+        Ok(Self(account.to_owned()))
+    }
+}
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        let mut counts = CONNECTIONS.lock().unwrap();
+        let active = counts.get_mut(&self.0).unwrap();
+        *active -= 1;
+        if *active == 0 {
+            counts.remove(&self.0);
+        }
+        AVAILABLE.notify_all();
+    }
+}
+
+struct Connection {
+    stream: TcpStream,
+    _slot: Option<ConnectionSlot>,
+}
 
 // The UI interrupts the very socket on which the worker is blocked. On Windows
 // a duplicated socket can report WSAENOTCONN while the original is still reading.
 #[derive(Clone)]
-pub(crate) struct MailSocket(std::sync::Arc<TcpStream>);
+pub(crate) struct MailSocket(Arc<Connection>);
 
+#[cfg(test)]
 impl From<TcpStream> for MailSocket {
-    fn from(socket: TcpStream) -> Self {
-        Self(std::sync::Arc::new(socket))
+    fn from(stream: TcpStream) -> Self {
+        Self(Arc::new(Connection {
+            stream,
+            _slot: None,
+        }))
     }
 }
 
 impl MailSocket {
     pub fn stop(&self) {
-        let _ = self.0.shutdown(std::net::Shutdown::Both);
+        let _ = self.0.stream.shutdown(std::net::Shutdown::Both);
     }
 }
 
 impl Read for MailSocket {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0.as_ref().read(buf)
+        (&self.0.stream).read(buf)
     }
 }
 
 impl Write for MailSocket {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.as_ref().write(buf)
+        (&self.0.stream).write(buf)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.0.as_ref().flush()
+        (&self.0.stream).flush()
     }
 }
 
@@ -67,6 +113,7 @@ impl imap::extensions::idle::SetReadTimeout for Secure {
         self.0
             .get_ref()
             .0
+            .stream
             .set_read_timeout(timeout)
             .map_err(imap::Error::Io)
     }
@@ -166,9 +213,13 @@ impl Endpoint {
         }
     }
 
-    pub(crate) fn connect(&self) -> Result<MailSocket> {
-        crate::platform::transport::connect(&self.host, self.port, &self.proxy)
-            .map(MailSocket::from)
+    pub(crate) fn connect(&self, account: &str) -> Result<MailSocket> {
+        let slot = ConnectionSlot::acquire(account)?;
+        let stream = crate::platform::transport::connect(&self.host, self.port, &self.proxy)?;
+        Ok(MailSocket(Arc::new(Connection {
+            stream,
+            _slot: Some(slot),
+        })))
     }
 
     pub(crate) fn tls(&self, socket: MailSocket) -> Result<Secure> {
@@ -188,8 +239,8 @@ impl Endpoint {
             .map_err(|_| Error::Tls)
     }
 
-    pub fn imap(&self, secret: &str) -> Result<Session> {
-        self.imap_socket(secret, self.connect()?)
+    pub fn imap(&self, account: &str, secret: &str) -> Result<Session> {
+        self.imap_socket(secret, self.connect(account)?)
     }
     pub(crate) fn imap_socket(&self, secret: &str, socket: MailSocket) -> Result<Session> {
         let socket = if self.starttls {
@@ -236,8 +287,8 @@ impl Endpoint {
         })
     }
 
-    pub fn smtp(&self, secret: &str) -> Result<(Smtp<Secure>, Option<usize>)> {
-        self.smtp_socket(secret, self.connect()?)
+    pub fn smtp(&self, account: &str, secret: &str) -> Result<(Smtp<Secure>, Option<usize>)> {
+        self.smtp_socket(secret, self.connect(account)?)
     }
 
     pub(crate) fn smtp_socket(
@@ -454,7 +505,7 @@ impl Account {
         if self.auto_sent || self.pop {
             return Ok(());
         }
-        let mut session = self.incoming.imap(password)?;
+        let mut session = self.incoming.imap(&self.id, password)?;
         let folder = crate::sync::encode_folder(&self.sent);
         session
             .append(&folder, wire)
@@ -592,6 +643,48 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn connections_share_two_slots_per_account_until_the_last_socket_owner_drops() {
+        use std::sync::mpsc;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut profile = Account::preset("same@example.org");
+        profile.incoming =
+            Endpoint::new("127.0.0.1", listener.local_addr().unwrap().port(), "user");
+        profile.incoming.proxy.clear();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::outbox::Store::open(dir.path()).unwrap();
+        profile.save(&db, "", false).unwrap();
+        let reloaded = Account::load(&db).unwrap().remove(0);
+        let mut invalid = profile.incoming.clone();
+        invalid.host.clear();
+        for _ in 0..2 {
+            assert!(invalid.connect(&profile.id).is_err());
+        }
+        let first = profile.incoming.connect(&profile.id).unwrap();
+        let idle = first.clone();
+        drop(first);
+        let second = profile.incoming.connect(&profile.id).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (started, ready) = mpsc::channel();
+        let third = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            let socket = reloaded.incoming.connect(&reloaded.id).unwrap();
+            tx.send(socket).unwrap();
+        });
+        ready.recv_timeout(Duration::from_secs(3)).unwrap();
+        let mut other = Account::preset(&profile.email);
+        other.incoming = profile.incoming.clone();
+        let independent = other.incoming.connect(&other.id).unwrap();
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(250)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        drop(idle);
+        let resumed = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        third.join().unwrap();
+        drop((second, independent, resumed));
+    }
+
+    #[test]
     fn imap_requires_the_matching_tag_and_an_empty_upgrade_buffer() {
         for response in [
             "P2 NO rejected\r\n",
@@ -649,7 +742,10 @@ mod tests {
                 .unwrap();
             assert_eq!(read.read_line(&mut request).unwrap(), 0);
         });
-        assert!(matches!(endpoint.smtp("synthetic"), Err(Error::Tls)));
+        assert!(matches!(
+            endpoint.smtp(&endpoint.port.to_string(), "synthetic"),
+            Err(Error::Tls)
+        ));
         join.join().unwrap();
     }
 }

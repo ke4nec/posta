@@ -292,7 +292,7 @@ impl Store {
         uid: u32,
         secret: &str,
     ) -> Result<Vec<u8>> {
-        let mut session = profile.incoming.imap(secret)?;
+        let mut session = profile.incoming.imap(&profile.id, secret)?;
         let selected = session.examine(folder).map_err(|_| Error::Rejected)?;
         if selected.uid_validity != Some(validity) {
             return Err(Error::Conflict);
@@ -331,7 +331,7 @@ impl Store {
         secret: &str,
         mut changed: impl FnMut(SyncProgress) -> bool,
     ) -> Result<bool> {
-        let mut session = profile.incoming.imap(secret)?;
+        let mut session = profile.incoming.imap(&profile.id, secret)?;
         self.sync_folder(&mut session, profile, "INBOX", &mut changed)?;
         let list = session.list(None, Some("*")).map_err(|_| Error::Network)?;
         let caps = session.capabilities().map_err(|_| Error::Network)?;

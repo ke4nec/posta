@@ -120,7 +120,7 @@ fn encrypted_submission_recovers_attachment_and_checks_final_reply() {
             .unwrap();
         let mut store = Store::open(dir.path()).unwrap();
         store.recover().unwrap();
-        let (mut smtp, limit) = endpoint.smtp("test").unwrap();
+        let (mut smtp, limit) = endpoint.smtp(&endpoint.port.to_string(), "test").unwrap();
         assert_eq!(limit, Some(3000000));
         store
             .submit(&mut smtp, &draft.id, "work", 0, limit)
@@ -159,9 +159,13 @@ fn oauth_only_accounts_show_guidance_for_both_protocols() {
                 assert!(unexpected.is_empty());
             });
             let result = if incoming {
-                endpoint.imap("test").map(|_| ())
+                endpoint
+                    .imap(&endpoint.port.to_string(), "test")
+                    .map(|_| ())
             } else {
-                endpoint.smtp("test").map(|_| ())
+                endpoint
+                    .smtp(&endpoint.port.to_string(), "test")
+                    .map(|_| ())
             };
             worker.join().unwrap();
             assert_eq!(
@@ -182,7 +186,10 @@ fn certificate_name_mismatch_aborts_before_authentication() {
             assert_eq!(secure.read(&mut buf).unwrap_or_default(), 0);
         }
     });
-    assert!(matches!(endpoint.smtp("test"), Err(Error::Tls)));
+    assert!(matches!(
+        endpoint.smtp(&endpoint.port.to_string(), "test"),
+        Err(Error::Tls)
+    ));
     worker.join().unwrap();
 }
 
@@ -650,7 +657,7 @@ fn imap_idle_observes_exists_and_terminates_with_done() {
             }
         }
     });
-    let mut session = endpoint.imap("test").unwrap();
+    let mut session = endpoint.imap(&endpoint.port.to_string(), "test").unwrap();
     assert!(session.capabilities().unwrap().has_str("IDLE"));
     session.examine("INBOX").unwrap();
     let result = session

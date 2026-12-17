@@ -164,11 +164,12 @@ impl Store {
         secret: &str,
         progress: impl FnMut(crate::sync::SyncProgress) -> bool,
     ) -> Result<()> {
-        login(&account.incoming, secret, account.incoming.connect()?)?.receive(
-            self,
-            &account.id,
-            progress,
-        )
+        login(
+            &account.incoming,
+            secret,
+            account.incoming.connect(&account.id)?,
+        )?
+        .receive(self, &account.id, progress)
     }
 
     fn import_pop(&mut self, id: &str, uidl: &str, raw: &[u8]) -> Result<()> {

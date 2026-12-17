@@ -481,7 +481,7 @@ impl Store {
             self.local_trash()?;
             return Ok(());
         }
-        let mut session = account.incoming.imap(password)?;
+        let mut session = account.incoming.imap(&account.id, password)?;
         let caps = capabilities(&mut session)?;
         for mut job in jobs {
             let current:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM messages m JOIN actions a ON a.message=m.key
