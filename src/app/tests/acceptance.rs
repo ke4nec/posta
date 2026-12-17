@@ -1041,6 +1041,84 @@ fn stale_group_notification_cannot_open_an_unrelated_batch() {
 }
 
 #[test]
+fn group_notification_keeps_a_failed_draft_visible_for_retry() {
+    let (dir, mut h, _) = due_trip(480);
+    let mut db = Store::open(dir.path()).unwrap();
+    let stamp = crate::outbox::now();
+    db.finish_reminder(2, false).unwrap();
+    for key in [1, 2] {
+        db.schedule(key, stamp - 1, stamp - 10).unwrap();
+    }
+    let (group, _) = due_notice(&mut h, &mut db, stamp);
+    let live = h.app.live.as_ref().unwrap();
+    live.store
+        .0
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_draft BEFORE INSERT ON letters
+         BEGIN SELECT RAISE(ABORT,'simulated write failure'); END;",
+        )
+        .unwrap();
+    let mut draft = Editor::default();
+    draft.bind(&live.accounts[0]);
+    let id = draft.draft.id.clone();
+    h.app.editor = Some(draft);
+    h.settle();
+    h.click(Role::MultilineTextInput, zh::BODY);
+    h.type_text("等待重试的正文");
+    assert!(h.app.activate_reminder(&group));
+    h.settle();
+    assert!(!h.app.editor.as_ref().unwrap().collapsed);
+    assert_eq!(h.app.editor.as_ref().unwrap().body, "等待重试的正文");
+    assert!(h.find(Role::Button, zh::CLOSE_REMINDERS).is_none());
+    assert!(h.find(Role::Button, "另存本地").is_some());
+    h.app
+        .live
+        .as_ref()
+        .unwrap()
+        .store
+        .0
+        .execute_batch("DROP TRIGGER reject_draft")
+        .unwrap();
+    h.click(Role::Button, "重试保存");
+    h.settle();
+    assert_eq!(db.draft(&id).unwrap().content.body, "等待重试的正文");
+    assert!(h.app.activate_reminder(&group));
+    h.settle();
+    assert!(h.app.editor.as_ref().unwrap().collapsed);
+    assert!(h.find(Role::Label, "已到期").is_some());
+}
+
+#[test]
+fn notification_saves_the_draft_before_collapsing_the_editor() {
+    let (dir, mut h, token) = due_trip(480);
+    let db = Store::open(dir.path()).unwrap();
+    let mut draft = Editor::default();
+    draft.bind(&h.app.live.as_ref().unwrap().accounts[0]);
+    let id = draft.draft.id.clone();
+    h.app.editor = Some(draft);
+    h.settle();
+    h.click(Role::MultilineTextInput, zh::BODY);
+    h.type_text("周六会面");
+    h.key(Key::Left);
+    assert!(h.app.activate_reminder(&token));
+    assert!(h.app.editor.as_ref().unwrap().collapsed);
+    assert_eq!(db.draft(&id).unwrap().content.body, "周六会面");
+    wait_until(&mut h, |app| {
+        let live = app.live.as_ref().unwrap();
+        live.loaded == Some(2) && live.body.is_some()
+    });
+    h.settle();
+    assert!(h.find(Role::Label, "冬日徒步活动报名成功").is_some());
+    capture(&h, "draft-notification-narrow");
+    let discard = h.get(Role::Button, zh::DISCARD).rect();
+    assert!(discard.right() <= 480. - 18., "{discard:?}");
+    h.click(Role::Button, zh::RESUME);
+    h.settle();
+    h.type_text("见");
+    assert_eq!(h.app.editor.as_ref().unwrap().body, "周六会见面");
+}
+
+#[test]
 fn reminder_notification_reveals_the_original_mail_and_preserves_input() {
     use crate::components::queue::{Folder, Queue};
 

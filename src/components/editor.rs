@@ -399,25 +399,6 @@ impl Editor {
         let mut send = false;
         let theme = ui.theme();
         let (width, height) = ui.window_size();
-        let full = width < 760.0;
-        let w = if full {
-            width
-        } else if self.collapsed {
-            340.0
-        } else {
-            (width - 36.0).min(620.0)
-        };
-        let right = if full { 0.0 } else { 18.0 };
-        let bottom = if full || self.collapsed { 0.0 } else { 16.0 };
-        // Keep the main title bar reachable even when the work area is short.
-        let available = height - 52.0 - bottom;
-        let h = if self.collapsed {
-            52.0
-        } else if full {
-            available
-        } else {
-            available.min(580.0)
-        };
         let mut remove = false;
         let composing = !ui.input().preedit.is_empty();
         let active = self.editing && !self.collapsed && !composing && self.confirmation.is_none();
@@ -461,12 +442,29 @@ impl Editor {
                 });
             }
         }
+        let full = !self.collapsed && width < super::MailLayout::TWO_PANE_WIDTH;
+        let right = if full { 0.0 } else { 18.0 };
+        let bottom = if full || self.collapsed { 0.0 } else { 16.0 };
+        let available_width = width - 2.0 * right;
+        // Keep the title bar and window controls accessible on small screens.
+        let available_height = height - 52.0 - bottom;
+        let (w, h) = if self.collapsed {
+            (available_width.min(348.0), 52.0)
+        } else if full {
+            (width, available_height)
+        } else {
+            (available_width.min(620.0), available_height.min(580.0))
+        };
         ui.overlay(Place::At(width - w - right, height - h - bottom))
             .size(w, h)
             .bg(theme.background)
-            .rounded(13)
-            .bordered()
-            .shadow_lg()
+            .when(!full, |panel| {
+                panel
+                    .border(1, theme.border.mix(theme.muted_foreground, 0.16))
+                    .shadow_lg()
+            })
+            .when(self.collapsed, |panel| panel.rounded_t(10))
+            .when(!full && !self.collapsed, |panel| panel.rounded(13))
             .children(|ui| {
                 ui.row()
                     .w_fill()
@@ -475,7 +473,14 @@ impl Editor {
                     .items_center()
                     .gap(6)
                     .children(|ui| {
-                        ui.icon(IconName::Edit).size(16);
+                        let icon = if self.collapsed {
+                            IconName::FileText
+                        } else {
+                            IconName::Edit
+                        };
+                        ui.icon(icon)
+                            .size(16)
+                            .text_color(super::Palette::for_theme(theme).accent);
                         ui.text(if self.subject.is_empty() {
                             zh::NEW
                         } else {

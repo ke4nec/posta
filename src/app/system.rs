@@ -265,8 +265,8 @@ impl Posta {
         {
             self.locate_mail(*key);
         } else {
-            self.suspend_overlays();
-            self.center.open = true;
+            // Keep the editor's retry and export actions reachable if saving failed.
+            self.center.open = self.suspend_overlays();
         }
         true
     }

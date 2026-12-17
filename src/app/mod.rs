@@ -176,14 +176,23 @@ impl Posta {
         app
     }
 
-    fn suspend_overlays(&mut self) {
+    fn suspend_overlays(&mut self) -> bool {
         self.preferences.suspend();
         self.dismiss_mail_panels = true;
         self.center.open = false;
         self.center.focus = None;
-        if let Some(editor) = &mut self.editor {
+        if let Some(editor) = &mut self.editor
+            && !editor.collapsed
+        {
+            if let Some(live) = &mut self.live {
+                if !editor.save(&mut live.store) {
+                    return false;
+                }
+                live.refresh_entries();
+            }
             editor.collapsed = true;
         }
+        true
     }
 
     fn reveal_mail(&mut self) {
