@@ -775,7 +775,8 @@ fn remote_content_respects_junk_and_cancels_queued_requests_on_settings_change()
     h.app.live.as_mut().unwrap().actions.selecting = true;
     h.settle();
     assert!(h.find(Role::Button, zh::NOT_JUNK).is_none());
-    assert!(h.find(Role::Label, zh::JUNK_BLOCKED).is_some());
+    assert!(h.find(Role::Label, &zh::batch_title(0)).is_some());
+    assert!(h.find(Role::Label, zh::JUNK_BLOCKED).is_none());
     h.app.live.as_mut().unwrap().actions.selecting = false;
     h.settle();
     capture(&h, "privacy-junk");

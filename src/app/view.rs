@@ -14,7 +14,7 @@ use crate::{
         library::{NavigationAction, count_label},
         mail_actions::{MailAction, MailActions},
         reader::{Command, Reader},
-        row::MailRow,
+        row::{MailRow, RowAction},
         rule,
     },
     platform, zh,
@@ -598,12 +598,23 @@ impl Posta {
             self.buffers(ui);
             self.library(ui);
             self.reminder_panel(ui);
-            self.organize(ui);
+            let batch_panel = self.local.is_none()
+                && self.live.as_ref().is_some_and(|live| {
+                    live.queue.is_none()
+                        && live.actions.selecting
+                        && (!narrow || live.actions.panel_open)
+                });
+            if !batch_panel {
+                self.organize(ui);
+            }
             if self.queue_view(ui) {
                 return;
             }
             if narrow {
-                if self.reading {
+                if batch_panel {
+                    self.restore_list = true;
+                    self.organize(ui);
+                } else if self.reading && !self.live.as_ref().is_some_and(|l| l.actions.selecting) {
                     self.read(ui, true);
                 } else {
                     self.list(ui);
@@ -616,7 +627,13 @@ impl Posta {
                     .min_rest(348)
                     .max(510)
                     .first(|ui| self.list(ui))
-                    .second(|ui| self.read(ui, false));
+                    .second(|ui| {
+                        if batch_panel {
+                            ui.column().fill().children(|ui| self.organize(ui));
+                        } else {
+                            self.read(ui, false);
+                        }
+                    });
                 if list != initial {
                     self.list = Some(list);
                 }
@@ -626,6 +643,7 @@ impl Posta {
 
     fn list(&mut self, ui: &mut Ui<'_>) {
         let inbox = self.inbox.as_mut().unwrap();
+        let selecting = self.live.as_ref().is_some_and(|l| l.actions.selecting);
         ui.column().fill().children(|ui| {
             ui.row()
                 .h(51)
@@ -634,6 +652,25 @@ impl Posta {
                 .pr(14)
                 .items_center()
                 .children(|ui| {
+                    if let Some(live) = &mut self.live
+                        && selecting
+                    {
+                        ui.text(zh::selected_count(live.actions.keys.len()))
+                            .font_semibold()
+                            .text_size(17);
+                        ui.spacer();
+                        if ui.window_size().0 < 760.
+                            && ui
+                                .button(zh::BATCH_ACTIONS)
+                                .primary()
+                                .disabled(live.actions.keys.is_empty())
+                                .clicked()
+                        {
+                            live.actions.panel_open = true;
+                            ui.request_repaint();
+                        }
+                        return;
+                    }
                     ui.text(inbox.title())
                         .font_semibold()
                         .text_size(17)
@@ -683,22 +720,63 @@ impl Posta {
                         self.restore_list = true;
                     }
                 });
-            ui.row().w_fill().px(16).pb(9).children(|ui| {
-                if ui
-                    .segmented(&mut inbox.filter)
-                    .small()
-                    .w_fill()
-                    .children(|tabs| {
-                        tabs.item(Filter::All, zh::ALL);
-                        tabs.item(Filter::Unread, zh::UNREAD);
-                        tabs.item(Filter::Attachment, zh::WITH_FILES);
-                    })
-                {
-                    inbox.refresh();
-                    self.reader = Reader::new(&self.settings);
-                    self.jump = Some(0);
-                }
-            });
+            ui.row()
+                .w_fill()
+                .px(16)
+                .pb(9)
+                .gap(5)
+                .items_center()
+                .children(|ui| {
+                    if let Some(live) = &mut self.live
+                        && selecting
+                    {
+                        let mut theme = ui.theme();
+                        theme.foreground = Palette::for_theme(theme).accent;
+                        ui.with_theme(theme, |ui| {
+                            if ui.button(zh::SELECT_ALL).small().ghost().clicked() {
+                                live.actions.keys = (0..inbox.visible.len())
+                                    .filter_map(|row| inbox.row_key(row))
+                                    .collect();
+                                ui.request_repaint();
+                            }
+                        });
+                        ui.spacer();
+                        if ui.button(zh::CANCEL_SELECTION).small().ghost().clicked() {
+                            live.actions.clear_selection();
+                            ui.request_repaint();
+                        }
+                        return;
+                    }
+                    if ui
+                        .segmented(&mut inbox.filter)
+                        .small()
+                        .w_fill()
+                        .children(|tabs| {
+                            tabs.item(Filter::All, zh::ALL);
+                            tabs.item(Filter::Unread, zh::UNREAD);
+                            tabs.item(Filter::Attachment, zh::WITH_FILES);
+                        })
+                    {
+                        inbox.refresh();
+                        self.reader = Reader::new(&self.settings);
+                        self.jump = Some(0);
+                    }
+                    if let Some(live) = &mut self.live
+                        && self.local.is_none()
+                        && ui
+                            .button(zh::SELECT_MAIL)
+                            .icon(I::SquareCheck)
+                            .icon_only()
+                            .tooltip(zh::SELECT_MAIL)
+                            .small()
+                            .ghost()
+                            .clicked()
+                    {
+                        live.actions.start_selection();
+                        self.reading = false;
+                        ui.request_repaint();
+                    }
+                });
             if inbox.pending > 0
                 && ui
                     .button(format_args!("有 {} {}", inbox.pending, zh::NEW_MAIL))
@@ -782,6 +860,7 @@ impl Posta {
                             .and_then(|l| l.accounts[h.account].color)
                             .unwrap_or(h.account),
                         label: &inbox.labels[h.account],
+                        selecting,
                         selected: if let Some(live) = &self.live
                             && live.actions.selecting
                         {
@@ -794,7 +873,7 @@ impl Posta {
                         star_writable: record.is_none_or(|r| r.star_writable),
                         compact: self.settings.compact,
                     };
-                    let (hit, starred) = row_view.show(ui, &self.art);
+                    let (hit, action) = row_view.show(ui, &self.art);
                     if let (Some(record), Some(live)) = (record, &mut self.live)
                         && !live.actions.selecting
                         && let Some(command) = (MailActions {
@@ -810,7 +889,7 @@ impl Posta {
                         ui.request_repaint();
                         return;
                     }
-                    if starred {
+                    if action == Some(RowAction::Star) {
                         toggle = Some(id);
                     }
                     if self.focus_row == Some(row) {
@@ -820,7 +899,10 @@ impl Posta {
                     if !ui.input().preedit.is_empty() {
                         return;
                     }
-                    if !starred && (hit.clicked() || ui.key_pressed_on(&hit, Key::Enter)) {
+                    if action == Some(RowAction::Select)
+                        || (action.is_none()
+                            && (hit.clicked() || ui.key_pressed_on(&hit, Key::Enter)))
+                    {
                         ui.focus(&hit);
                         select = Some(id);
                     }
@@ -841,9 +923,19 @@ impl Posta {
                             || ui.shortcut_pressed(cpui::Shortcut::new(Key::Delete).shift())
                         {
                             let record = &inbox.records[h.sample];
+                            let trash = if live.actions.selecting {
+                                !live.actions.keys.is_empty()
+                                    && inbox
+                                        .records
+                                        .iter()
+                                        .filter(|r| live.actions.keys.contains(&r.key))
+                                        .all(|r| r.trash)
+                            } else {
+                                record.trash
+                            };
                             live.actions.request = Some((
                                 record.key,
-                                if ui.input().shift || record.trash {
+                                if ui.input().shift || trash {
                                     MailAction::Delete
                                 } else {
                                     MailAction::Trash
@@ -852,12 +944,10 @@ impl Posta {
                             ui.request_repaint();
                         }
                         if ui.shortcut_pressed(cpui::Shortcut::command('a')) {
-                            live.actions.selecting = true;
-                            live.actions.expanded = true;
-                            live.actions.keys = inbox
-                                .visible
-                                .iter()
-                                .map(|i| inbox.records[inbox.headers[*i].sample].key)
+                            live.actions.start_selection();
+                            self.reading = false;
+                            live.actions.keys = (0..inbox.visible.len())
+                                .filter_map(|row| inbox.row_key(row))
                                 .collect();
                         }
                     }
@@ -918,8 +1008,8 @@ impl Posta {
             {
                 let actions = &mut live.actions;
                 let key = inbox.records[inbox.headers[id].sample].key;
-                actions.selecting = true;
-                actions.expanded = true;
+                actions.start_selection();
+                self.reading = false;
                 if ui.input().shift {
                     let anchor = actions.anchor.or_else(|| inbox.key()).unwrap_or(key);
                     actions.anchor = Some(anchor);

@@ -520,20 +520,28 @@ impl Posta {
             .selected
             .and_then(|i| inbox.headers.get(i))
             .and_then(|h| inbox.records.get(h.sample));
-        let visible = if live.actions.selecting {
-            inbox
-                .visible
-                .iter()
-                .map(|i| &inbox.records[inbox.headers[*i].sample])
-                .collect()
+        let messages = if live.actions.selecting {
+            let mut checked = Vec::with_capacity(live.actions.keys.len());
+            let mut anchor = None;
+            for row in &inbox.visible {
+                let record = &inbox.records[inbox.headers[*row].sample];
+                if live.actions.keys.contains(&record.key) {
+                    checked.push(record);
+                }
+                if live.actions.anchor == Some(record.key) {
+                    anchor = Some(record.key);
+                }
+            }
+            if checked.len() != live.actions.keys.len() {
+                live.actions.keys = checked.iter().map(|r| r.key).collect();
+            }
+            live.actions.anchor = anchor;
+            checked
+        } else if live.actions.expanded {
+            selected.into_iter().collect()
         } else {
             Vec::new()
         };
-        if live.actions.selecting {
-            let valid: std::collections::HashSet<_> = visible.iter().map(|r| r.key).collect();
-            live.actions.keys.retain(|key| valid.contains(key));
-            live.actions.anchor = live.actions.anchor.filter(|key| valid.contains(key));
-        }
         let rendered = !self.preferences.open
             && self.editor.as_ref().is_none_or(|e| e.collapsed)
             && live
@@ -546,7 +554,10 @@ impl Posta {
             ui,
             &mut live.store,
             selected,
-            &visible,
+            crate::components::organizer::Selection {
+                messages,
+                profiles: &live.accounts,
+            },
             rendered,
             &mut self.settings.auto_read,
         );

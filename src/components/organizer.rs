@@ -11,9 +11,226 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub struct Selection<'a> {
+    pub messages: Vec<&'a Record>,
+    pub profiles: &'a [crate::account::Account],
+}
+
+enum Tool {
+    Mail(MailAction),
+    Move(String),
+    Select,
+    Cancel,
+    Back,
+}
+
+impl Selection<'_> {
+    fn folder_menu(&self, ui: &mut Ui<'_>, store: &Store) -> Result<Option<Tool>> {
+        let Some(first) = self.messages.first() else {
+            return Ok(None);
+        };
+        let sources: HashSet<_> = self.messages.iter().map(|r| r.folder.as_str()).collect();
+        let mut available = false;
+        let mut target = None;
+        for (account, folder) in store.folders()? {
+            if account != first.account || sources.contains(folder.as_str()) {
+                continue;
+            }
+            available = true;
+            if ui
+                .menu_item(format!("移至 {}", decode_folder(&folder)))
+                .clicked()
+            {
+                target = Some(Tool::Move(folder));
+            }
+        }
+        if !available {
+            ui.menu_item(zh::NO_TARGET_FOLDER).disabled(true);
+        }
+        Ok(target)
+    }
+
+    fn controls(&self, ui: &mut Ui<'_>, store: &Store, batch: bool) -> Result<Option<Tool>> {
+        let messages = &self.messages;
+        let accounts: HashSet<_> = messages.iter().map(|r| r.account.as_str()).collect();
+        let can_star = messages.iter().any(|r| r.star_writable);
+        let can_restore = messages.iter().all(|r| r.junk || r.trash);
+        let can_trash = messages.iter().all(|r| !r.trash);
+        let empty = messages.is_empty();
+        let mixed = accounts.len() > 1;
+        let mut precise = !empty;
+        for account in &accounts {
+            precise &= store.precise(account)?;
+        }
+        let mut tool = None;
+        ui.flow().w_fill().gap(5).items_center().children(|ui| {
+            if !batch && ui.button("多选").small().clicked() {
+                tool = Some(Tool::Select);
+            }
+            for (label, action) in [
+                (
+                    if batch { zh::MARK_READ } else { "已读" },
+                    MailAction::Read(true),
+                ),
+                (
+                    if batch { zh::MARK_UNREAD } else { "未读" },
+                    MailAction::Read(false),
+                ),
+                (zh::ADD_STAR, MailAction::Star(true)),
+                (zh::REMOVE_STAR, MailAction::Star(false)),
+                (zh::BATCH_TAGS, MailAction::Tags),
+                (zh::MAIL_PRIORITY, MailAction::Tags),
+                ("归档", MailAction::Archive),
+                ("垃圾邮件", MailAction::Junk),
+                ("移至回收站", MailAction::Trash),
+                ("移回收件箱", MailAction::Restore),
+            ] {
+                if (!batch && matches!(action, MailAction::Tags))
+                    || (action == MailAction::Restore && (!can_restore || empty))
+                    || (action == MailAction::Junk && can_restore && !empty)
+                    || (action == MailAction::Trash && !can_trash)
+                {
+                    continue;
+                }
+                let disabled = empty || (!can_star && matches!(action, MailAction::Star(_)));
+                let button = ui.button(label).disabled(disabled);
+                let button = if batch {
+                    button.outline()
+                } else {
+                    button.small()
+                };
+                if button.clicked() {
+                    tool = Some(Tool::Mail(action));
+                }
+            }
+            let button = ui
+                .button(zh::TARGET_FOLDER)
+                .icon(cpui::IconName::Folder)
+                .disabled(empty || mixed);
+            let trigger = if batch {
+                button.outline()
+            } else {
+                button.small()
+            }
+            .response();
+            if !mixed
+                && !empty
+                && let Some(folder) = ui
+                    .dropdown_menu(&trigger)
+                    .children(|ui| self.folder_menu(ui, store))
+                    .transpose()?
+                    .flatten()
+            {
+                tool = Some(folder);
+            }
+            if ui
+                .button("永久删除")
+                .small()
+                .danger()
+                .disabled(!precise)
+                .clicked()
+            {
+                tool = Some(Tool::Mail(MailAction::Delete));
+            }
+            Ok::<_, Error>(())
+        })?;
+        if mixed {
+            super::Banner::Warning.show(ui, zh::MIXED_MOVE, None);
+        }
+        if messages.iter().any(|r| !r.star_writable) {
+            ui.text(if can_star {
+                zh::STAR_SELECTION_LOCKED
+            } else {
+                zh::STAR_LOCKED
+            })
+            .text_sm()
+            .muted()
+            .w_fill();
+        }
+        if !empty && !precise {
+            ui.text(zh::NO_EXACT_DELETE).text_sm().muted().w_fill();
+        }
+        Ok(tool)
+    }
+
+    fn panel(&self, ui: &mut Ui<'_>, store: &Store) -> Result<Option<Tool>> {
+        let narrow = ui.window_size().0 < 760.;
+        let padding = if narrow {
+            14.
+        } else {
+            (ui.window_size().0 * 0.032).min(50.)
+        };
+        let mut tool = None;
+        ui.column()
+            .fill()
+            .px(padding)
+            .pt(if narrow { 18 } else { 24 })
+            .gap(8)
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(5).children(|ui| {
+                    if narrow && ui.button(zh::BACK).ghost().small().clicked() {
+                        tool = Some(Tool::Back);
+                    }
+                    ui.text(zh::batch_title(self.messages.len()))
+                        .w_fill()
+                        .truncate()
+                        .font_semibold()
+                        .text_size(if narrow { 18 } else { 22 });
+                    if ui.button(zh::CANCEL_SELECTION).ghost().clicked() {
+                        tool = Some(Tool::Cancel);
+                    }
+                });
+                ui.row().pt(12).children(|ui| {
+                    ui.text(zh::ORGANIZE_MAIL)
+                        .text_size(13)
+                        .font_semibold()
+                        .muted();
+                });
+                let action = self.controls(ui, store, true)?;
+                if action.is_some() {
+                    tool = action;
+                }
+                ui.list(self.messages.len())
+                    .row_height(64)
+                    .fill()
+                    .row_key(|row| self.messages[row].key)
+                    .show(|ui, row| {
+                        let message = self.messages[row];
+                        ui.column().fill().children(|ui| {
+                            ui.row().fill().items_center().gap(12).children(|ui| {
+                                ui.column().w_fill().gap(3).children(|ui| {
+                                    ui.text(&message.subject)
+                                        .w_fill()
+                                        .truncate()
+                                        .font_semibold()
+                                        .tooltip(&message.subject);
+                                    ui.text(&message.name).w_fill().truncate().text_sm().muted();
+                                });
+                                if let Some((index, profile)) = self
+                                    .profiles
+                                    .iter()
+                                    .enumerate()
+                                    .find(|(_, a)| a.id == message.account)
+                                {
+                                    super::account(
+                                        ui,
+                                        profile.color.unwrap_or(index),
+                                        profile.short_name(self.profiles),
+                                    );
+                                }
+                            });
+                            super::rule(ui);
+                        });
+                    });
+                Ok(tool)
+            })
+    }
+}
+
 #[derive(Default)]
 pub struct Organizer {
     pub selecting: bool,
+    pub panel_open: bool,
     pub keys: HashSet<i64>,
     pub undo_until: i64,
     pub issues: Vec<(i64, String, String)>,
@@ -33,7 +250,14 @@ pub struct Organizer {
 }
 
 impl Organizer {
+    pub fn start_selection(&mut self) {
+        self.expanded = false;
+        self.selecting = true;
+        self.interrupt_reading();
+    }
+
     pub fn clear_selection(&mut self) {
+        self.panel_open = false;
         self.selecting = false;
         self.keys.clear();
         self.anchor = None;
@@ -268,7 +492,7 @@ impl Organizer {
         ui: &mut Ui<'_>,
         store: &mut Store,
         record: Option<&Record>,
-        visible: &[&Record],
+        selection: Selection<'_>,
         rendered: bool,
         auto: &mut u8,
     ) -> Result<bool> {
@@ -276,19 +500,8 @@ impl Organizer {
         let mut change = None;
         let mut role = None;
         let request = self.request.take();
+        let mut action = request.map(|(_, action)| action);
         let mut delete = false;
-        if let Some((_, action)) = request {
-            match action {
-                MailAction::Read(v) => change = Some(Change::Read(v)),
-                MailAction::Star(v) => change = Some(Change::Star(v)),
-                MailAction::Archive => role = Some("archive"),
-                MailAction::Restore => change = Some(Change::Move("INBOX".into())),
-                MailAction::Trash => change = Some(Change::Trash),
-                MailAction::Delete => delete = true,
-                MailAction::Junk => role = Some("junk"),
-                _ => return Err(Error::Invalid),
-            }
-        }
         let mut undo = false;
         let mut resolve = None;
         let mut redo = None;
@@ -301,9 +514,7 @@ impl Organizer {
             };
             self.since = self.viewing.map(|_| Instant::now());
         }
-        if !delete
-            && role.is_none()
-            && change.is_none()
+        if request.is_none()
             && self.confirm.is_empty()
             && let Some(since) = self.since
             && *auto != 255
@@ -320,7 +531,6 @@ impl Organizer {
         self.editing_folder = false;
         if self.expanded
             || self.folder_panel
-            || self.selecting
             || self.undo_until > now()
             || !self.issues.is_empty()
             || !self.summary.is_empty()
@@ -338,9 +548,6 @@ impl Organizer {
                     }
                     if self.folder_panel && ui.button("收起文件夹").small().ghost().clicked() {
                         self.folder_panel = false;
-                    }
-                    if self.selecting {
-                        ui.text(format!("已选 {} 封", self.keys.len())).text_sm();
                     }
                     if self.undo_until > now() && ui.button("撤销移至回收站").small().clicked()
                     {
@@ -395,102 +602,15 @@ impl Organizer {
                 }
             });
         }
-        if self.expanded {
-            let selected = if self.selecting {
-                visible
-                    .iter()
-                    .copied()
-                    .filter(|r| self.keys.contains(&r.key))
-                    .collect::<Vec<_>>()
+        let tool = if self.selecting {
+            if self.panel_open || ui.window_size().0 >= 760. {
+                selection.panel(ui, store)?
             } else {
-                record.into_iter().collect()
-            };
-            let accounts: HashSet<_> = selected.iter().map(|r| r.account.as_str()).collect();
-            let can_star = selected.iter().any(|r| r.star_writable);
-            let locked = selected.iter().any(|r| !r.star_writable);
-            let can_restore = selected.iter().all(|r| r.junk || r.trash);
-            let can_trash = selected.iter().all(|r| !r.trash);
-            let empty = selected.is_empty();
-            let mut precise = !accounts.is_empty();
-            for account in &accounts {
-                precise &= store.precise(account)?;
+                None
             }
+        } else if self.expanded {
             ui.column().w_fill().px(12).pb(6).gap(4).children(|ui| {
-                if accounts.len() > 1 {
-                    ui.text("跨账户选择仅支持移入各自的系统文件夹")
-                        .text_sm()
-                        .muted();
-                }
-                if locked {
-                    ui.text(if can_star {
-                        zh::STAR_SELECTION_LOCKED
-                    } else {
-                        zh::STAR_LOCKED
-                    })
-                    .text_sm()
-                    .muted()
-                    .w_fill();
-                }
-                if !accounts.is_empty() && !precise {
-                    ui.text("服务器未提供精确清除能力，无法永久删除")
-                        .text_sm()
-                        .muted();
-                }
-                ui.row().w_fill().gap(5).children(|ui| {
-                    if ui
-                        .button(if self.selecting {
-                            "退出多选"
-                        } else {
-                            "多选"
-                        })
-                        .small()
-                        .clicked()
-                    {
-                        if self.selecting {
-                            self.clear_selection();
-                        } else {
-                            self.selecting = true;
-                        }
-                    }
-                    if self.selecting && ui.button("全选").small().clicked() {
-                        self.keys.extend(visible.iter().map(|r| r.key));
-                    }
-                    for (label, action) in [
-                        ("已读", Change::Read(true)),
-                        ("未读", Change::Read(false)),
-                        (zh::ADD_STAR, Change::Star(true)),
-                        (zh::REMOVE_STAR, Change::Star(false)),
-                    ] {
-                        let disabled = empty || (!can_star && matches!(action, Change::Star(_)));
-                        if ui.button(label).small().disabled(disabled).clicked() {
-                            change = Some(action);
-                        }
-                    }
-                });
-                ui.row().w_fill().gap(5).children(|ui| {
-                    if ui.button("归档").small().disabled(empty).clicked() {
-                        role = Some("archive");
-                    }
-                    if !empty && can_restore {
-                        if ui.button("移回收件箱").small().clicked() {
-                            change = Some(Change::Move("INBOX".into()));
-                        }
-                    } else if ui.button("垃圾邮件").small().disabled(empty).clicked() {
-                        role = Some("junk");
-                    }
-                    if can_trash && ui.button("移至回收站").small().disabled(empty).clicked() {
-                        change = Some(Change::Trash);
-                    }
-                    if ui
-                        .button("永久删除")
-                        .small()
-                        .danger()
-                        .disabled(!precise)
-                        .clicked()
-                    {
-                        delete = true;
-                    }
-                });
+                let tool = selection.controls(ui, store, false)?;
                 ui.row().w_fill().gap(6).items_center().children(|ui| {
                     ui.text("自动已读").text_sm();
                     ui.segmented(auto).small().children(|s| {
@@ -499,25 +619,35 @@ impl Organizer {
                         s.item(2, "2 秒");
                     });
                 });
-            });
-            if let Some(first) = selected.first()
-                && accounts.len() == 1
-            {
-                let folders = store.folders()?;
-                ui.scroll().w_fill().px(12).max_h(76).children(|ui| {
-                    for (account, folder) in folders {
-                        if account == first.account
-                            && selected.iter().all(|r| r.folder != folder)
-                            && ui
-                                .button(format!("移至 {}", decode_folder(&folder)))
-                                .small()
-                                .ghost()
-                                .clicked()
-                        {
-                            change = Some(Change::Move(folder));
-                        }
-                    }
-                });
+                Ok::<_, Error>(tool)
+            })?
+        } else {
+            None
+        };
+        if let Some(tool) = tool {
+            match tool {
+                Tool::Select => {
+                    self.start_selection();
+                    change = None;
+                }
+                Tool::Back => self.panel_open = false,
+                Tool::Cancel => self.clear_selection(),
+                Tool::Move(folder) => change = Some(Change::Move(folder)),
+                Tool::Mail(MailAction::Tags) => ui.open_dialog("tags"),
+                Tool::Mail(command) => action = Some(command),
+            }
+            ui.request_repaint();
+        }
+        if let Some(action) = action {
+            match action {
+                MailAction::Read(v) => change = Some(Change::Read(v)),
+                MailAction::Star(v) => change = Some(Change::Star(v)),
+                MailAction::Archive => role = Some("archive"),
+                MailAction::Restore => change = Some(Change::Move("INBOX".into())),
+                MailAction::Trash => change = Some(Change::Trash),
+                MailAction::Delete => delete = true,
+                MailAction::Junk => role = Some("junk"),
+                _ => return Err(Error::Invalid),
             }
         }
         if let Some((id, key)) = redo {
@@ -636,7 +766,7 @@ impl Organizer {
                 count.1 += 1;
             }
         }
-        let automatic = request.is_none()
+        let automatic = action.is_none()
             && !self.expanded
             && matches!(change, Some(Change::Read(true)))
             && counts.values().all(|(_, failed)| *failed == 0);

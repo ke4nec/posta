@@ -481,6 +481,90 @@ fn mixed_mailbox_copies() -> (tempfile::TempDir, Store) {
 }
 
 #[test]
+fn opening_a_local_mail_supersedes_narrow_batch_actions() {
+    let (dir, _db) = mixed_mailbox_copies();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    for label in [zh::SELECT_MAIL, zh::SELECT_ALL, zh::BATCH_ACTIONS] {
+        h.click(Role::Button, label);
+        h.settle();
+    }
+    h.app.load("assets/mail/ride.eml".into());
+    wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    assert!(
+        h.find(Role::Label, "周六的骑行路线").is_some(),
+        "batch selection hid local mail"
+    );
+    assert!(!h.app.live.as_ref().unwrap().actions.selecting);
+    h.move_to((300., 387.));
+    h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::Button, zh::SELECT_MAIL).is_some());
+}
+
+#[test]
+fn narrow_batch_keeps_only_checked_messages_after_returning_from_the_panel() {
+    let (dir, db) = mixed_mailbox_copies();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(480);
+    h.resize(480, 600);
+    h.app.settings.auto_read = 0;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    let click = |h: &mut Harness<Posta>, label: &str| {
+        h.click(Role::Button, label);
+        h.settle();
+    };
+    click(&mut h, zh::SELECT_MAIL);
+    assert!(h.get(Role::Button, zh::BATCH_ACTIONS).node.is_disabled());
+    click(&mut h, zh::SELECT_ALL);
+    capture(&h, "batch-list-narrow");
+    assert_eq!(h.all(Role::CheckBox).len(), 2);
+    click(&mut h, zh::BATCH_ACTIONS);
+    capture(&h, "batch-panel-narrow");
+    h.ctx.set_themes(Palette::theme(true), Palette::theme(true));
+    h.resize(760, 600);
+    h.settle();
+    capture(&h, "batch-panel-dark");
+    assert!(h.get(Role::Button, zh::TARGET_FOLDER).node.is_disabled());
+    h.resize(480, 600);
+    h.settle();
+    assert!(h.get(Role::Button, zh::TARGET_FOLDER).node.is_disabled());
+    assert!(h.find(Role::Label, zh::MIXED_MOVE).is_some());
+    assert_eq!(
+        h.all(Role::Button)
+            .iter()
+            .filter(|b| b.name() == Some(zh::ADD_STAR))
+            .count(),
+        1
+    );
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::Label, &zh::selected_count(2)).is_some());
+    h.click(
+        Role::CheckBox,
+        &zh::select_message("work@example.org", "发票副本"),
+    );
+    h.settle();
+    assert_eq!(h.app.live.as_ref().unwrap().actions.keys, [2].into());
+    click(&mut h, zh::BATCH_ACTIONS);
+    assert!(!h.get(Role::Button, zh::TARGET_FOLDER).node.is_disabled());
+    click(&mut h, zh::BACK);
+    assert!(h.find(Role::Label, &zh::selected_count(1)).is_some());
+    click(&mut h, zh::BATCH_ACTIONS);
+    click(&mut h, zh::MARK_READ);
+    assert!(h.find(Role::Button, zh::SELECT_MAIL).is_some());
+    let rows = db.index().unwrap();
+    assert!(rows[0].unread && !rows[1].unread);
+}
+
+#[test]
 fn batch_move_uses_the_checked_mailbox_even_with_another_preview() {
     let (dir, db) = mixed_mailbox_copies();
     db.0.execute_batch(
@@ -511,12 +595,20 @@ fn batch_move_uses_the_checked_mailbox_even_with_another_preview() {
     h.settle();
     assert_eq!(h.app.live.as_ref().unwrap().actions.keys, [2].into());
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
-    assert!(h.find(Role::Button, "移至 Reports").is_none());
-    assert!(
-        h.find(Role::Button, "移至 Receipts").is_some(),
-        "no folder from the selected account"
+    h.click(Role::Button, zh::TARGET_FOLDER);
+    h.settle();
+    assert!(h.find(Role::MenuItem, "移至 Reports").is_none());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::MenuItem, "移至 Receipts").is_none());
+    assert_eq!(
+        h.app.live.as_ref().unwrap().actions.keys,
+        [2].into(),
+        "closing a folder menu lost the selection"
     );
-    h.click(Role::Button, "移至 Receipts");
+    h.click(Role::Button, zh::TARGET_FOLDER);
+    h.settle();
+    h.click(Role::MenuItem, "移至 Receipts");
     h.settle();
     assert_eq!(db.locate(2).unwrap().folder, "Receipts");
     assert_eq!(db.locate(1).unwrap().folder, "INBOX");
@@ -591,7 +683,13 @@ fn keyboard_ranges_restart_at_the_new_selection_after_exiting_multiselect() {
     let selection = |h: &Harness<Posta>| h.app.live.as_ref().unwrap().actions.keys.clone();
     assert_eq!(selection(&h), [1, 2].into());
     capture(&h, "keyboard-batch");
-    h.click(Role::Button, "退出多选");
+    h.click_at(
+        h.all(Role::Button)
+            .into_iter()
+            .find(|b| b.name() == Some(zh::CANCEL_SELECTION))
+            .unwrap()
+            .center(),
+    );
     h.settle();
     let third = h.get(Role::Label, "第三封").center();
     h.click_at(third);
@@ -728,7 +826,7 @@ fn mixed_mailboxes_keep_distinct_tags_when_a_group_is_removed() {
     h.settle();
     click(&mut h, "多选");
     click(&mut h, "全选");
-    panel(&mut h);
+    click(&mut h, zh::BATCH_TAGS);
     capture(&h, "tag-mixed");
     assert_eq!(
         h.all(Role::Label)
@@ -756,8 +854,8 @@ fn mixed_mailboxes_keep_distinct_tags_when_a_group_is_removed() {
     click(&mut h, "保存标签");
     tag_action(&mut h, "财务 · 差旅", "添加");
     click(&mut h, "完成");
-    click(&mut h, "退出多选");
-    click(&mut h, "收起整理");
+    h.key(Key::Escape);
+    h.settle();
     click(&mut h, "财务");
     assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 2);
     click(&mut h, "发票");

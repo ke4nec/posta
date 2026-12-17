@@ -327,6 +327,32 @@ pub const REMOVE_STAR: &str = "取消星标";
 pub const ADD_STAR: &str = "加星";
 pub const STAR_LOCKED: &str = "此文件夹无法保存星标";
 pub const STAR_SELECTION_LOCKED: &str = "部分邮件无法保存星标，仅处理可写邮件。";
+pub const SELECT_MAIL: &str = "选择多封邮件";
+pub const SELECT_ALL: &str = "全选";
+pub const CANCEL_SELECTION: &str = "取消多选";
+pub const BATCH_ACTIONS: &str = "批量整理";
+pub const ORGANIZE_MAIL: &str = "整理邮件";
+pub const BATCH_TAGS: &str = "添加或移除标签";
+pub const MAIL_PRIORITY: &str = "优先级";
+pub const TARGET_FOLDER: &str = "移动到文件夹";
+pub const NO_TARGET_FOLDER: &str = "没有可移入的文件夹";
+pub const MIXED_MOVE: &str = "所选邮件来自多个账户。移动到自定义文件夹时，请只选择一个账户。";
+pub const NO_EXACT_DELETE: &str = "服务器未提供精确清除能力，无法永久删除";
+pub const MARK_READ: &str = "标为已读";
+pub const MARK_UNREAD: &str = "标为未读";
+
+pub fn selected_count(count: usize) -> String {
+    format!("已选 {count} 封")
+}
+
+pub fn batch_title(count: usize) -> String {
+    format!("已选择 {count} 封邮件")
+}
+
+pub fn select_message(account: &str, subject: &str) -> String {
+    format!("选择邮件 {account} {subject}")
+}
+
 pub const CHANGE_ACCOUNT: &str = "切换发件账户";
 pub const DEFAULT_SENDER: &str = "默认发件账户";
 pub const CHOOSE_SENDER: &str = "选择发件账户";

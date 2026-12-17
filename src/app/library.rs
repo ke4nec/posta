@@ -160,7 +160,7 @@ impl Posta {
             lib.tags_open = true;
             ui.open_dialog("tags");
         }
-        if lib.tags_open {
+        if lib.tags_open || ui.is_dialog_open("tags") {
             let keys = if live.actions.selecting {
                 live.actions.keys.clone()
             } else {

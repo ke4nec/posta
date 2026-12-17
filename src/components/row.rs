@@ -12,6 +12,7 @@ pub struct MailRow<'a> {
     pub portrait: Option<usize>,
     pub attachment: bool,
     pub selected: bool,
+    pub selecting: bool,
     pub unread: bool,
     pub starred: bool,
     pub star_writable: bool,
@@ -70,7 +71,7 @@ fn result_line(ui: &mut Ui<'_>, text: &str, query: &str, subject: bool, bold: bo
 }
 
 impl MailRow<'_> {
-    pub fn show(&self, ui: &mut Ui<'_>, art: &Artwork) -> (Response, bool) {
+    pub fn show(&self, ui: &mut Ui<'_>, art: &Artwork) -> (Response, Option<RowAction>) {
         let theme = ui.theme();
         let palette = Palette::for_theme(theme);
         let priority = match self.priority {
@@ -105,7 +106,7 @@ impl MailRow<'_> {
                     self.name, self.label, self.subject
                 ))
                 .paint(|_| {});
-            let mut toggled = false;
+            let mut action = None;
             let over =
                 ui.animate_with("hover", if hit.hovered() { 1.0 } else { 0.0 }, transition());
             let bg = if self.selected {
@@ -135,9 +136,22 @@ impl MailRow<'_> {
                                 .rounded_full();
                         }
                     });
-                    ui.column()
-                        .pt(12)
-                        .children(|ui| art.portrait(ui, self.portrait, self.name, 32));
+                    if self.selecting {
+                        let mut checked = self.selected;
+                        ui.column().pt(19).children(|ui| {
+                            if ui
+                                .checkbox(&mut checked, "")
+                                .aria_label(crate::zh::select_message(self.label, self.subject))
+                                .changed()
+                            {
+                                action = Some(RowAction::Select);
+                            }
+                        });
+                    } else {
+                        ui.column()
+                            .pt(12)
+                            .children(|ui| art.portrait(ui, self.portrait, self.name, 32));
+                    }
                     ui.column().w_fill().pt(9).gap(2).children(|ui| {
                         ui.row()
                             .w_fill()
@@ -200,13 +214,25 @@ impl MailRow<'_> {
                                         .size(14)
                                         .text_color(theme.muted_foreground);
                                 }
-                                if self.starred || self.selected || hit.hovered() || hit.focused() {
-                                    toggled = super::mail_actions::star_button(
+                                if self.selecting {
+                                    if self.starred {
+                                        ui.icon(IconName::Star)
+                                            .size(16)
+                                            .text_color(palette.star)
+                                            .tooltip(crate::zh::STARS);
+                                    }
+                                } else if (self.starred
+                                    || self.selected
+                                    || hit.hovered()
+                                    || hit.focused())
+                                    && super::mail_actions::star_button(
                                         ui,
                                         self.starred,
                                         self.star_writable,
                                         true,
-                                    );
+                                    )
+                                {
+                                    action = Some(RowAction::Star);
                                 }
                             });
                         if !self.compact {
@@ -214,7 +240,13 @@ impl MailRow<'_> {
                         }
                     });
                 });
-            (hit, toggled)
+            (hit, action)
         })
     }
+}
+
+#[derive(PartialEq)]
+pub enum RowAction {
+    Star,
+    Select,
 }

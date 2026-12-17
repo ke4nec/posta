@@ -176,10 +176,14 @@ impl Posta {
         self.reading = true;
         if let Some(live) = &mut self.live {
             live.queue = None;
+            live.actions.clear_selection();
         }
     }
 
     fn load(&mut self, path: PathBuf) {
+        if let Some(live) = &mut self.live {
+            live.actions.clear_selection();
+        }
         let (tx, rx) = mpsc::channel();
         self.reader = Reader::new(&self.settings);
         self.loading = Some(rx);
@@ -386,6 +390,7 @@ impl Posta {
                     && (self.inbox.as_ref().and_then(Inbox::current).is_some()
                         || self.live.as_ref().is_some_and(|live| {
                             live.queue.is_none()
+                                && !live.actions.selecting
                                 && live.body.is_some()
                                 && live.loaded == self.inbox.as_ref().and_then(Inbox::key)
                         })))
@@ -408,7 +413,21 @@ impl Posta {
             self.back();
         }
         if ui.key_pressed(Key::Escape) && !ui.is_dialog_open("nav") && !self.reader.dismiss() {
-            if ui.window_size().0 < 760.0 {
+            if let Some(live) = &mut self.live
+                && live.actions.selecting
+                && self.local.is_none()
+                && live.queue.is_none()
+                && !ui.is_dialog_open("tags")
+                && !ui.is_dialog_open("delete-mail")
+            {
+                if live.actions.panel_open && ui.window_size().0 < 760. {
+                    live.actions.panel_open = false;
+                } else {
+                    live.actions.clear_selection();
+                    self.focus_selected_row();
+                }
+                ui.request_repaint();
+            } else if ui.window_size().0 < 760.0 {
                 self.back_to_list();
             } else {
                 self.back();
