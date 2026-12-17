@@ -481,6 +481,96 @@ fn mixed_mailbox_copies() -> (tempfile::TempDir, Store) {
 }
 
 #[test]
+fn batch_move_uses_the_checked_mailbox_even_with_another_preview() {
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute_batch(
+        "
+        INSERT INTO folders VALUES ('home','Receipts',0),('work','Reports',1);
+    ",
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.settings.auto_read = 255;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+    h.click(Role::Button, "列表操作");
+    h.settle();
+    h.click(Role::MenuItem, "移动与批量操作");
+    h.settle();
+    h.click(Role::Button, "多选");
+    h.settle();
+    let home = h
+        .all(Role::ListBoxOption)
+        .into_iter()
+        .find(|row| row.name().is_some_and(|s| s.contains("home@example.org")))
+        .unwrap();
+    h.click_at(home.center());
+    h.settle();
+    assert_eq!(h.app.live.as_ref().unwrap().actions.keys, [2].into());
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+    assert!(h.find(Role::Button, "移至 Reports").is_none());
+    assert!(
+        h.find(Role::Button, "移至 Receipts").is_some(),
+        "no folder from the selected account"
+    );
+    h.click(Role::Button, "移至 Receipts");
+    h.settle();
+    assert_eq!(db.locate(2).unwrap().folder, "Receipts");
+    assert_eq!(db.locate(1).unwrap().folder, "INBOX");
+}
+
+#[test]
+fn batch_restore_routes_each_copy_to_its_own_inbox() {
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute_batch(
+        "
+        INSERT INTO folders VALUES ('home','Junk',0),('work','Trash',1);
+        INSERT INTO roles VALUES ('home','junk','Junk'),('work','trash','Trash');
+        UPDATE messages SET folder=CASE account WHEN 'home' THEN 'Junk' ELSE 'Trash' END;
+    ",
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut inbox = live.inbox().unwrap();
+    inbox.library.start(
+        Criteria {
+            include_deleted: true,
+            keyword: "发票".into(),
+            ..Default::default()
+        },
+        &mut inbox.query,
+    );
+    inbox.refresh();
+    assert_eq!(inbox.visible.len(), 2);
+    let mut h = window(1280);
+    h.app.settings.auto_read = 255;
+    h.app.inbox = Some(inbox);
+    h.app.live = Some(live);
+    h.settle();
+    let first = h.all(Role::ListBoxOption)[0].center();
+    h.click_at(first);
+    h.settle();
+    h.shortcut(Shortcut::command('a'));
+    h.settle();
+    assert_eq!(h.app.live.as_ref().unwrap().actions.keys, [1, 2].into());
+    h.click(Role::Button, "移回收件箱");
+    h.settle();
+    assert_eq!(db.locate(2).unwrap().folder, "INBOX");
+    let target: String =
+        db.0.query_row(
+            "SELECT target FROM actions WHERE message=1 AND kind='move'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(target, "INBOX");
+    assert!(db.index().unwrap().iter().all(|r| r.unread));
+}
+
+#[test]
 fn keyboard_ranges_restart_at_the_new_selection_after_exiting_multiselect() {
     let (dir, db) = mixed_mailbox_copies();
     db.0.execute_batch("

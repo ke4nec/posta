@@ -396,20 +396,21 @@ impl Organizer {
             });
         }
         if self.expanded {
-            let mut accounts = HashSet::new();
-            let mut can_star = false;
-            let mut locked = false;
-            if self.selecting {
-                for r in visible.iter().filter(|r| self.keys.contains(&r.key)) {
-                    accounts.insert(&r.account);
-                    can_star |= r.star_writable;
-                    locked |= !r.star_writable;
-                }
-            } else if let Some(r) = record {
-                accounts.insert(&r.account);
-                can_star = r.star_writable;
-                locked = !r.star_writable;
-            }
+            let selected = if self.selecting {
+                visible
+                    .iter()
+                    .copied()
+                    .filter(|r| self.keys.contains(&r.key))
+                    .collect::<Vec<_>>()
+            } else {
+                record.into_iter().collect()
+            };
+            let accounts: HashSet<_> = selected.iter().map(|r| r.account.as_str()).collect();
+            let can_star = selected.iter().any(|r| r.star_writable);
+            let locked = selected.iter().any(|r| !r.star_writable);
+            let can_restore = selected.iter().all(|r| r.junk || r.trash);
+            let can_trash = selected.iter().all(|r| !r.trash);
+            let empty = selected.is_empty();
             let mut precise = !accounts.is_empty();
             for account in &accounts {
                 precise &= store.precise(account)?;
@@ -460,26 +461,24 @@ impl Organizer {
                         (zh::ADD_STAR, Change::Star(true)),
                         (zh::REMOVE_STAR, Change::Star(false)),
                     ] {
-                        let disabled =
-                            accounts.is_empty() || (!can_star && matches!(action, Change::Star(_)));
+                        let disabled = empty || (!can_star && matches!(action, Change::Star(_)));
                         if ui.button(label).small().disabled(disabled).clicked() {
                             change = Some(action);
                         }
                     }
                 });
                 ui.row().w_fill().gap(5).children(|ui| {
-                    if ui.button("归档").small().clicked() {
+                    if ui.button("归档").small().disabled(empty).clicked() {
                         role = Some("archive");
                     }
-                    if record.is_some_and(|r| r.junk || r.trash) {
+                    if !empty && can_restore {
                         if ui.button("移回收件箱").small().clicked() {
                             change = Some(Change::Move("INBOX".into()));
                         }
-                    } else if ui.button("垃圾邮件").small().clicked() {
+                    } else if ui.button("垃圾邮件").small().disabled(empty).clicked() {
                         role = Some("junk");
                     }
-                    if !record.is_some_and(|r| r.trash) && ui.button("移至回收站").small().clicked()
-                    {
+                    if can_trash && ui.button("移至回收站").small().disabled(empty).clicked() {
                         change = Some(Change::Trash);
                     }
                     if ui
@@ -501,15 +500,14 @@ impl Organizer {
                     });
                 });
             });
-            if let Some(r) = record
+            if let Some(first) = selected.first()
                 && accounts.len() == 1
-                && accounts.contains(&r.account)
             {
                 let folders = store.folders()?;
                 ui.scroll().w_fill().px(12).max_h(76).children(|ui| {
                     for (account, folder) in folders {
-                        if account == r.account
-                            && folder != r.folder
+                        if account == first.account
+                            && selected.iter().all(|r| r.folder != folder)
                             && ui
                                 .button(format!("移至 {}", decode_folder(&folder)))
                                 .small()
@@ -594,7 +592,7 @@ impl Organizer {
         if targets.is_empty() {
             return Ok(changed);
         }
-        if matches!(change, Some(Change::Move(_)))
+        if matches!(&change, Some(Change::Move(folder)) if folder != "INBOX")
             && targets.iter().any(|t| t.1.account != targets[0].1.account)
         {
             return Err(Error::Invalid);
