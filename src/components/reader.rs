@@ -88,6 +88,30 @@ fn recipient_summary(mail: &Letter) -> String {
     summary
 }
 
+fn contact_menu(ui: &mut Ui<'_>, address: &str) -> Option<MailAction> {
+    let contact = ui
+        .button("联系人菜单")
+        .small()
+        .ghost()
+        .icon(IconName::ChevronDown)
+        .icon_only()
+        .tooltip("联系人菜单")
+        .response();
+    let mut action = None;
+    ui.dropdown_menu(&contact).children(|ui| {
+        if ui.menu_item("往来邮件").clicked() {
+            action = Some(MailAction::Contacts);
+        }
+        if ui.menu_item("往来附件").clicked() {
+            action = Some(MailAction::Files);
+        }
+        if ui.menu_item("复制地址").clicked() {
+            ui.copy_text(address);
+        }
+    });
+    action
+}
+
 fn header_fields(ui: &mut Ui<'_>, mail: &Letter, width: f32) {
     const LABEL: f32 = 51.;
     const GAP: f32 = 12.;
@@ -496,7 +520,6 @@ impl Reader {
         let pad = (ui.window_size().0 * 0.028).clamp(24.0, 48.0);
         let content_width = (width - 2. * pad).clamp(200., 620.);
         let sender_width = content_width - 38. - 11.;
-        let address_below = tight || mail.address.chars().count() > 32;
         let (_, area) = ui
             .scroll()
             .fill()
@@ -568,45 +591,28 @@ impl Reader {
                         .children(|ui| {
                             art.portrait(ui, origin.and_then(|o| o.0), &mail.name, 38);
                             ui.column().w_fill().gap(2).children(|ui| {
-                                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                                    ui.text(&mail.name)
-                                        .font_semibold()
-                                        .text_size(14.5)
-                                        .truncate()
-                                        .tooltip(&mail.name);
-                                    if let Some((_, index, label)) = origin {
-                                        account(ui, index, label);
-                                    }
-                                    if actions.is_some() {
-                                        let contact = ui
-                                            .button("联系人菜单")
-                                            .small()
-                                            .ghost()
-                                            .icon(IconName::ChevronDown)
-                                            .icon_only()
-                                            .tooltip("联系人菜单")
-                                            .response();
-                                        ui.dropdown_menu(&contact).children(|ui| {
-                                            if ui.menu_item("往来邮件").clicked() {
-                                                command = Some(Command::Mail(MailAction::Contacts));
+                                ui.row().w_fill().items_start().gap(8).children(|ui| {
+                                    ui.flow()
+                                        .w_fill()
+                                        .gap_x(8)
+                                        .gap_y(4)
+                                        .items_center()
+                                        .children(|ui| {
+                                            ui.text(&mail.name)
+                                                .font_semibold()
+                                                .text_size(14.5)
+                                                .tooltip(&mail.name);
+                                            if let Some((_, index, label)) = origin {
+                                                account(ui, index, label);
                                             }
-                                            if ui.menu_item("往来附件").clicked() {
-                                                command = Some(Command::Mail(MailAction::Files));
+                                            if actions.is_some()
+                                                && let Some(action) =
+                                                    contact_menu(ui, &mail.address)
+                                            {
+                                                command = Some(Command::Mail(action));
                                             }
-                                            if ui.menu_item("复制地址").clicked() {
-                                                ui.copy_text(&mail.address);
-                                            }
+                                            ui.text(&mail.address).text_sm().muted().selectable();
                                         });
-                                    }
-                                    if !address_below {
-                                        ui.text(&mail.address)
-                                            .tooltip(&mail.address)
-                                            .text_sm()
-                                            .muted()
-                                            .truncate()
-                                            .selectable();
-                                    }
-                                    ui.spacer();
                                     if let Some(time) = mail.date.split_whitespace().nth(4) {
                                         ui.text(time.get(..5).unwrap_or(time))
                                             .muted()
@@ -614,13 +620,6 @@ impl Reader {
                                             .tooltip(&mail.date);
                                     }
                                 });
-                                if address_below {
-                                    ui.text(&mail.address)
-                                        .text_sm()
-                                        .muted()
-                                        .w(sender_width)
-                                        .selectable();
-                                }
                                 if ui
                                     .button(recipient_summary(mail))
                                     .small()

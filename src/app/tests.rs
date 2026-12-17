@@ -376,6 +376,30 @@ fn windows_visual_preferences_preserve_the_current_message_and_draft() {
 }
 
 #[test]
+fn sender_address_wraps_instead_of_losing_the_domain_beside_a_long_name() {
+    let mut h = window(1280);
+    h.settle();
+    h.click_at((355., 266.));
+    h.settle();
+    let inbox = h.app.inbox.as_mut().unwrap();
+    let sample = inbox.headers[inbox.selected.unwrap()].sample;
+    let address = "customer-support@service.example";
+    let raw = format!(
+        "From: 远程协作项目组华东分部业务支持与客户关系中心 <{address}>\r\n\
+         To: mu@example.org\r\nDate: Wed, 16 Dec 2026 10:42:00 +0800\r\n\
+         Subject: 更新合同\r\n\r\n核对地址。"
+    );
+    inbox.samples[sample] = mail::parse(raw.as_bytes()).unwrap();
+    h.settle();
+    let sender = h.get(Role::Label, address).rect();
+    let summary = h.get(Role::Button, zh::DETAILS).rect();
+    let body = h.get(Role::Label, "核对地址。").rect();
+    assert!((sender.x - summary.x).abs() < 1.);
+    assert!(sender.y + sender.h <= summary.y);
+    assert!(sender.x + sender.w <= body.x + body.w + 1.);
+}
+
+#[test]
 fn header_details_close_before_leaving_the_message() {
     let mut h = window(480);
     let raw = concat!(
