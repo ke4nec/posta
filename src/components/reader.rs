@@ -553,14 +553,14 @@ impl Reader {
                             ui.text(zh::RESTORE_PENDING).text_sm().muted();
                         }
                     } else if let Some(due) = actions.and_then(|a| a.due) {
-                        let message = format!("{} · {}", zh::REMINDER_DUE, due.display);
+                        let message = format!("{} · {}", zh::REMINDER_DUE, due.display());
                         Banner::Warning.with_actions(ui, &message, |ui| {
                             if ui.button(zh::SNOOZE).small().ghost().clicked() {
                                 command = Some(Command::Mail(MailAction::Remind));
                             }
                             if ui.button(zh::COMPLETE).small().ghost().clicked() {
                                 command =
-                                    Some(Command::Mail(MailAction::CompleteReminder(due.due)));
+                                    Some(Command::Mail(MailAction::CompleteReminder(due.due())));
                             }
                         });
                     }

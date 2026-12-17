@@ -1163,7 +1163,7 @@ impl Posta {
                     .center
                     .due
                     .get(&record.key)
-                    .filter(|r| record.reminder == Some(r.due) && !r.missing),
+                    .filter(|r| record.reminder == Some(r.due()) && !r.missing),
                 pinned: inbox
                     .library
                     .catalog

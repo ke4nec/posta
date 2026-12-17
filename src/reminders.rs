@@ -1,21 +1,38 @@
 use crate::outbox::{Error, Result, Store};
+use chrono::{DateTime, Local, LocalResult, TimeZone, Utc};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 pub struct Reminder {
     pub key: i64,
     pub account: String,
     pub subject: String,
-    pub due: i64,
-    pub display: String,
+    pub instant: DateTime<Utc>,
     pub done: bool,
     pub paused: bool,
     pub missing: bool,
     pub notified: bool,
 }
 
+pub(crate) fn display_time(instant: DateTime<Utc>, zone: &impl TimeZone) -> String {
+    let local = instant.with_timezone(zone).fixed_offset();
+    let format = match zone.from_local_datetime(&local.naive_local()) {
+        LocalResult::Ambiguous(_, _) => "%Y-%m-%d %H:%M UTC%:z",
+        _ => "%Y-%m-%d %H:%M",
+    };
+    local.format(format).to_string()
+}
+
 impl Reminder {
+    pub fn due(&self) -> i64 {
+        self.instant.timestamp()
+    }
+
+    pub fn display(&self) -> String {
+        display_time(self.instant, &Local)
+    }
+
     pub fn token(&self) -> String {
-        format!("due/{}/{}", self.key, self.due)
+        format!("due/{}/{}", self.key, self.due())
     }
 }
 
@@ -109,26 +126,31 @@ impl Store {
     }
 
     pub fn reminders(&self) -> Result<Vec<Reminder>> {
-        let mut stmt=self.0.prepare("SELECT m.key,m.account,m.subject,r.due,strftime('%Y-%m-%d %H:%M',r.due,'unixepoch','localtime'),r.done,
-            EXISTS(SELECT 1 FROM roles WHERE account=m.account AND name=m.folder AND role IN ('trash','junk')),
-            f.name IS NULL OR EXISTS(SELECT 1 FROM missing WHERE message=m.key) OR EXISTS(SELECT 1 FROM actions WHERE message=m.key AND phase='unmapped'),r.notified
-            FROM reminders r JOIN messages m ON m.key=r.message LEFT JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
-            UNION ALL SELECT -t.id,l.account,coalesce(json_extract(l.content,'$.subject'),''),s.due,
-                strftime('%Y-%m-%d %H:%M',s.due,'unixepoch','localtime'),s.done,0,0,s.notified
-                FROM sent_reminders s JOIN sent_targets t ON t.id=s.target JOIN letters l ON l.id=t.letter
-            ORDER BY 6,4,1")?;
+        let mut stmt = self.0.prepare(
+            "SELECT m.key,m.account,m.subject,r.due,r.done,
+                EXISTS(SELECT 1 FROM roles WHERE account=m.account AND name=m.folder AND role IN ('trash','junk')),
+                f.name IS NULL OR EXISTS(SELECT 1 FROM missing WHERE message=m.key)
+                OR EXISTS(SELECT 1 FROM actions WHERE message=m.key AND phase='unmapped'),r.notified
+             FROM reminders r JOIN messages m ON m.key=r.message
+             LEFT JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
+             UNION ALL SELECT -t.id,l.account,coalesce(json_extract(l.content,'$.subject'),''),s.due,s.done,0,0,s.notified
+             FROM sent_reminders s JOIN sent_targets t ON t.id=s.target JOIN letters l ON l.id=t.letter
+             ORDER BY 5,4,1",
+        )?;
         Ok(stmt
             .query_map([], |r| {
+                let due = r.get(3)?;
+                let instant = DateTime::from_timestamp(due, 0)
+                    .ok_or(rusqlite::Error::IntegralValueOutOfRange(3, due))?;
                 Ok(Reminder {
                     key: r.get(0)?,
                     account: r.get(1)?,
                     subject: r.get(2)?,
-                    due: r.get(3)?,
-                    display: r.get(4)?,
-                    done: r.get(5)?,
-                    paused: r.get(6)?,
-                    missing: r.get(7)?,
-                    notified: r.get(8)?,
+                    instant,
+                    done: r.get(4)?,
+                    paused: r.get(5)?,
+                    missing: r.get(6)?,
+                    notified: r.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -136,7 +158,7 @@ impl Store {
 
     pub fn claim_reminders(&mut self, stamp: i64) -> Result<Vec<Reminder>> {
         let mut due = self.reminders()?;
-        due.retain(|r| !r.paused && !r.done && !r.notified && r.due <= stamp);
+        due.retain(|r| !r.paused && !r.done && !r.notified && r.due() <= stamp);
         if due.is_empty() {
             return Ok(due);
         }
@@ -151,7 +173,7 @@ impl Store {
                 "UPDATE reminders SET notified=1 WHERE message=?1 AND due=?2 AND done=0 AND notified=0 AND NOT EXISTS(
                 SELECT 1 FROM messages m JOIN roles f ON f.account=m.account AND f.name=m.folder WHERE m.key=?1 AND f.role IN ('junk','trash'))"
             };
-            if tx.execute(sql, params![r.key, r.due])? == 1 {
+            if tx.execute(sql, params![r.key, r.due()])? == 1 {
                 claimed.push(r);
             }
         }
@@ -173,29 +195,6 @@ impl Store {
             .query_row(sql, [key], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?
             .ok_or(Error::Conflict)
-    }
-
-    pub fn reminder_local_time(&self, stamp: i64) -> Result<chrono::NaiveDateTime> {
-        let local: i64 = self.0.query_row(
-            "SELECT unixepoch(?1,'unixepoch','localtime')",
-            [stamp],
-            |r| r.get(0),
-        )?;
-        chrono::DateTime::from_timestamp(local, 0)
-            .map(|date| date.naive_utc())
-            .ok_or(Error::Invalid)
-    }
-
-    pub fn when_local(&self, value: &str) -> Result<i64> {
-        self.0
-            .query_row(
-                "SELECT unixepoch(?1,'utc')
-                 WHERE strftime('%Y-%m-%d %H:%M',?1,'utc','localtime')=?1",
-                [value],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or(Error::Invalid)
     }
 
     pub fn relink(&mut self, key: i64, target: i64) -> Result<()> {

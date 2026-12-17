@@ -344,6 +344,7 @@ pub const CONFIRM_SNOOZE: &str = "确认延期";
 pub const REMINDER_DATE: &str = "本地日期";
 pub const REMINDER_TIME: &str = "触发时间";
 pub const REMINDER_LOCAL: &str = "仅在这台电脑提醒。";
+pub const REMINDER_REPEATED: &str = "这个时间出现两次，请选择时区偏移";
 pub const REMINDER_INTRO: &str = "彻底退出后，错过的提醒将在下次启动时补发。";
 pub const REMINDER_HOUR: &str = "1 小时后";
 pub const REMINDER_TOMORROW: &str = "明天 09:00";

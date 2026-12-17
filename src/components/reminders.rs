@@ -7,19 +7,108 @@ use crate::{
     settings::Settings,
     zh,
 };
-use chrono::{Datelike, Timelike};
+use chrono::{
+    DateTime, Datelike, FixedOffset, Local, LocalResult, SubsecRound, TimeZone, Timelike, Utc,
+};
 use cpui::{Date, IconName, Time, Ui};
 
 const PANEL: &str = "reminders";
+
+#[derive(Default)]
+struct ReminderTime {
+    date: Option<Date>,
+    time: Option<Time>,
+    instant: Option<DateTime<Utc>>,
+}
+
+impl ReminderTime {
+    fn in_one_hour() -> DateTime<Utc> {
+        // Use the same precision as stored reminders and the two occurrences in the picker.
+        Utc::now().trunc_subsecs(0) + chrono::TimeDelta::hours(1)
+    }
+
+    // Project the chosen instant into the current zone even while the dialog is open.
+    fn refresh(&mut self, zone: &impl TimeZone) {
+        if let Some(instant) = self.instant {
+            let local = instant.with_timezone(zone);
+            self.date = Date::new(local.year(), local.month() as u8, local.day() as u8);
+            self.time = Time::new(local.hour() as u8, local.minute() as u8);
+        }
+    }
+
+    fn choices(&self, zone: &impl TimeZone) -> LocalResult<DateTime<FixedOffset>> {
+        let (Some(date), Some(time)) = (self.date, self.time) else {
+            return LocalResult::None;
+        };
+        // Presets and saved reminders keep their seconds until the user edits a field.
+        let second = self.instant.map_or(0, |instant| instant.second());
+        zone.with_ymd_and_hms(
+            date.year(),
+            date.month().into(),
+            date.day().into(),
+            time.hour().into(),
+            time.minute().into(),
+            second,
+        )
+        .map(|value| value.fixed_offset())
+    }
+
+    fn edit(&mut self, zone: &impl TimeZone, stamp: i64) {
+        let previous = self.instant.take();
+        self.instant = match self.choices(zone) {
+            LocalResult::Single(value) => Some(value.to_utc()),
+            LocalResult::Ambiguous(first, second) => {
+                // Preserve the selected occurrence when changing only the minute.
+                let keep_second = previous.is_some_and(|instant| {
+                    let before = instant.with_timezone(zone).fixed_offset();
+                    before.date_naive() == second.date_naive()
+                        && before.hour() == second.hour()
+                        && before.offset() == second.offset()
+                });
+                let choice = if first.timestamp() <= stamp || keep_second {
+                    second
+                } else {
+                    first
+                };
+                Some(choice.to_utc())
+            }
+            LocalResult::None => None,
+        };
+    }
+
+    fn show_zone(&mut self, ui: &mut Ui<'_>, zone: &impl TimeZone) -> bool {
+        match self.choices(zone) {
+            LocalResult::Ambiguous(first, second) => {
+                ui.text(zh::REMINDER_REPEATED).text_sm();
+                ui.segmented(&mut self.instant)
+                    .aria_label(zh::REMINDER_REPEATED)
+                    .small()
+                    .w_fill()
+                    .children(|s| {
+                        for choice in [first, second] {
+                            s.item(Some(choice.to_utc()), format!("UTC{}", choice.offset()));
+                        }
+                    })
+            }
+            LocalResult::Single(value) => {
+                ui.text(format!("UTC{}　{}", value.offset(), zh::REMINDER_LOCAL))
+                    .muted()
+                    .text_sm();
+                false
+            }
+            LocalResult::None => {
+                ui.text(zh::REMINDER_LOCAL).muted().text_sm();
+                false
+            }
+        }
+    }
+}
 
 struct ReminderEditor {
     key: i64,
     subject: String,
     account: String,
-    date: Option<Date>,
-    time: Option<Time>,
-    // Preserve seconds and the exact instant across a clock change until a field is edited.
-    preset: Option<i64>,
+    clock: ReminderTime,
     adjusting: bool,
     to_tray: bool,
     error: Option<&'static str>,
@@ -28,51 +117,19 @@ struct ReminderEditor {
 impl ReminderEditor {
     fn new(db: &Store, key: i64, previous: Option<&Reminder>, settings: &Settings) -> Result<Self> {
         let (account, subject) = db.reminder_mail(key)?;
-        let stamp = previous.map_or_else(|| now() + 3600, |r| r.due);
+        let instant = previous.map_or_else(ReminderTime::in_one_hour, |reminder| reminder.instant);
         Ok(Self {
             key,
             account,
             subject,
-            date: None,
-            time: None,
-            preset: Some(stamp),
+            clock: ReminderTime {
+                instant: Some(instant),
+                ..Default::default()
+            },
             adjusting: previous.is_some_and(|r| !r.done),
             to_tray: settings.to_tray,
             error: None,
         })
-    }
-
-    fn update_clock(&mut self, db: &Store) -> Result<String> {
-        let stamp = match self.trigger(db) {
-            Ok(stamp) => stamp,
-            Err(Error::Invalid) => {
-                return Ok(zh::REMINDER_LOCAL.to_owned());
-            }
-            Err(error) => return Err(error),
-        };
-        let local = db.reminder_local_time(stamp)?;
-        if self.preset.is_some() {
-            self.date = Date::new(local.year(), local.month() as u8, local.day() as u8);
-            self.time = Time::new(local.hour() as u8, local.minute() as u8);
-        }
-        let offset = (local.and_utc().timestamp() - stamp) / 60;
-        let sign = if offset < 0 { '-' } else { '+' };
-        Ok(format!(
-            "UTC{sign}{:02}:{:02}　{}",
-            offset.abs() / 60,
-            offset.abs() % 60,
-            zh::REMINDER_LOCAL
-        ))
-    }
-
-    fn trigger(&self, db: &Store) -> Result<i64> {
-        if let Some(stamp) = self.preset {
-            return Ok(stamp);
-        }
-        let (Some(date), Some(time)) = (self.date, self.time) else {
-            return Err(Error::Invalid);
-        };
-        db.when_local(&format!("{date} {time}"))
     }
 
     fn show(
@@ -81,10 +138,11 @@ impl ReminderEditor {
         db: &Store,
         accounts: &[Account],
         settings: &mut Settings,
+        zone: &impl TimeZone,
     ) -> Result<bool> {
-        let zone = self.update_clock(db)?;
-        let today = db.reminder_local_time(now())?;
-        let today = Date::new(today.year(), today.month() as u8, today.day() as u8)
+        self.clock.refresh(zone);
+        let local = Utc::now().with_timezone(zone);
+        let today = Date::new(local.year(), local.month() as u8, local.day() as u8)
             .ok_or(Error::Invalid)?;
         let title = if self.adjusting {
             zh::ADJUST_REMINDER
@@ -122,28 +180,34 @@ impl ReminderEditor {
                 ui.row().w_fill().gap(6).children(|ui| {
                     hour = ui.button(zh::REMINDER_HOUR).icon(IconName::Clock).clicked();
                     if ui.button(zh::REMINDER_TOMORROW).clicked() {
-                        self.date = Some(today.add_days(1));
-                        self.time = Time::new(9, 0);
+                        self.clock.date = Some(today.add_days(1));
+                        self.clock.time = Time::new(9, 0);
                         edited = true;
                     }
                 });
                 ui.row().w_fill().gap(12).children(|ui| {
                     ui.column().w_fill().children(|ui| {
                         ui.field(zh::REMINDER_DATE).children(|ui| {
-                            edited |= ui.date_picker(&mut self.date).min(today).w_fill().changed();
+                            edited |= ui
+                                .date_picker(&mut self.clock.date)
+                                .min(today)
+                                .w_fill()
+                                .changed();
                         });
                     });
                     ui.column().w(182).children(|ui| {
                         ui.field(zh::REMINDER_TIME).children(|ui| {
-                            edited |= ui.time_input(&mut self.time).w_fill().changed();
+                            edited |= ui.time_input(&mut self.clock.time).w_fill().changed();
                         });
                     });
                 });
                 if edited {
-                    self.preset = None;
+                    self.clock.edit(zone, now());
                     self.error = None;
                 }
-                ui.text(zone).muted().text_sm();
+                if self.clock.show_zone(ui, zone) {
+                    self.error = None;
+                }
                 if !settings.reminder_intro {
                     ui.alert(zh::REMINDER_INTRO);
                     ui.checkbox(&mut self.to_tray, zh::TO_TRAY);
@@ -165,7 +229,7 @@ impl ReminderEditor {
             });
         });
         if hour {
-            self.preset = Some(now() + 3600);
+            self.clock.instant = Some(ReminderTime::in_one_hour());
             self.error = None;
             ui.request_repaint();
         }
@@ -177,18 +241,17 @@ impl ReminderEditor {
             return Ok(false);
         }
         let stamp = now();
-        match self.trigger(db) {
-            Ok(due) if due > stamp => {
-                db.schedule(self.key, due, stamp)?;
+        match self.clock.instant {
+            Some(due) if due.timestamp() > stamp => {
+                db.schedule(self.key, due.timestamp(), stamp)?;
                 if !settings.reminder_intro {
                     settings.to_tray = self.to_tray;
                     settings.reminder_intro = true;
                 }
                 return Ok(true);
             }
-            Ok(_) => self.error = Some(zh::REMINDER_PAST),
-            Err(Error::Invalid) => self.error = Some(zh::REMINDER_INVALID),
-            Err(error) => return Err(error),
+            Some(_) => self.error = Some(zh::REMINDER_PAST),
+            None => self.error = Some(zh::REMINDER_INVALID),
         }
         ui.request_repaint();
         Ok(false)
@@ -222,14 +285,18 @@ impl Center {
         let active = store
             .reminders()?
             .into_iter()
-            .filter(|r| !r.done && !r.paused && r.due <= stamp)
+            .filter(|r| !r.done && !r.paused && r.due() <= stamp)
             .map(|r| (r.key, r))
             .collect::<std::collections::HashMap<_, _>>();
         if let Some(desktop) = desktop {
             let mut stale = self
                 .due
                 .values()
-                .filter(|old| active.get(&old.key).is_none_or(|r| r.due != old.due))
+                .filter(|old| {
+                    active
+                        .get(&old.key)
+                        .is_none_or(|r| r.instant != old.instant)
+                })
                 .peekable();
             if stale.peek().is_some() {
                 desktop.remove_toast("due");
@@ -268,13 +335,13 @@ impl Center {
         let mut changed = None;
         let mut jump = None;
         if let Some(editor) = &mut self.editor {
-            if editor.show(ui, db, accounts, settings)? {
+            if editor.show(ui, db, accounts, settings, &Local)? {
                 changed = Some(editor.key);
                 self.editor = None;
             }
         } else {
             let stamp = now();
-            let day = db.reminder_local_time(stamp)?.date().to_string();
+            let day = Local::now().date_naive();
             let mut finish = None;
             let mut link = None;
             let mut edit = None;
@@ -300,9 +367,9 @@ impl Center {
                                     3
                                 } else if r.paused {
                                     4
-                                } else if r.due <= stamp {
+                                } else if r.due() <= stamp {
                                     0
-                                } else if r.display.starts_with(&day) {
+                                } else if r.instant.with_timezone(&Local).date_naive() == day {
                                     1
                                 } else {
                                     2
@@ -317,7 +384,7 @@ impl Center {
                             for r in reminders.iter().filter(group) {
                                 ui.key(r.key, |ui| {
                                     let label = account_name(accounts, &r.account);
-                                    ui.text(format!("{} · {}", label, r.display))
+                                    ui.text(format!("{} · {}", label, r.display()))
                                         .muted()
                                         .text_sm();
                                     ui.text(&r.subject).w_fill().truncate();
@@ -395,5 +462,140 @@ impl Center {
             }
         }
         Ok((changed.is_some(), jump))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono_tz::{America::New_York, Asia::Shanghai};
+
+    #[test]
+    fn a_custom_time_keeps_its_instant_when_the_time_zone_changes() {
+        let mut clock = ReminderTime {
+            date: Date::new(2030, 6, 15),
+            time: Time::new(9, 15),
+            ..Default::default()
+        };
+        clock.edit(&Shanghai, 0);
+        clock.refresh(&New_York);
+        assert_eq!(clock.date, Date::new(2030, 6, 14));
+        assert_eq!(clock.time, Time::new(21, 15));
+        assert_eq!(clock.instant.unwrap().timestamp(), 1_907_716_500);
+
+        clock.time = Time::new(22, 0);
+        clock.edit(&New_York, 0);
+        clock.refresh(&Shanghai);
+        assert_eq!(clock.date, Date::new(2030, 6, 15));
+        assert_eq!(clock.time, Time::new(10, 0));
+    }
+
+    #[test]
+    fn skipped_minutes_clear_the_old_choice_and_repeated_minutes_offer_both_offsets() {
+        let mut clock = ReminderTime {
+            date: Date::new(2026, 3, 8),
+            time: Time::new(2, 30),
+            instant: Some(Utc.with_ymd_and_hms(2026, 3, 8, 6, 30, 42).unwrap()),
+        };
+        clock.edit(&New_York, 0);
+        assert!(clock.instant.is_none());
+
+        clock.date = Date::new(2026, 11, 1);
+        clock.time = Time::new(1, 30);
+        clock.edit(&New_York, 0);
+        let LocalResult::Ambiguous(first, second) = clock.choices(&New_York) else {
+            panic!("expected both occurrences of 01:30");
+        };
+        assert_eq!(
+            first.to_utc(),
+            Utc.with_ymd_and_hms(2026, 11, 1, 5, 30, 0).unwrap()
+        );
+        assert_eq!(
+            second.to_utc(),
+            Utc.with_ymd_and_hms(2026, 11, 1, 6, 30, 0).unwrap()
+        );
+        assert_eq!(clock.instant, Some(first.to_utc()));
+        clock.edit(&New_York, first.timestamp());
+        assert_eq!(clock.instant, Some(second.to_utc()));
+        clock.refresh(&New_York);
+        assert_eq!(clock.time, Time::new(1, 30));
+        clock.time = Time::new(1, 31);
+        clock.edit(&New_York, 0);
+        assert_eq!(clock.instant.unwrap().hour(), 6);
+        clock.refresh(&Shanghai);
+        assert_eq!(clock.time, Time::new(14, 31));
+    }
+
+    #[test]
+    fn selecting_the_repeated_hour_saves_and_delivers_only_that_instant() {
+        use cpui_test::{Harness, Role, Setup};
+
+        struct Dialog {
+            db: Store,
+            editor: ReminderEditor,
+            settings: Settings,
+            saved: bool,
+        }
+        impl cpui::App for Dialog {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                if !self.saved {
+                    ui.open_dialog(PANEL);
+                    self.saved = self
+                        .editor
+                        .show(ui, &self.db, &[], &mut self.settings, &New_York)
+                        .unwrap();
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        db.0.execute_batch(
+            "INSERT INTO folders VALUES('a','INBOX',1);
+             INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+             VALUES('a','INBOX',1,1,1,'A','','发票','',1,0,0);",
+        ).unwrap();
+        let settings = Settings::default();
+        let mut editor = ReminderEditor::new(&db, 1, None, &settings).unwrap();
+        assert_eq!(editor.clock.instant.unwrap().nanosecond(), 0);
+        let first = Utc.with_ymd_and_hms(2099, 11, 1, 5, 30, 42).unwrap();
+        editor.clock.instant = Some(first);
+        let mut h = Harness::with(
+            Setup::new()
+                .size(480, 600)
+                .fonts(crate::app::options().fonts)
+                .theme(Palette::theme(true)),
+            Dialog {
+                db,
+                editor,
+                settings,
+                saved: false,
+            },
+        );
+        h.ctx.set_locale(cpui::Locale::zh_cn());
+        h.settle();
+        for (offset, seconds) in [("UTC-05:00", 3600), ("UTC-04:00", 0), ("UTC-05:00", 3600)] {
+            h.click(Role::RadioButton, offset);
+            h.settle();
+            let chosen = h.app.editor.clock.instant.unwrap();
+            assert_eq!(chosen.timestamp(), first.timestamp() + seconds);
+            assert_eq!(
+                crate::reminders::display_time(chosen, &New_York),
+                format!("2099-11-01 01:30 {offset}")
+            );
+        }
+        assert!(h.app.db.reminders().unwrap().is_empty());
+        h.click(Role::Button, zh::SET_REMINDER);
+        h.settle();
+        assert!(h.app.saved);
+        drop(h);
+
+        let mut db = Store::open(dir.path()).unwrap();
+        assert!(db.claim_reminders(first.timestamp()).unwrap().is_empty());
+        let second = first.timestamp() + 3600;
+        let due = db.claim_reminders(second).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].due(), second);
+        assert!(db.claim_reminders(second + 1).unwrap().is_empty());
     }
 }

@@ -341,11 +341,11 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     h.click(Role::Button, "设置提醒");
     h.settle();
     let scheduled = db.reminders().unwrap().pop().unwrap();
-    assert!((start + 3600..=crate::outbox::now() + 3600).contains(&scheduled.due));
+    assert!((start + 3600..=crate::outbox::now() + 3600).contains(&scheduled.due()));
     h.click(Role::Button, zh::CLOSE_REMINDERS);
     h.settle();
     assert_eq!(scheduled.key, key);
-    assert!(scheduled.due > crate::outbox::now());
+    assert!(scheduled.due() > crate::outbox::now());
     h.click(Role::Button, "归档");
     h.settle();
     assert_eq!(db.locate(key).unwrap().folder, "Archive");
@@ -421,7 +421,7 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     assert!(h.find(Role::Button, "设置提醒").is_none());
     h.click(Role::Button, "关闭提醒");
     h.settle();
-    let label = format!("{} · {}", zh::REMINDER_DUE, due[0].display);
+    let label = format!("{} · {}", zh::REMINDER_DUE, due[0].display());
     capture(&h, "invoice-due");
     click_banner(&mut h, &label, zh::SNOOZE);
     assert!(h.find(Role::Button, zh::CONFIRM_SNOOZE).is_some());
@@ -429,7 +429,7 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     h.settle();
     h.key(Key::Escape);
     h.settle();
-    assert_eq!(db.reminders().unwrap()[0].due, due[0].due);
+    assert_eq!(db.reminders().unwrap()[0].due(), due[0].due());
     h.resize(480, 600);
     h.settle();
     capture(&h, "invoice-due-narrow");
@@ -452,11 +452,11 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
 
     // A delayed click on the previous schedule must not finish a replacement.
     db.schedule(key, now + 3600, now).unwrap();
-    assert!(db.complete_due(key, due[0].due).is_err());
+    assert!(db.complete_due(key, due[0].due()).is_err());
     h.app.activate_reminder(&token);
     assert!(!h.app.center.open);
     let replacement = db.reminders().unwrap().pop().unwrap();
-    assert_eq!(replacement.due, now + 3600);
+    assert_eq!(replacement.due(), now + 3600);
     assert!(!replacement.done);
 
     db.schedule(other, now - 60, now - 120).unwrap();
@@ -802,7 +802,7 @@ fn reminder_editor_requires_confirmation_and_preserves_the_old_deadline() {
             .iter()
             .any(|alert| alert.node.value() == Some(zh::REMINDER_PAST))
     );
-    assert_eq!(db.reminders().unwrap()[0].due, original.due);
+    assert_eq!(db.reminders().unwrap()[0].due(), original.due());
     h.click(Role::Button, zh::REMINDER_TOMORROW);
     h.settle();
     capture(&h, "reminder-adjust-dark");
@@ -811,7 +811,7 @@ fn reminder_editor_requires_confirmation_and_preserves_the_old_deadline() {
     h.click(Role::Button, zh::CANCEL);
     h.settle();
     assert!(!h.app.settings.to_tray && !h.app.settings.reminder_intro);
-    assert_eq!(db.reminders().unwrap()[0].due, original.due);
+    assert_eq!(db.reminders().unwrap()[0].due(), original.due());
     h.app.activate_reminder("due");
     h.settle();
     h.click(Role::Button, zh::SNOOZE);
@@ -820,14 +820,9 @@ fn reminder_editor_requires_confirmation_and_preserves_the_old_deadline() {
     h.settle();
     h.click(Role::Button, zh::CONFIRM_SNOOZE);
     h.settle();
-    let tomorrow = db
-        .reminder_local_time(crate::outbox::now())
-        .unwrap()
-        .date()
-        .succ_opt()
-        .unwrap();
+    let tomorrow = chrono::Local::now().date_naive().succ_opt().unwrap();
     let updated = db.reminders().unwrap().pop().unwrap();
-    assert_eq!(updated.display, format!("{tomorrow} 09:00"));
+    assert_eq!(updated.display(), format!("{tomorrow} 09:00"));
     assert!(!updated.done && !updated.notified);
     h.click(Role::Button, zh::CLOSE_REMINDERS);
     h.settle();
