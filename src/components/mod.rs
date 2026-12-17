@@ -132,6 +132,8 @@ impl Palette {
         let p = Self::new(dark);
         let pair = |light, night| Color::hex(if dark { night } else { light });
         let base = if dark { Theme::dark() } else { Theme::light() };
+        let button = pair(0x0068d6, 0x0c73db);
+        let hover = button.mix(Color::hex(0), 0.12);
         Theme {
             background: pair(0xffffff, 0x1f2023),
             surface: pair(0xffffff, 0x1f2023),
@@ -140,8 +142,14 @@ impl Palette {
             muted: pair(0xf3f4f6, 0x28292d),
             border: pair(0xe9eaee, 0x313338),
             secondary: pair(0xf3f4f7, 0x2b2d31),
-            accent: pair(0x0068d6, 0x0c73db),
+            accent: button,
+            accent_hover: hover,
+            accent_active: hover,
             accent_foreground: Color::hex(0xffffff),
+            danger: Color::hex(0xc03944),
+            danger_hover: Color::hex(0xa62f3a),
+            danger_active: Color::hex(0xa62f3a),
+            danger_foreground: Color::hex(0xffffff),
             ring: p.accent,
             font_size: 14.0,
             font_size_sm: 12.0,
@@ -159,6 +167,66 @@ impl Palette {
             ..base
         }
     }
+}
+
+pub fn compose_button(ui: &mut Ui<'_>, palette: &Palette) -> bool {
+    let theme = ui.theme();
+    let dark = theme.is_dark();
+    let contrast = theme.muted_foreground == theme.foreground;
+    let (surface, hover, border, over_border) = if contrast {
+        (theme.background, theme.secondary, theme.border, theme.ring)
+    } else if dark {
+        (
+            palette.side.mix(palette.accent, 0.13),
+            palette.side.mix(palette.accent, 0.21),
+            palette.side.mix(palette.accent, 0.26),
+            palette.side.mix(palette.accent, 0.38),
+        )
+    } else {
+        (
+            theme.surface,
+            palette.tint,
+            theme.border.mix(palette.accent, 0.18),
+            theme.border.mix(palette.accent, 0.30),
+        )
+    };
+    // CPUI animates the fill of an outline button but reads its border before
+    // returning the hover response. Repaint once to update the border target.
+    let hovered = ui.local("compose-hover", || false);
+    let progress = ui.animate_with(
+        "compose-border",
+        if hovered { 1. } else { 0. },
+        transition(),
+    );
+    let style = Theme {
+        surface,
+        muted: hover,
+        foreground: if contrast {
+            theme.foreground
+        } else {
+            palette.accent
+        },
+        border_strong: border.mix(over_border, progress),
+        radius: 9.,
+        ..theme
+    };
+    let response = ui.with_theme(style, |ui| {
+        ui.button(crate::zh::NEW)
+            .outline()
+            .icon(IconName::Edit)
+            .large()
+            .w_fill()
+            .response()
+    });
+    if hovered != response.hovered() {
+        ui.local_mut(
+            "compose-hover",
+            || false,
+            |value| *value = response.hovered(),
+        );
+        ui.request_repaint();
+    }
+    response.clicked()
 }
 
 pub fn transition() -> Motion {

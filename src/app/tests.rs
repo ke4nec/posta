@@ -491,6 +491,54 @@ fn narrow_back_restores_the_filtered_row_scroll_and_keyboard_focus() {
 }
 
 #[test]
+fn compose_button_uses_the_sidebar_hover_color_in_both_themes() {
+    for (dark, expected) in [(false, 0xedf5ff), (true, 0x2b3a4b)] {
+        let mut h = window(1280);
+        let theme = Palette::theme(dark);
+        h.ctx.set_themes(theme, theme);
+        h.settle();
+        let rect = h.get(Role::Button, zh::NEW).rect();
+        let x = (rect.x + 14.) as usize;
+        let y = (rect.y + rect.h * 0.5) as usize;
+        let color = |h: &Harness<Posta>| {
+            let frame = h.snapshot();
+            frame.pixels[y * frame.width as usize + x] & 0xffffff
+        };
+        let before = color(&h);
+        assert_eq!(before, if dark { 0x242d39 } else { 0xffffff });
+        h.move_to((x as f32, y as f32));
+        h.advance(Duration::from_millis(55));
+        let mid = color(&h);
+        h.settle();
+        let after = color(&h);
+        capture(
+            &h,
+            if dark {
+                "compose-hover-dark"
+            } else {
+                "compose-hover-light"
+            },
+        );
+        assert_eq!(after, expected);
+        assert_ne!(mid, before);
+        assert_ne!(mid, after);
+
+        h.move_to((400., 60.));
+        h.settle();
+        let (light, night) = Palette::themes(platform::VisualPreferences {
+            reduce_motion: true,
+            ..Default::default()
+        });
+        let reduced = if dark { night } else { light };
+        h.ctx.set_themes(reduced, reduced);
+        h.settle();
+        h.move_to((x as f32, y as f32));
+        h.frame();
+        assert_eq!(color(&h), expected);
+    }
+}
+
+#[test]
 fn windows_visual_preferences_preserve_the_current_message_and_draft() {
     use crate::platform::{ContrastColors, VisualPreferences};
     use cpui::Color;

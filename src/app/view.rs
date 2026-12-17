@@ -120,30 +120,11 @@ impl Posta {
                         self.collapsed = true;
                     }
                 });
-            let compose_theme = cpui::Theme {
-                foreground: palette.accent,
-                border: theme.border.mix(palette.accent, 0.18),
-                surface: if theme.is_dark() {
-                    theme.background.mix(palette.accent, 0.13)
-                } else {
-                    theme.surface
-                },
-                ..theme
-            };
             ui.column().w_fill().px(14).pt(6).pb(12).children(|ui| {
-                ui.with_theme(compose_theme, |ui| {
-                    if ui
-                        .button(zh::NEW)
-                        .outline()
-                        .icon(I::Edit)
-                        .large()
-                        .w_fill()
-                        .clicked()
-                    {
-                        ui.close_dialog("nav");
-                        self.compose(Editor::default());
-                    }
-                });
+                if crate::components::compose_button(ui, &palette) {
+                    ui.close_dialog("nav");
+                    self.compose(Editor::default());
+                }
             });
             let inbox = self.inbox.as_mut().unwrap();
             let previous = (!inbox.library.active()
