@@ -968,7 +968,8 @@ fn wizard_cancels_active_connection_and_keeps_the_form_for_retry() {
     h.type_text("synthetic");
     for _ in 0..2 {
         h.click(Role::Button, "测试连接");
-        h.settle();
+        h.frame();
+        assert!(h.find(Role::Label, "等待测试").is_some());
         let started = Instant::now();
         let mut peer = loop {
             match incoming.accept() {
@@ -1018,6 +1019,109 @@ fn wait_for_wizard_action(h: &mut Harness<Posta>, label: &str) {
         std::thread::sleep(Duration::from_millis(10));
     }
     h.settle();
+}
+
+#[test]
+fn wizard_reports_the_failing_tls_endpoint_before_saving_or_retrying() {
+    use crate::{
+        account::{Account, Endpoint, loopback::serve_pop},
+        components::wizard::Wizard,
+    };
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut account = Account::preset("mail@example.org");
+    account.label = "工作".into();
+    account.pop = true;
+    account.paused = true;
+    let (incoming, receive) = serve_pop(2, 1);
+    account.incoming = incoming;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    account.outgoing = Endpoint::new("127.0.0.1", port, "login");
+    account.outgoing.starttls = true;
+    live.wizard = Some(Wizard::new(Some(&account)));
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::PasswordInput, "授权码或应用专用密码");
+    h.type_text("synthetic");
+    h.click(Role::Button, "测试连接");
+    let started = std::time::Instant::now();
+    loop {
+        h.frame();
+        if h.find(Role::Label, zh::CHECKING_SMTP).is_some() {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    receive.join().unwrap();
+    assert!(h.find(Role::Label, zh::CONNECTED).is_some());
+    assert!(h.find(Role::Button, "仅保存收信").is_none());
+    h.frame();
+    capture(&h, "wizard-testing");
+    listener.set_nonblocking(true).unwrap();
+    let mut peer = BufReader::new(loop {
+        match listener.accept() {
+            Ok((socket, _)) => break socket,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(started.elapsed() < Duration::from_secs(12));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    });
+    peer.get_mut().set_nonblocking(false).unwrap();
+    peer.get_mut()
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    peer.get_mut().write_all(b"220 hello\r\n").unwrap();
+    let mut line = String::new();
+    peer.read_line(&mut line).unwrap();
+    assert!(line.starts_with("EHLO "));
+    peer.get_mut().write_all(b"250 local\r\n").unwrap();
+    wait_for_wizard_action(&mut h, "仅保存收信");
+    assert_eq!(peer.read_line(&mut line).unwrap(), 0);
+    assert!(h.find(Role::Label, zh::TLS_FAILED).is_some());
+    assert!(h.find(Role::Label, zh::SMTP_PENDING).is_some());
+    capture(&h, "wizard-tls");
+    let target = zh::connection_tls_target("工作", zh::SMTP_SEND, "127.0.0.1", port);
+    assert!(
+        h.all(Role::Alert)
+            .iter()
+            .any(|alert| alert.node.value() == Some(target.as_str()))
+    );
+    h.ctx.set_themes(Palette::theme(true), Palette::theme(true));
+    h.settle();
+    capture(&h, "wizard-tls-dark");
+    h.click(Role::Button, zh::CONNECTION_DETAILS);
+    h.settle();
+    assert!(
+        h.all(Role::Label)
+            .iter()
+            .all(|l| !l.name().unwrap_or_default().contains("synthetic"))
+    );
+    drop(listener);
+    h.click(Role::Button, zh::RETEST);
+    wait_for_wizard_action(&mut h, "返回修改");
+    assert!(h.find(Role::Button, "仅保存收信").is_none());
+    h.click(Role::Button, "返回修改");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, "账户短名").node.value(),
+        Some("工作")
+    );
+    assert!(
+        Account::load(&h.app.live.as_ref().unwrap().store)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -1100,6 +1204,8 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     receive.join().unwrap();
     send.join().unwrap();
     h.settle();
+    assert!(h.find(Role::Label, "已连接").is_some());
+    assert!(h.find(Role::Label, "发信待配置").is_some());
     capture(&h, "wizard-receive-only");
     h.click(Role::Button, "仅保存收信");
     h.settle();
@@ -1151,7 +1257,19 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.app.live = Some(live);
     h.settle();
     capture(&h, "welcome");
-    h.click(Role::Button, "手动配置");
+    let mut narrow = window(640);
+    narrow.app.live = h.app.live.take();
+    narrow.app.inbox = h.app.inbox.take();
+    narrow.settle();
+    capture(&narrow, "welcome-narrow");
+    let first = narrow.get(Role::Button, "QQ 邮箱").rect();
+    let last = narrow.get(Role::Button, "Gmail").rect();
+    assert!((last.w - first.w).abs() < 1.);
+    assert!(last.y > first.y);
+    h.app.live = narrow.app.live.take();
+    h.app.inbox = narrow.app.inbox.take();
+    h.settle();
+    h.click(Role::Button, zh::MANUAL_PROTOCOLS);
     h.settle();
     capture(&h, "setup");
     let live = h.app.live.as_mut().unwrap();

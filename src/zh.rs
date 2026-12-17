@@ -33,6 +33,38 @@ pub const SWITCH_IMAP: &str = "改用 IMAP";
 pub const UIDL_MISSING: &str = "无法自动增量收取";
 pub const UIDL_SHORT: &str = "缺少有效 UIDL";
 pub const START_POP: &str = "开始收取";
+pub const MANUAL_PROTOCOLS: &str = "IMAP / POP3";
+pub const CONNECTED: &str = "已连接";
+pub const SMTP_VERIFIED: &str = "身份验证与能力探测通过";
+pub const RECEIVE_VERIFIED: &str = "加密连接与认证通过";
+pub const SMTP_PENDING: &str = "发信待配置";
+pub const CONNECTION_FAILED: &str = "失败";
+pub const WAITING_TO_TEST: &str = "等待测试";
+pub const TESTING_CONNECTION: &str = "测试中";
+pub const CHECKING_SMTP: &str = "正在验证发信身份…";
+pub const CHECKING_RECEIVE: &str = "正在验证收信身份…";
+pub const POP_RECEIVE: &str = "收信 · POP3";
+pub const IMAP_RECEIVE: &str = "收信 · IMAP";
+pub const SMTP_SEND: &str = "发信 · SMTP";
+pub const TEST_CONNECTION_TITLE: &str = "正在测试连接";
+pub const PROBE_ONLY: &str = "仅验证连接与认证，不发送邮件。";
+pub const TLS_FAILED: &str = "无法建立安全连接";
+pub const RECEIVE_FAILED: &str = "收信连接失败";
+pub const RECEIVE_CONNECTED: &str = "收信已连接";
+pub const MAILBOX_READY: &str = "邮箱已就绪";
+pub const CONNECTION_DETAILS: &str = "脱敏技术详情";
+pub const RETEST: &str = "重新测试";
+pub const SYNC_RANGE: &str = "同步范围";
+pub const SAVE_RECEIVE_HELP: &str = "可先保存收信，之后从账户设置补全发信配置。";
+pub const POP_LOCAL_ONLY: &str = "POP3 将完整下载邮件，已读、整理和删除仅在本机生效。";
+
+pub fn pop_pending(count: usize) -> String {
+    format!("服务器待取 {count} 封 · 保留服务器副本")
+}
+
+pub fn connection_tls_target(account: &str, name: &str, host: &str, port: u16) -> String {
+    format!("{account} · {name} · {host}:{port}，已在认证前停止连接。")
+}
 pub const UIDL_REASON: &str = "此 POP3 服务器缺少有效 UIDL，无法可靠区分已下载的邮件。";
 pub const POP_FIRST: &str = "首次收取 POP3 邮件";
 pub const POP_KEEP: &str = "将另建 IMAP 账户，原 POP3 账户和本地邮件会保留。";

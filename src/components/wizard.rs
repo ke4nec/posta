@@ -44,6 +44,7 @@ type Report = (Result<Option<usize>>, Result<Option<usize>>);
 struct ProbeState {
     cancelled: bool,
     active: Option<MailSocket>,
+    received: Option<Result<Option<usize>>>,
 }
 
 struct ConnectionTest {
@@ -79,7 +80,11 @@ impl ConnectionTest {
                     Ok(None)
                 }
             });
-            probe.lock().unwrap().active = None;
+            {
+                let mut state = probe.lock().unwrap();
+                state.active = None;
+                state.received = Some(receive);
+            }
             let send = open(&account.outgoing).and_then(|socket| {
                 let (mut smtp, limit) = account.outgoing.smtp_socket(&secret, socket)?;
                 let _ = smtp.command("QUIT");
@@ -184,6 +189,59 @@ fn server(ui: &mut Ui<'_>, name: &str, endpoint: &mut Endpoint, port: &mut Strin
                 .into();
             }
         });
+    });
+}
+
+fn connection_row(
+    ui: &mut Ui<'_>,
+    icon: IconName,
+    name: &str,
+    result: Option<Result<()>>,
+    waiting: bool,
+    outgoing: bool,
+) {
+    let palette = Palette::for_theme(ui.theme());
+    let (label, color, description) = match result {
+        Some(Ok(())) => (
+            zh::CONNECTED,
+            palette.success,
+            if outgoing {
+                zh::SMTP_VERIFIED
+            } else {
+                zh::RECEIVE_VERIFIED
+            },
+        ),
+        Some(Err(Error::Uidl)) => (zh::UIDL_SHORT, palette.warning, zh::UIDL_REASON),
+        Some(Err(error)) => (
+            if outgoing {
+                zh::SMTP_PENDING
+            } else {
+                zh::CONNECTION_FAILED
+            },
+            palette.danger,
+            error.message(),
+        ),
+        None if waiting => (zh::WAITING_TO_TEST, ui.theme().muted_foreground, ""),
+        None => (
+            zh::TESTING_CONNECTION,
+            palette.accent,
+            if outgoing {
+                zh::CHECKING_SMTP
+            } else {
+                zh::CHECKING_RECEIVE
+            },
+        ),
+    };
+    ui.column().w_fill().gap(4).py(4).children(|ui| {
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.icon(icon).size(16);
+            ui.text(name).font_semibold();
+            ui.spacer();
+            ui.text(label).font_semibold().text_color(color);
+        });
+        if !description.is_empty() {
+            ui.text(description).text_sm().muted().w_fill();
+        }
     });
 }
 
@@ -382,6 +440,7 @@ impl Wizard {
             store.root().to_owned(),
         ));
         self.stage = Stage::Testing;
+        self.details = false;
         self.results = None;
         self.error = None;
         Ok(())
@@ -485,6 +544,104 @@ impl Wizard {
         self.buffer.show(ui);
     }
 
+    fn show_connections(&self, ui: &mut Ui<'_>) -> bool {
+        let receive = self
+            .results
+            .map(|r| r.0)
+            .or_else(|| self.testing.as_ref()?.state.lock().unwrap().received);
+        let send = self.results.map(|r| r.1);
+        let incoming = if self.profile.pop {
+            zh::POP_RECEIVE
+        } else {
+            zh::IMAP_RECEIVE
+        };
+        let tls_failed = receive == Some(Err(Error::Tls)) || send == Some(Err(Error::Tls));
+        let title = match self.results {
+            None => zh::TEST_CONNECTION_TITLE,
+            Some((Err(Error::Uidl), _)) => zh::UIDL_MISSING,
+            Some(_) if tls_failed => zh::TLS_FAILED,
+            Some((Err(_), _)) => zh::RECEIVE_FAILED,
+            Some((Ok(Some(_)), _)) if self.origin == Origin::New => zh::POP_FIRST,
+            Some((Ok(_), Err(_))) => zh::RECEIVE_CONNECTED,
+            Some(_) => zh::MAILBOX_READY,
+        };
+        ui.text(title).text_size(23).font_semibold();
+        connection_row(
+            ui,
+            IconName::Mail,
+            incoming,
+            receive.map(|r| r.map(|_| ())),
+            false,
+            false,
+        );
+        rule(ui);
+        connection_row(
+            ui,
+            IconName::Send,
+            zh::SMTP_SEND,
+            send.map(|r| r.map(|_| ())),
+            receive.is_none(),
+            true,
+        );
+        for (name, endpoint, result) in [
+            (incoming, &self.profile.incoming, receive),
+            (zh::SMTP_SEND, &self.profile.outgoing, send),
+        ] {
+            if result == Some(Err(Error::Tls)) {
+                ui.alert(zh::connection_tls_target(
+                    &self.profile.label,
+                    name,
+                    &endpoint.host,
+                    endpoint.port,
+                ))
+                .danger();
+            }
+            if self.details
+                && let Some(result) = result
+            {
+                let state = match result {
+                    Ok(_) => "OK".to_owned(),
+                    Err(error) => format!("{error:?}"),
+                };
+                ui.text(format!(
+                    "{name} · {} · {} · {state}",
+                    endpoint.host, endpoint.port
+                ))
+                .text_sm()
+                .muted()
+                .w_fill();
+            }
+        }
+        receive.is_some()
+    }
+
+    fn connection_results(&mut self, ui: &mut Ui<'_>) {
+        let received = self.show_connections(ui);
+        let Some((receive, send)) = self.results else {
+            ui.progress(received.then_some(0.5)).w_fill();
+            ui.text(zh::PROBE_ONLY).text_sm().muted();
+            return;
+        };
+        if ui.button(zh::CONNECTION_DETAILS).ghost().clicked() {
+            self.details = !self.details;
+        }
+        if let Ok(Some(count)) = receive {
+            ui.text(zh::pop_pending(count)).font_semibold();
+            ui.text(zh::POP_LOCAL_ONLY).muted().text_sm().w_fill();
+        } else if receive.is_ok() {
+            ui.text(zh::SYNC_RANGE).muted();
+            ui.segmented(&mut self.profile.days).small().children(|s| {
+                s.item(30, "近 30 天");
+                s.item(90, "近 90 天");
+                s.item(365, "近 1 年");
+                s.item(0, "全部");
+            });
+        }
+        if receive.is_ok() && send.is_err() {
+            ui.alert(zh::SAVE_RECEIVE_HELP).warning();
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui<'_>, art: &Artwork, store: &Store) -> Option<Outcome> {
         if let Some(test) = &self.testing {
             match test.reports.try_recv() {
@@ -505,12 +662,15 @@ impl Wizard {
         }
         let mut outcome = None;
         let (w, h) = ui.window_size();
+        let narrow = w < 760.;
         let theme = ui.theme();
         let palette = Palette::for_theme(theme);
         let height = match self.stage {
+            Stage::Welcome if narrow => 626.,
             Stage::Welcome => 482.,
             Stage::Setup => 710.,
-            _ => 452.,
+            Stage::Testing => 376.,
+            Stage::Results => 508.,
         };
         ui.column().fill().bg(palette.side).children(|ui| {
             ui.row()
@@ -530,7 +690,7 @@ impl Wizard {
                 });
             ui.column().fill().pb(28).center().children(|ui| {
                 ui.column()
-                    .w((w - 40.).min(600.))
+                    .w((w - if narrow { 24. } else { 40. }).min(600.))
                     .h((h - 80.).min(height))
                     .rounded(13)
                     .bg(theme.surface)
@@ -557,8 +717,13 @@ impl Wizard {
                                 }
                             });
                         ui.key(self.stage as u8, |ui| {
-                            ui.scroll().fill().px(26).pt(16).pb(14).gap(10).children(
-                                |ui| match self.stage {
+                            ui.scroll()
+                                .fill()
+                                .px(if narrow { 16 } else { 26 })
+                                .pt(16)
+                                .pb(14)
+                                .gap(10)
+                                .children(|ui| match self.stage {
                                     Stage::Welcome => {
                                         ui.text("添加邮箱").text_size(24).font_semibold();
                                         ui.text("选择你的邮箱服务商，或直接输入邮箱地址。").muted();
@@ -567,7 +732,7 @@ impl Wizard {
                                             .aria_label("邮箱地址")
                                             .placeholder("name@example.com")
                                             .w_fill();
-                                        let columns = if w < 560. { 2 } else { 3 };
+                                        let columns = if narrow { 2 } else { 3 };
                                         for (row_index, row) in
                                             PROVIDERS.chunks(columns).enumerate()
                                         {
@@ -595,104 +760,15 @@ impl Wizard {
                                                         }
                                                     }
                                                 }
+                                                if row.len() < columns {
+                                                    ui.row().w_fill();
+                                                }
                                             });
                                         }
                                     }
                                     Stage::Setup => self.setup(ui),
-                                    Stage::Testing => {
-                                        ui.text("正在测试连接").text_size(23).font_semibold();
-                                        ui.text("正在验证收信和发信身份，仅测试连接与认证。")
-                                            .muted();
-                                        ui.text(&self.profile.email);
-                                    }
-                                    Stage::Results => {
-                                        if let Some((receive, send)) = self.results {
-                                            ui.text(if receive == Err(Error::Uidl) {
-                                                zh::UIDL_MISSING
-                                            } else if receive.is_ok()
-                                                && self.profile.pop
-                                                && self.origin == Origin::New
-                                            {
-                                                zh::POP_FIRST
-                                            } else if receive.is_err() {
-                                                "收信连接失败"
-                                            } else if send.is_err() {
-                                                "收信已连接"
-                                            } else {
-                                                "邮箱已就绪"
-                                            })
-                                            .text_size(23)
-                                            .font_semibold();
-                                            for (name, endpoint, result) in [
-                                                (
-                                                    if self.profile.pop {
-                                                        "收信 · POP3"
-                                                    } else {
-                                                        "收信 · IMAP"
-                                                    },
-                                                    &self.profile.incoming,
-                                                    receive.map(|_| ()),
-                                                ),
-                                                (
-                                                    "发信 · SMTP",
-                                                    &self.profile.outgoing,
-                                                    send.map(|_| ()),
-                                                ),
-                                            ] {
-                                                ui.text(name).font_semibold();
-                                                if result == Err(Error::Uidl) {
-                                                    ui.text(zh::UIDL_REASON)
-                                                        .text_color(palette.warning);
-                                                } else {
-                                                    ui.text(
-                                                        result
-                                                            .err()
-                                                            .map(Error::message)
-                                                            .unwrap_or("加密连接与认证通过"),
-                                                    );
-                                                }
-                                                if self.details {
-                                                    ui.text(format!(
-                                                        "{} · {} · {:?}",
-                                                        endpoint.host, endpoint.port, result
-                                                    ))
-                                                    .text_sm()
-                                                    .muted();
-                                                }
-                                            }
-                                            if ui.button("脱敏技术详情").ghost().clicked() {
-                                                self.details = !self.details;
-                                            }
-                                            if let Ok(Some(count)) = receive {
-                                                ui.text(format!(
-                                                    "服务器待取 {count} 封 · 保留服务器副本"
-                                                ))
-                                                .font_semibold();
-                                                ui.text(
-                                                    "POP3 将完整下载邮件，整理和删除仅在本机生效。",
-                                                )
-                                                .muted();
-                                            } else if receive.is_ok() {
-                                                ui.text("同步范围").muted();
-                                                ui.segmented(&mut self.profile.days)
-                                                    .small()
-                                                    .children(|s| {
-                                                        s.item(30, "近 30 天");
-                                                        s.item(90, "近 90 天");
-                                                        s.item(365, "近 1 年");
-                                                        s.item(0, "全部");
-                                                    });
-                                            }
-                                            if receive.is_ok() && send.is_err() {
-                                                ui.text(
-                                                    "可先保存收信，之后从账户设置补全发信配置。",
-                                                )
-                                                .muted();
-                                            }
-                                        }
-                                    }
-                                },
-                            );
+                                    Stage::Testing | Stage::Results => self.connection_results(ui),
+                                });
                         });
                         if let Some(error) = self.error {
                             ui.text(error.message()).text_sm();
@@ -700,9 +776,9 @@ impl Wizard {
                         rule(ui);
                         ui.row()
                             .w_fill()
-                            .px(18)
-                            .h(58)
-                            .gap(8)
+                            .px(if narrow { 10 } else { 18 })
+                            .h(if narrow { 52 } else { 58 })
+                            .gap(if narrow { 5 } else { 8 })
                             .items_center()
                             .children(|ui| match self.stage {
                                 Stage::Welcome => {
@@ -719,7 +795,7 @@ impl Wizard {
                                         );
                                     }
                                     ui.spacer();
-                                    if ui.button("手动配置").outline().clicked() {
+                                    if ui.button(zh::MANUAL_PROTOCOLS).outline().clicked() {
                                         self.configure(true);
                                     }
                                     if ui.button("继续").primary().clicked() {
@@ -787,6 +863,14 @@ impl Wizard {
                                         if switch.clicked() {
                                             self.switch_to_imap();
                                         }
+                                    }
+                                    if matches!(
+                                        self.results,
+                                        Some((Err(_), _)) | Some((_, Err(Error::Tls)))
+                                    ) && !uidl_missing
+                                        && ui.button(zh::RETEST).outline().clicked()
+                                    {
+                                        self.error = self.test(store).err();
                                     }
                                     if let Some((Ok(_), send)) = self.results {
                                         let session = self.error == Some(Error::Vault);
