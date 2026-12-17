@@ -1439,13 +1439,21 @@ fn wizard_rematches_servers_on_the_preset_page() {
     h.click(Role::TextInput, zh::ACCOUNT_LABEL);
     h.shortcut(Shortcut::command('a'));
     h.type_text("生活");
-    h.settle();
-    assert!(h.find(Role::Label, "连接QQ 邮箱").is_some());
     h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("mail@example.org");
+    h.settle();
+    assert!(h.get(Role::Button, "测试连接").node.is_disabled());
+    assert!(
+        h.all(Role::Alert)
+            .iter()
+            .any(|alert| alert.node.value() == Some(zh::NO_PRESET))
+    );
     h.shortcut(Shortcut::command('a'));
     h.type_text("mail@icloud.com");
     h.settle();
     assert!(h.find(Role::Label, "连接iCloud").is_some());
+    assert!(!h.get(Role::Button, "测试连接").node.is_disabled());
     assert_eq!(
         h.get(Role::TextInput, zh::ACCOUNT_LABEL).node.value(),
         Some("生活")
@@ -1453,6 +1461,16 @@ fn wizard_rematches_servers_on_the_preset_page() {
     h.resize(480, 800);
     h.settle();
     capture(&h, "wizard-preset-narrow");
+    let email = h.get(Role::TextInput, zh::ACCOUNT_EMAIL).rect();
+    let label = h.get(Role::TextInput, zh::ACCOUNT_LABEL).rect();
+    assert!(email.x + email.w <= label.x);
+    h.resize(420, 800);
+    h.ctx.set_themes(Palette::theme(true), Palette::theme(true));
+    h.settle();
+    let email = h.get(Role::TextInput, zh::ACCOUNT_EMAIL).rect();
+    let label = h.get(Role::TextInput, zh::ACCOUNT_LABEL).rect();
+    assert!(email.y + email.h <= label.y);
+    capture(&h, "wizard-preset-dark");
     h.click(Role::Button, zh::MANUAL_SETUP);
     h.settle();
     for (label, expected) in [

@@ -585,9 +585,10 @@ impl Wizard {
         } else if ui.window_size().0 <= 450. {
             self.preset_fields(ui);
         } else {
+            let gap = if ui.window_size().0 < 760. { 10 } else { 14 };
             ui.row()
                 .w_fill()
-                .gap(14)
+                .gap(gap)
                 .children(|ui| self.preset_fields(ui));
         }
         let password_label = if self.manual {
@@ -617,11 +618,11 @@ impl Wizard {
             });
         } else {
             let matched = !self.profile.incoming.host.is_empty();
-            ui.alert(if matched {
-                zh::SETUP_HINT
+            if matched {
+                ui.alert(zh::SETUP_HINT).primary();
             } else {
-                zh::NO_PRESET
-            });
+                ui.alert(zh::NO_PRESET).warning();
+            }
             ui.row().w_fill().items_center().children(|ui| {
                 if matched {
                     ui.column().w_fill().children(|ui| {
@@ -631,7 +632,7 @@ impl Wizard {
                 } else {
                     ui.spacer();
                 }
-                if ui.button(zh::MANUAL_SETUP).ghost().clicked() {
+                if ui.button(zh::MANUAL_SETUP).link().clicked() {
                     self.manual = true;
                 }
             });
@@ -974,7 +975,7 @@ impl Wizard {
                                     if !first_account && ui.button("取消").ghost().clicked() {
                                         outcome = Some(Outcome::Close);
                                     }
-                                    if ui.button("打开本地邮件").ghost().clicked() {
+                                    if ui.button("打开本地邮件").link().clicked() {
                                         ui.show_file_dialog(
                                             "eml",
                                             FileDialog::open_file().filter("EML", &["eml"]),
