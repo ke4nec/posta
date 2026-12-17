@@ -1,5 +1,5 @@
 use crate::{
-    account::Account,
+    account::{Account, MailSocket},
     outbox::{Error, Result, Store, now},
     platform::vault,
 };
@@ -15,7 +15,7 @@ enum Event {
     Index(crate::sync::SyncProgress),
     Complete,
     Idle,
-    Socket(std::net::TcpStream),
+    Socket(MailSocket),
     Failed(Error),
 }
 pub(super) struct PendingNotice {
@@ -58,7 +58,7 @@ pub(super) struct Worker {
     next_send: i64,
     failures: usize,
     pub notification: Option<PendingNotice>,
-    idle: Option<std::net::TcpStream>,
+    idle: Option<MailSocket>,
     refresh_after_sync: bool,
     pub backfill: bool,
 }
@@ -73,12 +73,12 @@ impl Worker {
     fn stop(&mut self) {
         self.progress = None;
         if let Some(socket) = self.idle.take() {
-            let _ = socket.shutdown(std::net::Shutdown::Both);
+            socket.stop();
         }
         if let Some(rx) = self.sync.take() {
             for event in rx.try_iter() {
                 if let Event::Socket(socket) = event {
-                    let _ = socket.shutdown(std::net::Shutdown::Both);
+                    socket.stop();
                 }
             }
         }
@@ -286,7 +286,7 @@ fn receive(root: &Path, account: &Account, password: &str, tx: &Sender<Event>) -
         return Ok(());
     }
     let socket = account.incoming.connect()?;
-    if tx.send(Event::Socket(socket.try_clone()?)).is_err() {
+    if tx.send(Event::Socket(socket.clone())).is_err() {
         return Ok(());
     }
     let mut session = account.incoming.imap_socket(password, socket)?;
@@ -705,7 +705,8 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut worker = Worker::new(&Account::preset("mail@example.org"));
         let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        worker.idle = Some(socket.try_clone().unwrap());
+        let socket = MailSocket::from(socket);
+        worker.idle = Some(socket.clone());
         let mut peer = listener.accept().unwrap().0;
         peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
         worker.refresh();

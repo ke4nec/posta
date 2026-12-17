@@ -1,5 +1,5 @@
 use crate::{
-    account::{Account, Endpoint, Secure},
+    account::{Account, Endpoint, MailSocket, Secure},
     outbox::{Error, Result, Store, now},
 };
 use mail_parser::MessageParser;
@@ -7,7 +7,6 @@ use rusqlite::params;
 use std::{
     collections::HashSet,
     io::{BufRead, BufReader, Read, Write},
-    net::TcpStream,
 };
 use zeroize::Zeroizing;
 
@@ -126,7 +125,7 @@ impl<S: Read + Write> Pop<S> {
     }
 }
 
-fn login(server: &Endpoint, password: &str, mut socket: TcpStream) -> Result<Pop<Secure>> {
+fn login(server: &Endpoint, password: &str, mut socket: MailSocket) -> Result<Pop<Secure>> {
     if server.starttls {
         let mut plain = Pop(BufReader::new(socket));
         plain.response()?;
@@ -151,7 +150,7 @@ fn login(server: &Endpoint, password: &str, mut socket: TcpStream) -> Result<Pop
     Ok(session)
 }
 
-pub fn probe(server: &Endpoint, password: &str, socket: TcpStream) -> Result<usize> {
+pub fn probe(server: &Endpoint, password: &str, socket: MailSocket) -> Result<usize> {
     let mut session = login(server, password, socket)?;
     let count = session.list()?.len();
     let _ = session.send("QUIT");

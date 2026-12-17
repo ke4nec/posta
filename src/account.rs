@@ -8,7 +8,70 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-pub type Secure = TlsStream<TcpStream>;
+// The UI interrupts the very socket on which the worker is blocked. On Windows
+// a duplicated socket can report WSAENOTCONN while the original is still reading.
+#[derive(Clone)]
+pub(crate) struct MailSocket(std::sync::Arc<TcpStream>);
+
+impl From<TcpStream> for MailSocket {
+    fn from(socket: TcpStream) -> Self {
+        Self(std::sync::Arc::new(socket))
+    }
+}
+
+impl MailSocket {
+    pub fn stop(&self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+impl Read for MailSocket {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.as_ref().read(buf)
+    }
+}
+
+impl Write for MailSocket {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.as_ref().write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.as_ref().flush()
+    }
+}
+
+pub struct Secure(TlsStream<MailSocket>);
+
+impl Read for Secure {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for Secure {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl imap::extensions::idle::SetReadTimeout for Secure {
+    fn set_read_timeout(
+        &mut self,
+        timeout: Option<std::time::Duration>,
+    ) -> imap::error::Result<()> {
+        self.0
+            .get_ref()
+            .0
+            .set_read_timeout(timeout)
+            .map_err(imap::Error::Io)
+    }
+}
+
 pub type Session = imap::Session<Secure>;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -67,7 +130,7 @@ fn negotiate<S: Read + Write>(
     Err(Error::Rejected)
 }
 
-fn upgrade(socket: TcpStream) -> Result<TcpStream> {
+fn upgrade(socket: MailSocket) -> Result<MailSocket> {
     let mut plain = BufReader::new(socket);
     greeting(&mut plain)?;
     let caps = negotiate(&mut plain, "P1", "CAPABILITY")?;
@@ -103,11 +166,12 @@ impl Endpoint {
         }
     }
 
-    pub(crate) fn connect(&self) -> Result<TcpStream> {
+    pub(crate) fn connect(&self) -> Result<MailSocket> {
         crate::platform::transport::connect(&self.host, self.port, &self.proxy)
+            .map(MailSocket::from)
     }
 
-    pub(crate) fn tls(&self, socket: TcpStream) -> Result<Secure> {
+    pub(crate) fn tls(&self, socket: MailSocket) -> Result<Secure> {
         let mut builder = TlsConnector::builder();
         builder.min_protocol_version(Some(Protocol::Tlsv12));
         #[cfg(test)]
@@ -120,13 +184,14 @@ impl Endpoint {
             .build()
             .map_err(|_| Error::Tls)?
             .connect(&self.host, socket)
+            .map(Secure)
             .map_err(|_| Error::Tls)
     }
 
     pub fn imap(&self, secret: &str) -> Result<Session> {
         self.imap_socket(secret, self.connect()?)
     }
-    pub(crate) fn imap_socket(&self, secret: &str, socket: TcpStream) -> Result<Session> {
+    pub(crate) fn imap_socket(&self, secret: &str, socket: MailSocket) -> Result<Session> {
         let socket = if self.starttls {
             upgrade(socket)?
         } else {
@@ -178,7 +243,7 @@ impl Endpoint {
     pub(crate) fn smtp_socket(
         &self,
         secret: &str,
-        socket: TcpStream,
+        socket: MailSocket,
     ) -> Result<(Smtp<Secure>, Option<usize>)> {
         let mut session = if self.starttls {
             let mut plain = Smtp(BufReader::new(socket));
@@ -485,7 +550,7 @@ mod tests {
                     read.get_mut().write_all(reply.as_bytes()).unwrap();
                 }
             });
-            assert!(matches!(upgrade(socket), Err(Error::Tls)));
+            assert!(matches!(upgrade(socket.into()), Err(Error::Tls)));
             join.join().unwrap();
         }
     }

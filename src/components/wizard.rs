@@ -1,12 +1,11 @@
 use super::{Artwork, Palette, action, rule, send_buffer::SendBuffer};
 use crate::{
-    account::{Account, Endpoint},
+    account::{Account, Endpoint, MailSocket},
     outbox::{Error, Result, Store},
     platform::vault,
 };
 use cpui::{FileDialog, IconName, Ui};
 use std::{
-    net::TcpStream,
     sync::{
         Arc, Mutex,
         mpsc::{self, Receiver},
@@ -42,7 +41,7 @@ type Report = (Result<Option<usize>>, Result<Option<usize>>);
 #[derive(Default)]
 struct ProbeState {
     cancelled: bool,
-    active: Option<TcpStream>,
+    active: Option<MailSocket>,
 }
 
 struct ConnectionTest {
@@ -56,7 +55,7 @@ impl ConnectionTest {
         let state = Arc::new(Mutex::new(ProbeState::default()));
         let probe = Arc::clone(&state);
         thread::spawn(move || {
-            let open = |endpoint: &Endpoint| -> Result<TcpStream> {
+            let open = |endpoint: &Endpoint| -> Result<MailSocket> {
                 if probe.lock().unwrap().cancelled {
                     return Err(Error::Conflict);
                 }
@@ -65,7 +64,7 @@ impl ConnectionTest {
                 if state.cancelled {
                     return Err(Error::Conflict);
                 }
-                state.active = Some(socket.try_clone()?);
+                state.active = Some(socket.clone());
                 Ok(socket)
             };
             let incoming = &account.incoming;
@@ -95,7 +94,7 @@ impl Drop for ConnectionTest {
         let mut state = self.state.lock().unwrap();
         state.cancelled = true;
         if let Some(socket) = state.active.take() {
-            let _ = socket.shutdown(std::net::Shutdown::Both);
+            socket.stop();
         }
     }
 }
