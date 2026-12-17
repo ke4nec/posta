@@ -10,7 +10,6 @@ use std::{
     thread,
     time::Duration,
 };
-use zeroize::Zeroizing;
 
 enum Event {
     Index(crate::sync::SyncProgress),
@@ -48,7 +47,7 @@ impl PendingNotice {
 
 pub(super) struct Worker {
     cancel_sync: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub secret: Option<Zeroizing<String>>,
+    pub passwords: Option<vault::Passwords>,
     pub status: &'static str,
     pub progress: Option<crate::sync::SyncProgress>,
     pub last_success: Option<String>,
@@ -91,9 +90,9 @@ impl Worker {
     }
 
     pub fn new(account: &Account) -> Self {
-        let secret = account.vault.as_deref().and_then(vault::read);
+        let passwords = account.vault.as_deref().and_then(vault::read);
         Self {
-            secret,
+            passwords,
             status: "本地邮件",
             progress: None,
             last_success: None,
@@ -250,7 +249,7 @@ impl Worker {
             }
             return Ok(changed);
         }
-        let Some(secret) = self.secret.as_ref() else {
+        let Some(passwords) = self.passwords.as_ref() else {
             self.status = "请更新授权码";
             return Ok(changed);
         };
@@ -260,7 +259,8 @@ impl Worker {
             self.sync = Some(rx);
             self.cancel_sync = Default::default();
             let cancelled = self.cancel_sync.clone();
-            let (root, mut profile, password) = (root.to_owned(), account.clone(), secret.clone());
+            let (root, mut profile, password) =
+                (root.to_owned(), account.clone(), passwords.incoming.clone());
             if std::mem::take(&mut self.backfill) {
                 profile.days = 0;
             }
@@ -286,7 +286,8 @@ impl Worker {
         {
             let (tx, rx) = mpsc::channel();
             self.sending = Some(rx);
-            let (root, profile, password) = (root.to_owned(), account.clone(), secret.clone());
+            let (root, profile, password) =
+                (root.to_owned(), account.clone(), passwords.smtp().clone());
             thread::spawn(move || {
                 let _ = tx.send(deliver(&root, &profile, &password, &id));
             });
@@ -294,7 +295,8 @@ impl Worker {
         if !exit && self.copying.is_none() && db.copy_due(&account.id, stamp)? {
             let (tx, rx) = mpsc::channel();
             self.copying = Some(rx);
-            let (root, profile, password) = (root.to_owned(), account.clone(), secret.clone());
+            let (root, profile, password) =
+                (root.to_owned(), account.clone(), passwords.incoming.clone());
             thread::spawn(move || {
                 let result = Store::open(&root).and_then(|db| {
                     db.save_copy(&profile.id, |wire| profile.save_sent(&password, wire))
@@ -390,7 +392,7 @@ mod tests {
         )
         .unwrap();
         let mut worker = Worker::new(&profile);
-        worker.secret = Some(Zeroizing::new("test".into()));
+        worker.passwords = Some("test".into());
         worker.next_send = i64::MAX;
         worker.refresh();
         assert_eq!(worker.next_send, i64::MAX);
@@ -461,8 +463,8 @@ mod tests {
         let mut b = Account::preset("b@example.org");
         b.preview = true;
         let db = Store::open(dir.path()).unwrap();
-        a.save(&db, "", false).unwrap();
-        b.save(&db, "", false).unwrap();
+        a.save(&db, None).unwrap();
+        b.save(&db, None).unwrap();
         let mut live = Live::open(dir.path().to_owned()).unwrap();
         for account in [&a, &b] {
             deliver_header(&mut live, account, 9, 10);
@@ -524,7 +526,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut account = Account::preset("mail@example.org");
         let db = Store::open(dir.path()).unwrap();
-        account.save(&db, "", false).unwrap();
+        account.save(&db, None).unwrap();
         let mut live = Live::open(dir.path().to_owned()).unwrap();
         deliver_header(&mut live, &account, 9, 10);
         assert!(notifications(&mut live, 1, true).is_empty());
@@ -555,7 +557,7 @@ mod tests {
         let mut account = Account::preset("mail@example.org");
         account.pop = true;
         let mut db = Store::open(dir.path()).unwrap();
-        account.save(&db, "", false).unwrap();
+        account.save(&db, None).unwrap();
         let mut live = Live::open(dir.path().to_owned()).unwrap();
         deliver_header(&mut live, &account, 0, 1);
         sync_event(
@@ -588,7 +590,7 @@ mod tests {
             db.0.query_row("SELECT count(*) FROM inbox_progress", [], |row| row.get(0))
                 .unwrap();
         assert_eq!(count, 0);
-        account.save(&db, "", false).unwrap();
+        account.save(&db, None).unwrap();
         let mut live = Live::open(dir.path().to_owned()).unwrap();
         sync_event(&mut live, &account, Event::Complete);
         assert!(notifications(&mut live, 10, true).is_empty());
@@ -607,9 +609,9 @@ mod tests {
         let db = Store::open(dir.path()).unwrap();
         let mut account = Account::preset("pop@example.org");
         account.pop = true;
-        account.save(&db, "", false).unwrap();
+        account.save(&db, None).unwrap();
         let mut worker = Worker::new(&account);
-        worker.secret = Some(Zeroizing::new("test".into()));
+        worker.passwords = Some("test".into());
         for (rejected, (incoming, peer)) in [(true, reject_uidl()), (false, serve_pop(1, 1))] {
             account.incoming = incoming;
             worker.refresh();
@@ -642,11 +644,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Store::open(dir.path()).unwrap();
         let mut account = Account::preset("mail@example.org");
-        account.save(&db, "", false).unwrap();
+        account.save(&db, None).unwrap();
         db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',9)", [&account.id])
             .unwrap();
         let mut worker = Worker::new(&account);
-        worker.secret = Some(Zeroizing::new("test".into()));
+        worker.passwords = Some("test".into());
         for total in 1..=2 {
             let (incoming, peer) = serve_inbox(total, false, false);
             account.incoming = incoming;
@@ -690,7 +692,7 @@ mod tests {
             let mut account = Account::preset(&format!("mail{index}@example.org"));
             account.pop = index == 9;
             account.interval = 5;
-            account.save(&db, "", false).unwrap();
+            account.save(&db, None).unwrap();
             if !account.pop {
                 db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',9)", [&account.id])
                     .unwrap();
@@ -708,7 +710,7 @@ mod tests {
             };
             servers.push(server);
             account.incoming = endpoint;
-            live.workers.get_mut(&account.id).unwrap().secret = Some(Zeroizing::new("test".into()));
+            live.workers.get_mut(&account.id).unwrap().passwords = Some("test".into());
         }
         let started = std::time::Instant::now();
         let mut progressed = false;
@@ -755,7 +757,7 @@ mod tests {
             account.incoming = endpoint;
             if index == 0 {
                 let mut worker = Worker::new(account);
-                worker.secret = Some(Zeroizing::new("updated".into()));
+                worker.passwords = Some("updated".into());
                 live.workers.insert(account.id.clone(), worker);
             }
         }
@@ -802,7 +804,7 @@ mod tests {
             let mut profile = Account::preset(&format!("{i}@example.org"));
             profile.interval = 5;
             let mut worker = Worker::new(&profile);
-            worker.secret = Some(Zeroizing::new("test".into()));
+            worker.passwords = Some("test".into());
             let (tx, rx) = mpsc::channel();
             worker.sync = Some(rx);
             match i {
@@ -836,11 +838,11 @@ mod tests {
         let mut account = Account::preset("mail@example.org");
         account.incoming.host = "imap.example".into();
         account.interval = 0;
-        account.save(&store, "", false).unwrap();
+        account.save(&store, None).unwrap();
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut worker = Worker::new(&account);
-        worker.secret = Some(Zeroizing::new("session".into()));
+        worker.passwords = Some("session".into());
         let old = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         worker.idle = Some(MailSocket::from(old));
         worker.next_sync = now() + 300;
@@ -888,14 +890,14 @@ mod tests {
             std::fs::read_to_string(dir.path().join("cache").join(diagnostics::LOGS[0])).unwrap();
         assert!(log.contains("ImapSync") && log.contains("Proxy"));
         assert!(!log.contains("imap.example") && !log.contains("session"));
-        assert!(worker.secret.is_some());
+        assert!(worker.passwords.is_some());
 
         for (paused, interval) in [(false, u32::MAX), (true, 5)] {
             account.paused = paused;
             account.interval = interval;
             account.incoming.proxy = "system".into();
             let mut inactive = Worker::new(&account);
-            inactive.secret = Some(Zeroizing::new("session".into()));
+            inactive.passwords = Some("session".into());
             inactive.next_sync = i64::MAX;
             account.incoming.proxy = format!("http://{}", listener.local_addr().unwrap());
             inactive.poll(dir.path(), &account, &store, false).unwrap();

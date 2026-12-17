@@ -530,13 +530,12 @@ impl Account {
     pub fn save(
         &mut self,
         store: &crate::outbox::Store,
-        secret: &str,
-        remember: bool,
+        remember: Option<&crate::platform::vault::Passwords>,
     ) -> Result<()> {
         let old = self.vault.take();
-        if remember {
+        if let Some(passwords) = remember {
             let key = uuid::Uuid::new_v4().to_string();
-            if !crate::platform::vault::save(&key, secret) {
+            if !crate::platform::vault::save(&key, passwords) {
                 self.vault = old;
                 return Err(Error::Vault);
             }
@@ -652,7 +651,7 @@ mod tests {
         profile.incoming.proxy.clear();
         let dir = tempfile::tempdir().unwrap();
         let db = crate::outbox::Store::open(dir.path()).unwrap();
-        profile.save(&db, "", false).unwrap();
+        profile.save(&db, None).unwrap();
         let reloaded = Account::load(&db).unwrap().remove(0);
         let mut invalid = profile.incoming.clone();
         invalid.host.clear();

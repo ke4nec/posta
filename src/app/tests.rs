@@ -34,10 +34,10 @@ fn removal_checks_pending_mail_and_exports_only_selected_local_data() {
     profile.label = "订阅".into();
     profile.paused = true;
     profile.pop = true;
-    profile.save(&db, "", false).unwrap();
+    profile.save(&db, None).unwrap();
     let mut other = Account::preset("work@example.org");
     other.paused = true;
-    other.save(&db, "", false).unwrap();
+    other.save(&db, None).unwrap();
     let raw = include_bytes!("../../assets/mail/trip.eml").as_slice();
     db.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
         VALUES (?1,'INBOX',0,1,1,'sender','from@example.org','trip','',0,0,0,?2)",
@@ -583,7 +583,7 @@ fn remote_content_consent_expires_on_automatic_selection_change() {
     let db = Store::open(dir.path()).unwrap();
     let mut account = Account::preset("photos@example.org");
     account.paused = true;
-    account.save(&db, "", false).unwrap();
+    account.save(&db, None).unwrap();
     db.0.execute(
         "INSERT INTO folders VALUES(?1,'INBOX',1), (?1,'Junk',1)",
         [&account.id],
@@ -650,7 +650,7 @@ fn remote_content_respects_junk_and_cancels_queued_requests_on_settings_change()
     let mut db = Store::open(dir.path()).unwrap();
     let mut account = Account::preset("reader@example.org");
     account.paused = true;
-    account.save(&db, "", false).unwrap();
+    account.save(&db, None).unwrap();
     db.0.execute(
         "INSERT INTO folders VALUES(?1,'INBOX',1), (?1,'Junk',1)",
         [&account.id],
@@ -781,7 +781,7 @@ fn trash_banner_restores_only_the_selected_mail_and_resumes_its_reminder_once() 
     let mut account = Account::preset("archive@example.org");
     account.paused = true;
     account.pop = true;
-    account.save(&db, "", false).unwrap();
+    account.save(&db, None).unwrap();
     db.0.execute(
         "INSERT INTO folders VALUES(?1,'INBOX',0), (?1,'Trash',0)",
         [&account.id],
@@ -964,7 +964,7 @@ fn wizard_cancels_active_connection_and_keeps_the_form_for_retry() {
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
-    h.click(Role::PasswordInput, "授权码或应用专用密码");
+    h.click(Role::PasswordInput, zh::INCOMING_PASSWORD);
     h.type_text("synthetic");
     for _ in 0..2 {
         h.click(Role::Button, "测试连接");
@@ -1049,7 +1049,7 @@ fn wizard_reports_the_failing_tls_endpoint_before_saving_or_retrying() {
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
-    h.click(Role::PasswordInput, "授权码或应用专用密码");
+    h.click(Role::PasswordInput, zh::INCOMING_PASSWORD);
     h.type_text("synthetic");
     h.click(Role::Button, "测试连接");
     let started = std::time::Instant::now();
@@ -1138,9 +1138,9 @@ fn wizard_offers_imap_after_uidl_rejection_and_keeps_the_pop_profile() {
     let mut account = Account::preset("pop@example.org");
     account.pop = true;
     account.paused = true;
-    account.save(&live.store, "", false).unwrap();
+    account.save(&live.store, None).unwrap();
     let (incoming, receive) = reject_uidl();
-    let (outgoing, send) = probe_smtp(true);
+    let (outgoing, send) = probe_smtp(true, "synthetic");
     account.incoming = incoming;
     account.outgoing = outgoing;
     live.wizard = Some(Wizard::new(Some(&account)));
@@ -1148,7 +1148,7 @@ fn wizard_offers_imap_after_uidl_rejection_and_keeps_the_pop_profile() {
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
-    h.click(Role::PasswordInput, "授权码或应用专用密码");
+    h.click(Role::PasswordInput, zh::INCOMING_PASSWORD);
     h.type_text("synthetic");
     h.click(Role::Button, "测试连接");
     wait_for_wizard_action(&mut h, zh::SWITCH_IMAP);
@@ -1187,7 +1187,14 @@ fn wizard_saves_sync_options_and_changes_the_default_only_when_selected() {
         let mut profile = Account::preset(&format!("{name}@example.org"));
         profile.paused = true;
         let (incoming, receive) = probe_imap();
-        let (outgoing, send) = probe_smtp(true);
+        let (outgoing, send) = probe_smtp(
+            true,
+            if choose_default {
+                "outgoing-test"
+            } else {
+                "synthetic"
+            },
+        );
         profile.incoming = incoming;
         profile.outgoing = outgoing;
         live.wizard = Some(Wizard::new(Some(&profile)));
@@ -1195,8 +1202,12 @@ fn wizard_saves_sync_options_and_changes_the_default_only_when_selected() {
         h.app.inbox = Some(live.inbox().unwrap());
         h.app.live = Some(live);
         h.settle();
-        h.click(Role::PasswordInput, "授权码或应用专用密码");
+        h.click(Role::PasswordInput, zh::INCOMING_PASSWORD);
         h.type_text("synthetic");
+        if choose_default {
+            h.click(Role::PasswordInput, zh::SMTP_PASSWORD);
+            h.type_text("outgoing-test");
+        }
         h.click(Role::Button, "测试连接");
         wait_for_wizard_action(&mut h, "保存并同步");
         receive.join().unwrap();
@@ -1230,6 +1241,19 @@ fn wizard_saves_sync_options_and_changes_the_default_only_when_selected() {
         h.click(Role::Button, "保存并同步");
         h.settle();
         assert!(h.app.live.as_ref().unwrap().wizard.is_none());
+        let passwords = h.app.live.as_ref().unwrap().workers[&profile.id]
+            .passwords
+            .as_ref()
+            .unwrap();
+        assert!(passwords.incoming.as_str() == "synthetic");
+        assert!(
+            passwords.smtp().as_str()
+                == if choose_default {
+                    "outgoing-test"
+                } else {
+                    "synthetic"
+                }
+        );
         drop(h);
         let reopened = live::Live::open(dir.path().to_owned()).unwrap();
         let saved = reopened
@@ -1274,7 +1298,7 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     account.can_send = true;
     account.size = Some(800000);
     let (incoming, receive) = serve_pop(4, 3);
-    let (outgoing, send) = probe_smtp(false);
+    let (outgoing, send) = probe_smtp(false, "synthetic");
     account.incoming = incoming;
     account.outgoing = outgoing;
     live.wizard = Some(Wizard::new(Some(&account)));
@@ -1282,7 +1306,7 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
-    h.click(Role::PasswordInput, "授权码或应用专用密码");
+    h.click(Role::PasswordInput, zh::INCOMING_PASSWORD);
     h.type_text("synthetic");
     h.click(Role::Button, "测试连接");
     wait_for_wizard_action(&mut h, "仅保存收信");
@@ -1303,7 +1327,7 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     h.settle();
     let live = h.app.live.as_ref().unwrap();
     assert!(live.wizard.is_none());
-    assert!(live.workers[&account.id].secret.is_some());
+    assert!(live.workers[&account.id].passwords.is_some());
     let accounts = Account::load(&live.store).unwrap();
     assert_eq!(accounts.len(), 1);
     assert!(accounts[0].pop && accounts[0].vault.is_none());
@@ -1311,12 +1335,12 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     assert_eq!(accounts[0].size, None);
     drop(h);
     let live = live::Live::open(dir.path().to_owned()).unwrap();
-    assert!(live.workers[&account.id].secret.is_none());
+    assert!(live.workers[&account.id].passwords.is_none());
     assert!(!live.accounts[0].can_send);
 
     let mut restored = live.accounts[0].clone();
     let (incoming, receive) = serve_pop(4, 3);
-    let (outgoing, send) = probe_smtp(true);
+    let (outgoing, send) = probe_smtp(true, "synthetic");
     restored.incoming = incoming;
     restored.outgoing = outgoing;
     let mut live = live;
@@ -1325,7 +1349,7 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
-    h.click(Role::PasswordInput, "授权码或应用专用密码");
+    h.click(Role::PasswordInput, zh::INCOMING_PASSWORD);
     h.type_text("synthetic");
     h.click(Role::Button, "测试连接");
     wait_for_wizard_action(&mut h, "保存并同步");
@@ -1361,15 +1385,52 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.app.live = narrow.app.live.take();
     h.app.inbox = narrow.app.inbox.take();
     h.settle();
+    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
+    h.type_text("mail@qq.com");
+    h.click(Role::Button, "继续");
+    h.settle();
+    assert!(h.find(Role::Label, "连接QQ 邮箱").is_some());
+    h.click(Role::TextInput, zh::ACCOUNT_LABEL);
+    h.type_text("生活");
+    h.settle();
+    assert!(h.find(Role::Label, "连接QQ 邮箱").is_some());
+    capture(&h, "wizard-preset");
+    h.click(Role::Button, "上一步");
+    h.settle();
     h.click(Role::Button, zh::MANUAL_PROTOCOLS);
     h.settle();
     capture(&h, "setup");
+    h.resize(480, 800);
+    h.settle();
+    h.click(Role::ComboBox, zh::RECEIVE_PROTOCOL);
+    h.settle();
+    h.click(Role::ListBoxOption, "POP3");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, "收信 · POP3 · 端口").node.value(),
+        Some("995")
+    );
+    h.click(Role::ComboBox, "收信 · POP3 · 加密方式");
+    h.settle();
+    h.click(Role::ListBoxOption, "强制 STARTTLS · 110");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, "收信 · POP3 · 端口").node.value(),
+        Some("110")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, "发信 · SMTP · 端口").node.value(),
+        Some("465")
+    );
+    capture(&h, "setup-narrow");
+    h.resize(1280, 800);
+    h.settle();
     let live = h.app.live.as_mut().unwrap();
     let mut profile = crate::account::Account::preset("mail@example.org");
     profile.can_send = true;
     profile.color = Some(2);
     profile.label = "生活".into();
-    profile.save(&live.store, "synthetic", false).unwrap();
+    profile.save(&live.store, None).unwrap();
     live.store
         .0
         .execute("INSERT INTO folders VALUES(?1,'INBOX',1)", [&profile.id])
@@ -1711,16 +1772,16 @@ fn draft_shortcuts_save_then_queue_once_and_respect_composition() {
     profile.can_send = true;
     profile.undo = 60;
     profile.primary = true;
-    profile.save(&store, "", false).unwrap();
+    profile.save(&store, None).unwrap();
     let mut other = crate::account::Account::preset("other@example.org");
     other.can_send = true;
     other.undo = 60;
     other.label = "工作".into();
-    other.save(&store, "", false).unwrap();
+    other.save(&store, None).unwrap();
     let mut third = crate::account::Account::preset("third@example.org");
     third.label = "订阅".into();
     third.signature = "订阅签名".into();
-    third.save(&store, "", false).unwrap();
+    third.save(&store, None).unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
     h.app.inbox = Some(live.inbox().unwrap());
@@ -1848,8 +1909,8 @@ fn failed_account_changes_preserve_order_and_default_in_memory_and_on_disk() {
     let store = Store::open(dir.path()).unwrap();
     let mut first = Account::preset("a@example.org");
     let mut second = Account::preset("b@example.org");
-    first.save(&store, "", false).unwrap();
-    second.save(&store, "", false).unwrap();
+    first.save(&store, None).unwrap();
+    second.save(&store, None).unwrap();
     let mut accounts = Account::load(&store).unwrap();
     let before = accounts.clone();
     store
@@ -1877,15 +1938,15 @@ fn default_sender_follows_explicit_choice_and_preserves_account_identity() {
     let mut work = crate::account::Account::preset("work@example.org");
     work.label = "工作".into();
     work.paused = true;
-    work.save(&store, "", false).unwrap();
+    work.save(&store, None).unwrap();
     let mut home = crate::account::Account::preset("home@example.org");
     home.label = "个人".into();
     home.paused = true;
     home.color = Some(1);
-    home.save(&store, "", false).unwrap();
+    home.save(&store, None).unwrap();
     let mut other = crate::account::Account::preset("other@example.org");
     other.paused = true;
-    other.save(&store, "", false).unwrap();
+    other.save(&store, None).unwrap();
     for account in [&work, &home] {
         store
             .0
@@ -2004,7 +2065,7 @@ fn one_time_sender_selection_on_a_narrow_window_keeps_the_previous_draft() {
         account.label = "项目组".into();
         account.signature = format!("签名{i}");
         account.paused = true;
-        account.save(&store, "", false).unwrap();
+        account.save(&store, None).unwrap();
     }
     let mut live = live::Live::open(dir.path().to_owned()).unwrap();
     Account::set_default_sender(&mut live.accounts, &store, None).unwrap();
@@ -2047,13 +2108,13 @@ fn proxy_preferences_isolate_accounts_and_recover_from_failed_writes() {
     let mut work = Account::preset("work@example.org");
     work.label = "工作".into();
     work.paused = true;
-    work.save(&store, "", false).unwrap();
+    work.save(&store, None).unwrap();
     let mut other = Account::preset("other@example.org");
     other.label = "个人".into();
     other.paused = true;
     other.incoming.proxy = "legacy.example:8080".into();
     other.outgoing.proxy.clone_from(&other.incoming.proxy);
-    other.save(&store, "", false).unwrap();
+    other.save(&store, None).unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
     h.app.inbox = Some(live.inbox().unwrap());
@@ -2193,7 +2254,7 @@ fn selective_cleanup_keeps_offline_reading_and_does_not_export_a_partial_origina
     let db = Store::open(dir.path()).unwrap();
     let mut profile = Account::preset("cache@example.org");
     profile.paused = true;
-    profile.save(&db, "", false).unwrap();
+    profile.save(&db, None).unwrap();
     db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',1)", [&profile.id])
         .unwrap();
     db.0.execute(
@@ -2314,7 +2375,7 @@ fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
         let mut account = Account::preset(address);
         account.id = id.into();
         account.paused = true;
-        account.save(&db, "", false).unwrap();
+        account.save(&db, None).unwrap();
         db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',1)", [id])
             .unwrap();
         db.0.execute(
@@ -2432,7 +2493,7 @@ fn settings_navigation_preserves_view_and_account_preferences() {
     let mut account = Account::preset("work@example.org");
     account.paused = true;
     account.label = "工作".into();
-    account.save(&store, "", false).unwrap();
+    account.save(&store, None).unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
     h.app.inbox = Some(live.inbox().unwrap());
@@ -2589,11 +2650,11 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
     profile.can_send = true;
     profile.primary = true;
     profile.label = "工作".into();
-    profile.save(&store, "", false).unwrap();
+    profile.save(&store, None).unwrap();
     let mut second = crate::account::Account::preset("other@example.org");
     second.label = "个人".into();
     second.undo = 60;
-    second.save(&store, "", false).unwrap();
+    second.save(&store, None).unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
     h.app.inbox = Some(live.inbox().unwrap());
@@ -2668,10 +2729,10 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
     let mut profile = crate::account::Account::preset("reader@example.org");
     profile.label = "工作".into();
     profile.interval = u32::MAX;
-    profile.save(&db, "", false).unwrap();
+    profile.save(&db, None).unwrap();
     let mut live = live::Live::open(dir.path().to_owned()).unwrap();
     let worker = live.workers.get_mut(&profile.id).unwrap();
-    worker.secret = Some(zeroize::Zeroizing::new("test".into()));
+    worker.passwords = Some("test".into());
     worker.status = "正在同步…";
     worker.last_success = Some("12-16 09:25".into());
     worker.progress = Some(crate::sync::SyncProgress {
@@ -2751,7 +2812,10 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
     narrow.settle();
     assert!(narrow.find(Role::Label, zh::POP_KEEP).is_some());
     assert_eq!(
-        narrow.get(Role::TextInput, "IMAP 端口").node.value(),
+        narrow
+            .get(Role::TextInput, "收信 · IMAP · 端口")
+            .node
+            .value(),
         Some("993")
     );
 }
@@ -2765,13 +2829,13 @@ fn sent_copy_reply_keeps_sender_from_queue_and_reminder_after_reordering() {
     let mut primary = crate::account::Account::preset("primary@example.org");
     primary.primary = true;
     primary.signature = "工作签名".into();
-    primary.save(&db, "", false).unwrap();
+    primary.save(&db, None).unwrap();
     let mut owner = crate::account::Account::preset("home@example.org");
     owner.primary = false;
     owner.label = "生活".into();
     owner.signature = "生活签名".into();
     owner.sign_reply = true;
-    owner.save(&db, "", false).unwrap();
+    owner.save(&db, None).unwrap();
     let mut draft = Draft::default();
     draft.content.account = owner.id.clone();
     draft.content.from = owner.sender();
@@ -2953,7 +3017,7 @@ fn draft_write_failure_preserves_old_revision_and_all_pending_edits_for_export_a
     let mut profile = crate::account::Account::preset("writer@example.org");
     profile.interval = u32::MAX;
     profile.primary = true;
-    profile.save(&db, "", false).unwrap();
+    profile.save(&db, None).unwrap();
     let mut draft = Draft::default();
     draft.content.account = profile.id.clone();
     draft.content.from = profile.sender();
@@ -3058,7 +3122,7 @@ fn draft_list_confirms_discard_and_restores_screenshot_and_file_after_restart() 
     account.can_send = true;
     account.label = "工作".into();
     account.color = Some(2);
-    account.save(&db, "", false).unwrap();
+    account.save(&db, None).unwrap();
     let original = dir.path().join("会议.txt");
     std::fs::write(&original, b"agenda").unwrap();
     let png = include_bytes!("../../assets/logo.png").as_slice();
@@ -3152,7 +3216,7 @@ fn outbox_keeps_mixed_results_open_and_confirms_only_the_selected_address() {
     let mut store = Store::open(dir.path()).unwrap();
     let mut account = crate::account::Account::preset("sender@example.org");
     account.can_send = true;
-    account.save(&store, "", false).unwrap();
+    account.save(&store, None).unwrap();
     let mut draft = Draft::default();
     draft.content.account = account.id.clone();
     draft.content.from = account.email.clone();
@@ -3238,7 +3302,7 @@ fn exit_prompt_pauses_restores_and_resolves_buffered_letters() {
     let mut account = crate::account::Account::preset("sender@example.org");
     account.can_send = true;
     account.undo = 60;
-    account.save(&store, "", false).unwrap();
+    account.save(&store, None).unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
     h.app.inbox = Some(live.inbox().unwrap());
@@ -3352,7 +3416,7 @@ fn attachment_limits_warn_before_submission_and_allow_offline_saves() {
     profile.can_send = true;
     profile.undo = 60;
     profile.size = Some(100_000);
-    profile.save(&store, "", false).unwrap();
+    profile.save(&store, None).unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
     h.app.inbox = Some(live.inbox().unwrap());
@@ -3418,7 +3482,7 @@ fn identical_copies_keep_read_state_and_submission_bound_to_the_selected_account
     for account in [&mut work, &mut home] {
         account.can_send = true;
         account.interval = u32::MAX;
-        account.save(&db, "", false).unwrap();
+        account.save(&db, None).unwrap();
         db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',9)", [&account.id])
             .unwrap();
         db.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
@@ -3487,7 +3551,7 @@ fn identical_copies_keep_read_state_and_submission_bound_to_the_selected_account
     let mut next = Account::preset("next@example.org");
     next.primary = true;
     next.can_send = true;
-    next.save(&db, "", false).unwrap();
+    next.save(&db, None).unwrap();
     drop(db);
     let mut db = Store::open(root.path()).unwrap();
     db.recover().unwrap();
@@ -3548,7 +3612,7 @@ fn replies_lock_to_the_owner_and_keep_body_on_confirmed_switch() {
     b.signature = "B".into();
     b.color = Some(0);
     for profile in [&mut a, &mut b] {
-        profile.save(&live.store, "test", false).unwrap();
+        profile.save(&live.store, None).unwrap();
     }
     live.accounts = Account::load(&live.store).unwrap();
     assert_eq!(live.accounts[1].color, Some(0));

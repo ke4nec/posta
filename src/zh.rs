@@ -46,6 +46,29 @@ pub const CHECKING_RECEIVE: &str = "正在验证收信身份…";
 pub const POP_RECEIVE: &str = "收信 · POP3";
 pub const IMAP_RECEIVE: &str = "收信 · IMAP";
 pub const SMTP_SEND: &str = "发信 · SMTP";
+pub const INCOMING_PASSWORD: &str = "收信密码或授权码";
+pub const PRESET_PASSWORD: &str = "授权码或应用专用密码";
+pub const RECEIVE_PROTOCOL: &str = "收信协议";
+pub const ACCOUNT_EMAIL: &str = "邮箱地址";
+pub const ACCOUNT_LABEL: &str = "账户短名";
+pub const SERVER_NAME: &str = "服务器";
+pub const SERVER_PORT: &str = "端口";
+pub const SERVER_SECURITY: &str = "加密方式";
+pub const SERVER_LOGIN: &str = "登录用户名";
+pub const IMPLICIT_TLS: &str = "隐式 TLS";
+pub const MANUAL_SETUP: &str = "手动配置";
+pub const SETUP_HINT: &str = "请先在邮箱网页端开启 IMAP 和 SMTP 服务，再生成授权码或应用专用密码。";
+pub const PRESET_SECURITY: &str = "使用服务商推荐的加密配置";
+pub const REMEMBER_PASSWORD: &str = "保存到 Windows 凭据管理器";
+pub const SESSION_PASSWORD: &str = "仅本次使用，下次启动需要重新输入。";
+pub fn starttls(port: u16) -> String {
+    format!("强制 STARTTLS · {port}")
+}
+pub fn connect_provider(name: &str) -> String {
+    format!("连接{name}")
+}
+pub const SMTP_PASSWORD: &str = "发信密码或授权码";
+pub const SAME_AS_RECEIVE: &str = "同收信账户";
 pub const TEST_CONNECTION_TITLE: &str = "正在测试连接";
 pub const PROBE_ONLY: &str = "仅验证连接与认证，不发送邮件。";
 pub const TLS_FAILED: &str = "无法建立安全连接";

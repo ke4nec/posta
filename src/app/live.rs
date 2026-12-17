@@ -223,7 +223,10 @@ impl Live {
             return;
         };
         let root = self.root.clone();
-        let secret = self.workers.get(&profile.id).and_then(|w| w.secret.clone());
+        let secret = self
+            .workers
+            .get(&profile.id)
+            .and_then(|w| w.passwords.as_ref().map(|p| p.incoming.clone()));
         let (tx, rx) = mpsc::channel();
         self.downloading = Some(rx);
         self.body_error = None;
@@ -371,13 +374,13 @@ impl Posta {
         {
             match wizard.show(ui, &self.art, &live.store, &live.accounts) {
                 Some(Outcome::Close) => live.wizard = None,
-                Some(Outcome::Ready(id, secret)) => match Account::load(&live.store) {
+                Some(Outcome::Ready(id, passwords)) => match Account::load(&live.store) {
                     Ok(accounts) => {
                         live.discard_snapshot();
                         live.accounts = accounts;
                         if let Some(account) = live.accounts.iter().find(|p| p.id == id) {
                             let mut worker = Worker::new(account);
-                            worker.secret = Some(secret);
+                            worker.passwords = Some(passwords);
                             worker.refresh();
                             live.workers.insert(id, worker);
                         }

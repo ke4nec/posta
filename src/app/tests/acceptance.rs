@@ -10,7 +10,7 @@ fn mailbox() -> tempfile::TempDir {
         profile.id = id.to_string();
         profile.paused = true;
         profile.primary = id == "a";
-        profile.save(&db, "", false).unwrap();
+        profile.save(&db, None).unwrap();
     }
     db.0.execute_batch("
         INSERT INTO folders VALUES('a','INBOX',1),('b','INBOX',1),('c','INBOX',1);
@@ -151,7 +151,7 @@ fn offline_invoice_search_returns_to_the_same_filtered_result() {
     account.paused = true;
     account.id = "billing".into();
     account.interval = u32::MAX;
-    account.save(&db, "", false).unwrap();
+    account.save(&db, None).unwrap();
     db.0.execute_batch("
         INSERT INTO folders VALUES('billing','INBOX',1);
         WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<44)
@@ -231,7 +231,7 @@ fn offline_invoice_search_returns_to_the_same_filtered_result() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     profile.incoming.port = listener.local_addr().unwrap().port();
     drop(listener);
-    live.workers.get_mut(&profile.id).unwrap().secret = Some("test".to_owned().into());
+    live.workers.get_mut(&profile.id).unwrap().passwords = Some("test".into());
     h.key(Key::Enter);
     wait_until(&mut h, |app| {
         app.live.as_ref().unwrap().body_error == Some(crate::outbox::Error::Network)
@@ -290,7 +290,7 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     account.id = "claims".into();
     account.paused = true;
     account.pop = true;
-    account.save(&db, "", false).unwrap();
+    account.save(&db, None).unwrap();
     db.0.execute_batch(
         "
         INSERT INTO folders VALUES('claims','INBOX',0),('claims','Archive',0);
@@ -469,7 +469,7 @@ fn mixed_mailbox_copies() -> (tempfile::TempDir, Store) {
         account.id = id.into();
         account.paused = true;
         account.pop = pop;
-        account.save(&db, "", false).unwrap();
+        account.save(&db, None).unwrap();
     }
     db.0.execute_batch("
         INSERT INTO folders VALUES('work','INBOX',1), ('home','INBOX',0);
@@ -667,7 +667,7 @@ fn repairing_a_smart_folder_keeps_valid_scope_and_deleting_it_preserves_mail() {
     let mut account = Account::preset("claims@example.org");
     account.paused = true;
     account.id = "claims".into();
-    account.save(&db, "", false).unwrap();
+    account.save(&db, None).unwrap();
     db.0.execute_batch("
         INSERT INTO folders VALUES('claims','INBOX',1),('claims','Archive',1);
         INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
@@ -771,7 +771,7 @@ fn pinned_folders_keep_account_identity_and_unread_navigation_stays_in_scope() {
         account.label = label.into();
         account.paused = true;
         account.primary = id == "work";
-        account.save(&db, "", false).unwrap();
+        account.save(&db, None).unwrap();
     }
     db.0.execute_batch("
         INSERT INTO folders VALUES('work','INBOX',1),('home','INBOX',1),
@@ -907,7 +907,7 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
         profile.id = id.into();
         profile.paused = true;
         profile.primary = id == "work";
-        profile.save(&db, "", false).unwrap();
+        profile.save(&db, None).unwrap();
     }
     db.0.execute_batch("
         INSERT INTO folders VALUES('work','INBOX',1),('home','INBOX',1);
@@ -1111,7 +1111,7 @@ fn arrivals_follow_the_view_and_preserve_scroll_and_selection() {
     let db = Store::open(dir.path()).unwrap();
     let mut account = crate::account::Account::preset("local@example.org");
     account.paused = true;
-    account.save(&db, "test", false).unwrap();
+    account.save(&db, None).unwrap();
     db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',1)", [&account.id])
         .unwrap();
     db.0.execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<32)

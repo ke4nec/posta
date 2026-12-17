@@ -15,7 +15,6 @@ use std::{
     thread,
     time::Duration,
 };
-use zeroize::Zeroizing;
 
 const PROVIDERS: [(&str, &str); 9] = [
     ("QQ 邮箱", "qq.com"),
@@ -53,7 +52,7 @@ struct ConnectionTest {
 }
 
 impl ConnectionTest {
-    fn start(account: Account, secret: Zeroizing<String>, root: std::path::PathBuf) -> Self {
+    fn start(account: Account, passwords: vault::Passwords, root: std::path::PathBuf) -> Self {
         let (tx, reports) = mpsc::channel();
         let state = Arc::new(Mutex::new(ProbeState::default()));
         let probe = Arc::clone(&state);
@@ -73,9 +72,9 @@ impl ConnectionTest {
             let incoming = &account.incoming;
             let receive = open(incoming).and_then(|socket| {
                 if account.pop {
-                    crate::pop::probe(incoming, &secret, socket).map(Some)
+                    crate::pop::probe(incoming, &passwords.incoming, socket).map(Some)
                 } else {
-                    let mut session = incoming.imap_socket(&secret, socket)?;
+                    let mut session = incoming.imap_socket(&passwords.incoming, socket)?;
                     let _ = session.logout();
                     Ok(None)
                 }
@@ -86,7 +85,7 @@ impl ConnectionTest {
                 state.received = Some(receive);
             }
             let send = open(&account.outgoing).and_then(|socket| {
-                let (mut smtp, limit) = account.outgoing.smtp_socket(&secret, socket)?;
+                let (mut smtp, limit) = account.outgoing.smtp_socket(passwords.smtp(), socket)?;
                 let _ = smtp.command("QUIT");
                 Ok(limit)
             });
@@ -127,7 +126,7 @@ enum Origin {
 
 pub struct Wizard {
     profile: Account,
-    password: Zeroizing<String>,
+    passwords: vault::Passwords,
     remember: bool,
     origin: Origin,
     stage: Stage,
@@ -145,7 +144,7 @@ pub struct Wizard {
 
 pub enum Outcome {
     Close,
-    Ready(String, Zeroizing<String>),
+    Ready(String, vault::Passwords),
 }
 
 fn field(ui: &mut Ui<'_>, label: &str, value: &mut String) {
@@ -155,39 +154,50 @@ fn field(ui: &mut Ui<'_>, label: &str, value: &mut String) {
     });
 }
 
-fn server(ui: &mut Ui<'_>, name: &str, endpoint: &mut Endpoint, port: &mut String) {
-    ui.column().w_fill().gap(5).children(|ui| {
-        ui.text(name).font_semibold();
-        ui.row().w_fill().gap(8).children(|ui| {
+fn server(
+    ui: &mut Ui<'_>,
+    title: &str,
+    endpoint: &mut Endpoint,
+    port: &mut String,
+    (tls, upgrade): (u16, u16),
+) {
+    ui.text(title).font_semibold();
+    ui.row().w_fill().gap(10).children(|ui| {
+        ui.column().w_fill().gap(4).children(|ui| {
+            ui.text(zh::SERVER_NAME).muted().text_sm();
             ui.text_input(&mut endpoint.host)
-                .aria_label(format!("{name} 主机"))
-                .placeholder("服务器地址")
+                .aria_label(format!("{title} · {}", zh::SERVER_NAME))
                 .w_fill();
-            ui.text_input(port).aria_label(format!("{name} 端口")).w(76);
         });
-        ui.row().w_fill().gap(8).children(|ui| {
-            ui.text_input(&mut endpoint.user)
-                .aria_label(format!("{name} 用户名"))
-                .placeholder("登录用户名")
+        ui.column().w(84).gap(4).children(|ui| {
+            ui.text(zh::SERVER_PORT).muted().text_sm();
+            ui.text_input(port)
+                .aria_label(format!("{title} · {}", zh::SERVER_PORT))
                 .w_fill();
+        });
+    });
+    ui.row().w_fill().gap(10).children(|ui| {
+        ui.column().w(204).gap(4).children(|ui| {
+            ui.text(zh::SERVER_SECURITY).muted().text_sm();
+            let label = zh::starttls(upgrade);
             if ui
-                .segmented(&mut endpoint.starttls)
-                .small()
-                .children(|tabs| {
-                    tabs.item(false, "TLS");
-                    tabs.item(true, "STARTTLS");
-                })
+                .select(
+                    &mut endpoint.starttls,
+                    &[(false, zh::IMPLICIT_TLS), (true, label.as_str())],
+                )
+                .aria_label(format!("{title} · {}", zh::SERVER_SECURITY))
+                .w_fill()
+                .changed()
             {
-                *port = match (name, endpoint.starttls) {
-                    ("POP3", true) => "110",
-                    ("POP3", false) => "995",
-                    ("SMTP", true) => "587",
-                    ("SMTP", false) => "465",
-                    (_, true) => "143",
-                    _ => "993",
-                }
-                .into();
+                *port = if endpoint.starttls { upgrade } else { tls }.to_string();
             }
+        });
+        ui.column().w_fill().gap(4).children(|ui| {
+            ui.text(zh::SERVER_LOGIN).muted().text_sm();
+            ui.text_input(&mut endpoint.user)
+                .aria_label(format!("{title} · {}", zh::SERVER_LOGIN))
+                .placeholder(zh::ACCOUNT_EMAIL)
+                .w_fill();
         });
     });
 }
@@ -298,13 +308,13 @@ fn provider(ui: &mut Ui<'_>, name: &str, index: usize) -> bool {
 impl Wizard {
     pub fn new(existing: Option<&Account>) -> Self {
         let profile = existing.cloned().unwrap_or_else(|| Account::preset(""));
-        let password = profile
+        let passwords = profile
             .vault
             .as_deref()
             .and_then(vault::read)
             .unwrap_or_default();
         Self {
-            password,
+            passwords,
             origin: if existing.is_some() {
                 Origin::Existing
             } else {
@@ -406,8 +416,7 @@ impl Wizard {
         let profile = &mut self.profile;
         if profile.email.parse::<lettre::Address>().is_err()
             || profile.incoming.host.trim().is_empty()
-            || self.password.is_empty()
-            || self.password.contains(['\r', '\n', '\0'])
+            || !self.passwords.valid()
         {
             return Err(Error::Invalid);
         }
@@ -436,7 +445,7 @@ impl Wizard {
         profile.position = self.order.parse().map_err(|_| Error::Invalid)?;
         self.testing = Some(ConnectionTest::start(
             profile.clone(),
-            self.password.clone(),
+            self.passwords.clone(),
             store.root().to_owned(),
         ));
         self.stage = Stage::Testing;
@@ -447,25 +456,116 @@ impl Wizard {
     }
 
     fn setup(&mut self, ui: &mut Ui<'_>) {
-        let profile = &mut self.profile;
-        ui.text(if self.manual {
-            "手动配置"
+        let title = if self.manual {
+            zh::MANUAL_SETUP.to_owned()
         } else {
-            "连接邮箱"
-        })
-        .text_size(23)
-        .font_semibold();
+            let domain = self
+                .profile
+                .email
+                .split_once('@')
+                .map_or("", |(_, domain)| domain);
+            let provider = PROVIDERS
+                .iter()
+                .find(|(_, preset)| {
+                    if self.enterprise {
+                        preset.is_empty()
+                    } else {
+                        preset.eq_ignore_ascii_case(domain)
+                    }
+                })
+                .map_or(domain, |&(name, _)| name);
+            zh::connect_provider(provider)
+        };
+        ui.text(title).text_size(23).font_semibold();
         if self.origin == Origin::FromPop {
             ui.text(zh::POP_KEEP).muted().text_sm();
         }
-        if self.origin != Origin::New {
-            ui.text(&profile.email).font_semibold();
-        } else if self.manual {
-            field(ui, "邮箱地址", &mut profile.email);
+        if self.manual {
+            if self.origin == Origin::New {
+                ui.row().w_fill().gap(10).children(|ui| {
+                    ui.column().w(126).gap(4).children(|ui| {
+                        ui.text(zh::RECEIVE_PROTOCOL).muted().text_sm();
+                        let mut pop = self.profile.pop;
+                        if ui
+                            .select(&mut pop, &[(false, "IMAP"), (true, "POP3")])
+                            .aria_label(zh::RECEIVE_PROTOCOL)
+                            .w_fill()
+                            .changed()
+                        {
+                            self.set_protocol(pop);
+                        }
+                    });
+                    field(ui, zh::ACCOUNT_EMAIL, &mut self.profile.email);
+                });
+            } else {
+                ui.text(&self.profile.email).font_semibold();
+            }
+            let profile = &mut self.profile;
+            let (incoming, ports) = if profile.pop {
+                (zh::POP_RECEIVE, (995, 110))
+            } else {
+                (zh::IMAP_RECEIVE, (993, 143))
+            };
+            server(
+                ui,
+                incoming,
+                &mut profile.incoming,
+                &mut self.ports[0],
+                ports,
+            );
+            server(
+                ui,
+                zh::SMTP_SEND,
+                &mut profile.outgoing,
+                &mut self.ports[1],
+                (465, 587),
+            );
         } else {
-            ui.text(&profile.email);
+            ui.text(&self.profile.email).font_semibold();
+            field(ui, zh::ACCOUNT_LABEL, &mut self.profile.label);
         }
-        field(ui, "账户短名", &mut profile.label);
+        let password_label = if self.manual {
+            zh::INCOMING_PASSWORD
+        } else {
+            zh::PRESET_PASSWORD
+        };
+        ui.column().w_fill().gap(4).children(|ui| {
+            ui.text(password_label).muted().text_sm();
+            ui.text_input(&mut self.passwords.incoming)
+                .password()
+                .aria_label(password_label)
+                .w_fill();
+        });
+        if self.manual {
+            ui.column().w_fill().gap(4).children(|ui| {
+                ui.text(zh::SMTP_PASSWORD).muted().text_sm();
+                ui.text_input(&mut self.passwords.outgoing)
+                    .password()
+                    .aria_label(zh::SMTP_PASSWORD)
+                    .placeholder(zh::SAME_AS_RECEIVE)
+                    .w_fill();
+            });
+        } else {
+            ui.alert(zh::SETUP_HINT);
+            ui.row().w_fill().items_center().children(|ui| {
+                ui.column().w_fill().children(|ui| {
+                    ui.text("IMAP + SMTP").font_semibold();
+                    ui.text(zh::PRESET_SECURITY).text_sm().muted();
+                });
+                if ui.button(zh::MANUAL_SETUP).ghost().clicked() {
+                    self.manual = true;
+                }
+            });
+        }
+        ui.checkbox(&mut self.remember, zh::REMEMBER_PASSWORD);
+        if !self.remember {
+            ui.text(zh::SESSION_PASSWORD).muted().text_sm();
+        }
+        let profile = &mut self.profile;
+        rule(ui);
+        if self.manual {
+            field(ui, zh::ACCOUNT_LABEL, &mut profile.label);
+        }
         ui.text("账户识别色").muted().text_sm();
         ui.segmented(&mut profile.color)
             .small()
@@ -476,43 +576,6 @@ impl Wizard {
                 tabs.item(Some(1), "蓝色");
                 tabs.item(Some(2), "橙色");
             });
-        ui.text("授权码或应用专用密码").muted().text_sm();
-        ui.text_input(&mut self.password)
-            .password()
-            .aria_label("授权码或应用专用密码")
-            .w_fill();
-        if self.manual {
-            let mut pop = profile.pop;
-            if self.origin == Origin::New
-                && ui.segmented(&mut pop).small().children(|s| {
-                    s.item(false, "IMAP");
-                    s.item(true, "POP3");
-                })
-            {
-                self.set_protocol(pop);
-            }
-            let profile = &mut self.profile;
-            server(
-                ui,
-                if profile.pop { "POP3" } else { "IMAP" },
-                &mut profile.incoming,
-                &mut self.ports[0],
-            );
-            server(ui, "SMTP", &mut profile.outgoing, &mut self.ports[1]);
-        } else {
-            ui.text("请先在邮箱网页端开启 IMAP 和 SMTP 服务，再生成授权码或应用专用密码。")
-                .muted();
-            if ui.button("手动配置").ghost().clicked() {
-                self.manual = true;
-            }
-        }
-        let profile = &mut self.profile;
-        ui.checkbox(&mut self.remember, "保存到 Windows 凭据管理器");
-        if !self.remember {
-            ui.text("仅本次使用，下次启动需要重新输入。")
-                .muted()
-                .text_sm();
-        }
         rule(ui);
         ui.text(crate::zh::NETWORK_PROXY).font_semibold();
         self.proxy.show(ui);
@@ -855,6 +918,7 @@ impl Wizard {
                                             outcome = Some(Outcome::Close);
                                         } else {
                                             self.stage = Stage::Welcome;
+                                            self.passwords = vault::Passwords::default();
                                             self.error = None;
                                             self.enterprise = false;
                                         }
@@ -933,13 +997,13 @@ impl Wizard {
                                             self.profile.size = send.ok().flatten();
                                             match self.profile.save(
                                                 store,
-                                                &self.password,
-                                                self.remember && !session,
+                                                (self.remember && !session)
+                                                    .then_some(&self.passwords),
                                             ) {
                                                 Ok(()) => {
                                                     outcome = Some(Outcome::Ready(
                                                         self.profile.id.clone(),
-                                                        self.password.clone(),
+                                                        self.passwords.clone(),
                                                     ))
                                                 }
                                                 Err(e) => self.error = Some(e),
@@ -986,7 +1050,7 @@ mod tests {
         account.incoming.starttls = true;
         account.outgoing = Endpoint::new("mail.example.org", 587, "mail");
         account.outgoing.starttls = true;
-        account.save(&store, "", false).unwrap();
+        account.save(&store, None).unwrap();
         let (incoming, server) = crate::account::loopback::serve_pop(1, 1);
         let mut online = account.clone();
         online.incoming = incoming;
@@ -1019,7 +1083,7 @@ mod tests {
         assert_eq!(wizard.ports[0], "993");
         assert!(!wizard.profile.incoming.starttls);
         assert!(wizard.profile.outgoing == account.outgoing);
-        wizard.profile.save(&store, "", false).unwrap();
+        wizard.profile.save(&store, None).unwrap();
         drop(store);
 
         let store = Store::open(dir.path()).unwrap();

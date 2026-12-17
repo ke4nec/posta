@@ -170,7 +170,7 @@ mod tests {
         account.id = address.into();
         account.signature = "private body".into();
         account.paused = true;
-        account.save(&db, "", false).unwrap();
+        account.save(&db, None).unwrap();
         record(root, &account.id, Phase::RcptTo, Error::Rejected, Some(550));
         let path = root.join("cache").join(LOGS[0]);
         let logged = fs::read_to_string(&path).unwrap();

@@ -474,13 +474,18 @@ pub(crate) fn probe_imap() -> (Endpoint, thread::JoinHandle<()>) {
         let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
         stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
         imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
-        imap_reply(&mut stream, "LOGIN ", "");
+        let (tag, login) = imap_request(&mut stream, "LOGIN ");
+        assert!(login.ends_with("\"synthetic\"") || login.ends_with(" synthetic"));
+        write!(stream.get_mut(), "{tag} OK done\r\n").unwrap();
         imap_reply(&mut stream, "LOGOUT", "* BYE bye\r\n");
     });
     (endpoint, worker)
 }
 
-pub(crate) fn probe_smtp(success: bool) -> (Endpoint, thread::JoinHandle<()>) {
+pub(crate) fn probe_smtp(
+    success: bool,
+    expected: &'static str,
+) -> (Endpoint, thread::JoinHandle<()>) {
     let (endpoint, server, acceptor) = fixture("localhost", false);
     let worker = thread::spawn(move || {
         let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
@@ -490,11 +495,18 @@ pub(crate) fn probe_smtp(success: bool) -> (Endpoint, thread::JoinHandle<()>) {
             "EHLO ",
             "250-local\r\n250-SIZE 900000\r\n250 AUTH PLAIN\r\n",
         );
+        let mut auth = String::new();
+        stream.read_line(&mut auth).unwrap();
+        let token = STANDARD.encode(format!("\0me@example.org\0{expected}"));
+        assert!(auth.trim_end() == format!("AUTH PLAIN {token}"));
         if success {
-            command(&mut stream, "AUTH PLAIN ", "235 ready\r\n");
+            stream.get_mut().write_all(b"235 ready\r\n").unwrap();
             command(&mut stream, "QUIT", "221 bye\r\n");
         } else {
-            command(&mut stream, "AUTH PLAIN ", "535 authentication failed\r\n");
+            stream
+                .get_mut()
+                .write_all(b"535 authentication failed\r\n")
+                .unwrap();
         }
     });
     (endpoint, worker)
@@ -550,7 +562,7 @@ fn imap_first_fifty_and_interrupted_incremental_sync_count_each_arrival_once() {
     let (endpoint, worker) = serve_inbox(157, true, false);
     profile.incoming = endpoint;
     let start = std::time::Instant::now();
-    profile.save(&db, "test", false).unwrap();
+    profile.save(&db, None).unwrap();
     let mut sizes = Vec::new();
     db.sync(&profile, "test", |progress| {
         assert_eq!(progress.folder, "收件箱");

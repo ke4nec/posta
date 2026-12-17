@@ -351,7 +351,7 @@ impl Posta {
                 |id| {
                     live.workers
                         .get(id)
-                        .and_then(|worker| worker.secret.clone())
+                        .and_then(|worker| worker.passwords.as_ref().map(|p| p.incoming.clone()))
                 },
             );
             inbox.library.files_open = ui.is_dialog_open("contact-files");

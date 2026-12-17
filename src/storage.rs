@@ -382,10 +382,10 @@ mod tests {
         let mut db = Store::open(root.path()).unwrap();
         let mut a = Account::preset("first@example.org");
         a.id = "a".into();
-        a.save(&db, "synthetic", false).unwrap();
+        a.save(&db, None).unwrap();
         let mut b = Account::preset("second@example.org");
         b.id = "b".into();
-        b.save(&db, "synthetic", false).unwrap();
+        b.save(&db, None).unwrap();
         db.0.execute_batch("INSERT INTO folders VALUES('a','INBOX',1),('b','INBOX',0);
         INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
         VALUES('a','INBOX',1,1,1,'','','a','',0,1,0,X'6162'),('b','INBOX',0,1,1,'','','b','',0,1,0,X'6364');").unwrap();
