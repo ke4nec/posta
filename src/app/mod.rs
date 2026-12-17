@@ -379,10 +379,14 @@ impl Posta {
 
     fn mail_shortcuts_enabled(&self, ui: &Ui<'_>) -> bool {
         ui.input().preedit.is_empty()
+            && self.sender_picker.is_none()
             && !self.search_editing
             && !self.reader.editing_find()
             && self.editor.as_ref().is_none_or(|editor| editor.collapsed)
-            && self.live.as_ref().is_none_or(|l| !l.actions.editing_folder)
+            && self
+                .live
+                .as_ref()
+                .is_none_or(|live| live.exit.is_none() && !live.actions.editing_folder)
             && !ui.is_dialog_open("remove-account")
             && !MAIL_PANELS.iter().any(|name| ui.is_dialog_open(*name))
             && !self

@@ -1171,7 +1171,7 @@ impl Posta {
                     .iter()
                     .any(|(id, name)| id == &record.account && name == &record.folder),
             });
-        let mut command = ui.column().fill().children(|ui| {
+        let (mut command, area) = ui.column().fill().children(|ui| {
             if mail.missing.is_some()
                 && let Some(error) = self.live.as_ref().and_then(|live| live.body_error)
             {
@@ -1201,6 +1201,7 @@ impl Posta {
             };
         }
         if self.mail_shortcuts_enabled(ui) {
+            Reader::page(ui, &area);
             if ui.shortcut_pressed(cpui::Shortcut::command('r').shift()) {
                 command = Some(Command::ReplyAll);
             } else if ui.shortcut_pressed(cpui::Shortcut::command('r')) {

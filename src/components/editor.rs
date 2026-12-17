@@ -239,6 +239,8 @@ impl Editor {
         draft.content.body = format!("\n\n> {}", mail.plain.replace('\n', "\n> "));
         Self {
             draft,
+            restore: reply,
+            selection: reply.then_some(0..0),
             ..Self::default()
         }
     }
@@ -424,6 +426,10 @@ impl Editor {
             .contains(&cpui::Shortcut::command(Key::Enter));
         let enter = self.editing && (composing || command_enter) && ui.take_key(Key::Enter);
         let send_key = active && command_enter && enter;
+        if self.editing && composing {
+            // CPUI normally blurs a text field on Escape. The IME owns it while composing.
+            ui.take_key(Key::Escape);
+        }
         self.editing = false;
         if !composing
             && !self.collapsed

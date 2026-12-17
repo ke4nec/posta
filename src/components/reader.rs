@@ -8,7 +8,7 @@ use crate::{
     },
     zh,
 };
-use cpui::{IconName, Ui};
+use cpui::{IconName, Key, Response, Ui};
 use url::Url;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -322,6 +322,21 @@ impl Reader {
         }
     }
 
+    pub fn page(ui: &mut Ui<'_>, area: &Response) {
+        let direction = if ui.key_pressed(Key::PageDown) {
+            1.
+        } else if ui.key_pressed(Key::PageUp) {
+            -1.
+        } else {
+            return;
+        };
+        if let Some(metrics) = ui.scroll_metrics(area) {
+            // Leave a few lines in view so the reader can resume mid-paragraph.
+            let step = metrics.viewport * 0.9;
+            ui.set_scroll_offset(area, metrics.offset + direction * step);
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
@@ -330,7 +345,7 @@ impl Reader {
         origin: Option<(Option<usize>, usize, &str)>,
         narrow: bool,
         actions: Option<MailActions<'_>>,
-    ) -> Option<Command> {
+    ) -> (Option<Command>, Response) {
         self.remote.update(ui);
         let mut command = None;
         let scale = 1.0 + self.zoom as f32 / 10.0;
@@ -482,13 +497,14 @@ impl Reader {
         let content_width = (width - 2. * pad).clamp(200., 620.);
         let sender_width = content_width - 38. - 11.;
         let address_below = tight || mail.address.chars().count() > 32;
-        ui.scroll()
+        let (_, area) = ui
+            .scroll()
             .fill()
             .px(pad)
             .pt(8)
             .pb(28)
             .items_center()
-            .children(|ui| {
+            .children_with_response(|ui| {
                 ui.column().w_fill().max_w(620).children(|ui| {
                     let restoring = actions.is_some_and(|a| a.record.restoring);
                     let folder_notice = if self.junk {
@@ -852,6 +868,6 @@ impl Reader {
                     }
                 });
             });
-        command
+        (command, area)
     }
 }

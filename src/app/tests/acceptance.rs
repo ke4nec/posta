@@ -489,6 +489,143 @@ fn mixed_mailbox_copies() -> (tempfile::TempDir, Store) {
     (dir, db)
 }
 
+fn tab_to(h: &mut Harness<Posta>, role: Role, name: &str) {
+    let start = h.focused().map(|e| e.id);
+    for _ in 0..64 {
+        h.key(Key::Tab);
+        h.settle();
+        if let Some(element) = h.focused() {
+            if element.node.role() == role && element.name().is_some_and(|n| n.contains(name)) {
+                return;
+            }
+            if Some(element.id) == start {
+                break;
+            }
+        }
+    }
+    panic!("Tab could not reach {name}");
+}
+
+#[test]
+fn keyboard_search_pages_to_attachment_and_replies_above_quote() {
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute(
+        "UPDATE messages SET body=?1,subject='周六的骑行路线',attachment=1,unread=0 WHERE key=2",
+        [include_bytes!("../../../assets/mail/ride.eml").as_slice()],
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let inbox = live.inbox().unwrap();
+    let mut h = Harness::with(
+        Setup::new()
+            .size(480, 600)
+            .scale(2.)
+            .fonts(options().fonts)
+            .theme(Palette::theme(true)),
+        Posta {
+            live: Some(live),
+            inbox: Some(inbox),
+            ..Posta::default()
+        },
+    );
+    h.ctx.set_locale(cpui::Locale::zh_cn());
+    h.settle();
+    h.shortcut(Shortcut::command('k'));
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some(zh::SEARCH));
+    h.compose("qi xing");
+    h.type_text("骑行");
+    h.settle();
+    tab_to(&mut h, Role::ListBoxOption, "骑行路线");
+    h.key(Key::Enter);
+    h.settle();
+    wait_until(&mut h, |app| {
+        let live = app.live.as_ref().unwrap();
+        live.loaded == Some(2) && live.body.is_some()
+    });
+
+    h.shortcut(Shortcut::command('f'));
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some(zh::FIND));
+    let header = h.get(Role::Button, zh::DETAILS).rect();
+    h.key(Key::PageDown);
+    h.settle();
+    assert_eq!(h.get(Role::Button, zh::DETAILS).rect(), header);
+    h.type_text("东门");
+    h.settle();
+    assert!(h.find(Role::Label, "1 / 1").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::TextInput, zh::FIND).is_none());
+
+    h.key(Key::PageUp);
+    h.settle();
+    let before = h.get(Role::Button, zh::SAVE).rect();
+    h.compose("pin");
+    h.key(Key::PageDown);
+    h.settle();
+    assert_eq!(h.get(Role::Button, zh::SAVE).rect(), before);
+    h.compose("");
+    assert!(
+        before.y > 600.,
+        "expected attachment below fold: {before:?}"
+    );
+    h.key(Key::PageDown);
+    h.settle();
+    h.key(Key::PageUp);
+    h.settle();
+    let after = h.get(Role::Button, zh::SAVE).rect();
+    assert!((before.y - after.y).abs() < 1., "{before:?} {after:?}");
+    h.key(Key::PageDown);
+    h.settle();
+    let attachment = h.get(Role::Button, zh::SAVE).rect();
+    assert!(
+        attachment.y >= 0. && attachment.y + attachment.h <= 600.,
+        "{attachment:?}"
+    );
+    tab_to(&mut h, Role::Button, zh::SAVE);
+
+    let output = tempfile::tempdir().unwrap();
+    let (dialog, _) = h.key(Key::Enter).file_dialog.expect("save attachment");
+    h.ctx.input.file_dialog = Some((dialog, vec![output.path().to_owned()]));
+    wait_until(&mut h, |app| !app.transfers.busy());
+    let pdf = std::fs::read(output.path().join("环湖骑行路线.pdf")).unwrap();
+    let mail = h.app.live.as_ref().unwrap().body.as_ref().unwrap();
+    assert_eq!(pdf.as_slice(), mail.attachments[0].data.as_ref());
+
+    h.shortcut(Shortcut::command('r'));
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some(zh::BODY));
+    h.compose("zhou liu");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!h.app.editor.as_ref().unwrap().collapsed);
+    assert_eq!(
+        h.focused().unwrap().name(),
+        Some(zh::BODY),
+        "lost body on Escape"
+    );
+    h.compose("zhou liu");
+    h.shortcut(Shortcut::command(Key::Enter));
+    h.settle();
+    assert!(h.find(Role::Button, "确认发送").is_none());
+    assert_eq!(
+        h.focused().unwrap().name(),
+        Some(zh::BODY),
+        "lost body on Ctrl+Enter"
+    );
+    h.type_text("周六 8:30 见 🚲");
+    h.settle();
+    h.shortcut(Shortcut::command('s'));
+    h.settle();
+    let editor = h.app.editor.as_ref().unwrap();
+    assert_eq!(editor.to, "linxia@ride.example");
+    let draft = db.draft(&editor.draft.id).unwrap();
+    assert_eq!(draft.content.account, "home");
+    assert!(draft.content.body.starts_with("周六 8:30 见 🚲\n\n> "));
+    assert!(db.entries().unwrap().iter().all(|e| e.draft.is_some()));
+}
+
 #[test]
 fn undo_trash_only_cancels_the_last_accepted_batch() {
     let (dir, db) = mixed_mailbox_copies();
