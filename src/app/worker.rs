@@ -117,6 +117,10 @@ impl Worker {
         }
     }
 
+    pub(super) fn sync_failed(&self) -> bool {
+        self.failures > 0 || self.passwords.is_none()
+    }
+
     pub fn busy(&self) -> bool {
         self.sending.is_some()
             || self.copying.is_some()
@@ -454,6 +458,80 @@ mod tests {
         })
         .unwrap();
         notices
+    }
+
+    #[test]
+    fn tray_tracks_mail_and_sync_failures_without_rendering_an_inbox_frame() {
+        use crate::{app::Posta, components::tray::SyncMode};
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        let mut account = Account::preset("local@example.org");
+        account.interval = u32::MAX;
+        account.save(&db, None).unwrap();
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        live.workers.get_mut(&account.id).unwrap().passwords = Some("test".into());
+        let mut app = Posta {
+            inbox: Some(live.inbox().unwrap()),
+            live: Some(live),
+            ..Default::default()
+        };
+        let wake = cpui::Waker::new(|| {});
+        deliver_header(app.live.as_mut().unwrap(), &account, 9, 1);
+        let start = std::time::Instant::now();
+        while app.inbox.as_ref().unwrap().unread == [0] {
+            app.poll_inbox(wake.clone());
+            assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(app.inbox.as_ref().unwrap().unread, [1]);
+        let live = app.live.as_mut().unwrap();
+        sync_event(live, &account, Event::Failed(Error::Network));
+        notifications(live, now(), false);
+        assert_eq!(live.tray_status().failed, 1);
+        live.set_paused(true).unwrap();
+        assert!(live.tray_status().sync == SyncMode::Paused);
+        assert_eq!(live.tray_status().failed, 0);
+        live.set_paused(false).unwrap();
+        sync_event(live, &account, Event::Complete);
+        notifications(live, now(), false);
+        assert!(live.tray_status().sync == SyncMode::Running);
+        assert_eq!(live.tray_status().failed, 0);
+    }
+
+    #[test]
+    fn tray_pause_commits_all_accounts_or_keeps_the_previous_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        for address in ["first@example.org", "second@example.org"] {
+            let mut account = Account::preset(address);
+            account.save(&db, None).unwrap();
+        }
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        let second = &mut live.accounts[1];
+        second.paused = true;
+        second.update(&db).unwrap();
+        live.set_paused(true).unwrap();
+        assert!(live.accounts.iter().all(|a| a.paused));
+        assert!(Account::load(&db).unwrap().iter().all(|a| a.paused));
+
+        live.store
+            .0
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_second BEFORE UPDATE ON profiles
+             WHEN OLD.rowid = (SELECT max(rowid) FROM profiles)
+             BEGIN SELECT RAISE(ABORT,'stop'); END;",
+            )
+            .unwrap();
+        assert!(live.set_paused(false).is_err());
+        assert!(live.accounts.iter().all(|a| a.paused));
+        assert!(Account::load(&db).unwrap().iter().all(|a| a.paused));
+        live.store
+            .0
+            .execute_batch("DROP TRIGGER fail_second")
+            .unwrap();
+        live.set_paused(false).unwrap();
+        assert!(live.accounts.iter().all(|a| !a.paused));
+        assert!(Account::load(&db).unwrap().iter().all(|a| !a.paused));
     }
 
     #[test]

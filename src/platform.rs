@@ -27,9 +27,9 @@ pub fn clipboard_files() -> Vec<std::path::PathBuf> {
 pub mod transport;
 pub mod uninstall;
 pub mod vault;
-use crate::zh;
+use crate::{components::tray::TrayStatus, zh};
 use cpui::{AppControl, Bitmap, Waker, Window};
-use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
+use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent};
 use cpui_notify::{Notification, Notifications};
 use std::ffi::OsString;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
@@ -124,7 +124,7 @@ pub enum Activation {
     Inbox,
     Reminder(String),
     Sync,
-    Pause,
+    Pause(bool),
     Quit,
     Account(String),
 }
@@ -227,6 +227,7 @@ fn show_setup_notice() {
 pub struct Desktop {
     instance: SingleInstance,
     tray: Option<Tray>,
+    tray_status: TrayStatus,
     notifications: Option<Notifications>,
     initial: Vec<Activation>,
     _session: OwnedHandle,
@@ -245,21 +246,16 @@ impl Desktop {
             Acquired::Forwarded => return Ok(None),
         };
         let tray = Tray::new(ID, &logo()).ok();
+        let tray_status = TrayStatus::default();
         if let Some(t) = &tray {
-            t.set_tooltip(zh::APP);
-            t.set_menu(
-                &TrayMenu::new()
-                    .item(TrayItem::new("open", zh::OPEN))
-                    .item(TrayItem::new("compose", "写邮件"))
-                    .item(TrayItem::new("sync", "立即同步"))
-                    .item(TrayItem::new("pause", "暂停或恢复同步"))
-                    .item(TrayItem::new("quit", zh::QUIT)),
-            );
+            t.set_tooltip(&tray_status.tooltip());
+            t.set_menu(&tray_status.menu());
         }
         Ok(Some(Self {
             instance,
             _session: session,
             tray,
+            tray_status,
             notifications: None,
             initial: std::env::args_os().skip(1).filter_map(activation).collect(),
         }))
@@ -292,10 +288,26 @@ impl Desktop {
             n.remove(key);
         }
     }
-    pub fn status(&self, unread: usize, due: usize) {
-        if let Some(tray) = &self.tray {
-            tray.set_tooltip(&format!("Posta · {unread} 封未读 · {due} 项到期"));
+    pub fn status(&mut self, next: TrayStatus) {
+        let Some(tray) = &self.tray else { return };
+        let previous = self.tray_status;
+        if next == previous {
+            return;
         }
+        if next.unread != previous.unread || next.sync != previous.sync {
+            tray.set_menu(&next.menu());
+        }
+        let badge = next.badge();
+        if badge != previous.badge() {
+            let icon = logo();
+            let icon = match badge {
+                Some(mark) => mark.draw(&icon),
+                None => icon,
+            };
+            tray.set_icon(&icon);
+        }
+        tray.set_tooltip(&next.tooltip());
+        self.tray_status = next;
     }
 
     pub fn has_tray(&self) -> bool {
@@ -329,7 +341,10 @@ impl Desktop {
                         focus = true;
                     }
                     TrayEvent::Menu(key) if key == "sync" => events.push(Activation::Sync),
-                    TrayEvent::Menu(key) if key == "pause" => events.push(Activation::Pause),
+                    TrayEvent::Menu(key) if key == "pause" => events.push(Activation::Pause(true)),
+                    TrayEvent::Menu(key) if key == "resume" => {
+                        events.push(Activation::Pause(false))
+                    }
                     TrayEvent::Menu(key) if key == "compose" => {
                         focus = true;
                         events.push(Activation::NewMessage);

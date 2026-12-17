@@ -498,16 +498,13 @@ impl App for Posta {
                             l.refresh();
                         }
                     }
-                    Activation::Pause => {
-                        if let Some(l) = &mut self.live {
-                            let paused = l.accounts.iter().any(|p| !p.paused);
-                            for p in &mut l.accounts {
-                                p.paused = paused;
-                                if let Err(e) = p.update(&l.store) {
-                                    self.message = Some(e.message());
-                                }
-                            }
-                            l.refresh();
+                    Activation::Pause(paused) => {
+                        if let Some(live) = &mut self.live
+                            && let Err(error) = live.set_paused(paused)
+                        {
+                            self.message = Some(error.message());
+                            app.show_window(Window::MAIN);
+                            app.focus_window(Window::MAIN);
                         }
                     }
                     Activation::Quit => {

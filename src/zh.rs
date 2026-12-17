@@ -7,12 +7,28 @@ pub const UNTITLED: &str = "无主题";
 pub const APP: &str = "Posta";
 pub const SETUP_BUSY: &str = "正在安装或卸载 Posta，请在操作完成后重新打开。";
 pub const OPEN: &str = "打开 Posta";
-pub const QUIT: &str = "退出 Posta";
 pub const HIDE: &str = "最小化到托盘";
 pub const NOTICE: &str = "发送测试通知";
 pub const NOTIFIED: &str = "点击通知返回收件箱";
 pub const NOTIFY_FAILED: &str = "系统通知不可用";
 pub const TRAY_FAILED: &str = "托盘不可用";
+pub const TRAY_SYNC: &str = "立即同步";
+pub const TRAY_PAUSE: &str = "暂停同步";
+pub const TRAY_RESUME: &str = "恢复同步";
+pub const TRAY_QUIT: &str = "彻底退出";
+
+pub fn tray_summary(unread: usize) -> String {
+    format!("{APP} · {unread} 封未读")
+}
+
+pub fn tray_tooltip(unread: usize, due: usize, failed: usize) -> String {
+    let mut tip = format!("{} · {due} 项到期", tray_summary(unread));
+    if failed != 0 {
+        tip.push_str(&format!(" · {failed} 个账户同步异常"));
+    }
+    tip
+}
+
 pub const BAD_LINK: &str = "无法打开链接";
 pub const OPEN_LINK: &str = "打开链接";
 pub const CANCEL: &str = "取消";

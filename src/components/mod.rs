@@ -16,6 +16,7 @@ pub mod row;
 pub mod send_buffer;
 mod space;
 pub mod transfer;
+pub mod tray;
 pub mod wizard;
 
 use crate::platform;

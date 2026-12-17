@@ -310,19 +310,25 @@ impl Posta {
         }
         self.last_tick = stamp;
         if !app.is_window_visible(Window::MAIN) || app.is_window_minimized(Window::MAIN) {
-            live.reload = live.poll(app.waker(), self.desktop.as_mut(), self.settings.notify)?;
+            self.poll_inbox(app.waker());
         }
+        let Some(live) = &mut self.live else {
+            return Ok(());
+        };
         let due = live.store.claim_reminders(stamp)?;
         self.center
             .refresh_due(&live.store, stamp, self.desktop.as_ref())?;
         if let Some(desktop) = &mut self.desktop {
-            desktop.status(
-                self.inbox
+            desktop.status(crate::components::tray::TrayStatus {
+                unread: self
+                    .inbox
                     .as_ref()
                     .map(|v| v.unread.iter().sum())
                     .unwrap_or_default(),
-                self.center.due.len(),
-            );
+                due: self.center.due.len(),
+                contrast: self.visuals.contrast,
+                ..live.tray_status()
+            });
             if !due.is_empty() && self.settings.notify && self.settings.due_notify {
                 let first = &due[0];
                 let account = live.accounts.iter().find(|a| a.id == first.account);

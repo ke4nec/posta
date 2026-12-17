@@ -174,6 +174,46 @@ impl Live {
         self.next_check = 0;
     }
 
+    pub(super) fn tray_status(&self) -> crate::components::tray::TrayStatus {
+        use crate::components::tray::{SyncMode, TrayStatus};
+
+        let mut status = TrayStatus::default();
+        for account in &self.accounts {
+            if !account.paused {
+                status.sync = SyncMode::Running;
+                if self
+                    .workers
+                    .get(&account.id)
+                    .is_some_and(Worker::sync_failed)
+                {
+                    status.failed += 1;
+                }
+            } else if status.sync == SyncMode::NoAccounts {
+                status.sync = SyncMode::Paused;
+            }
+        }
+        status
+    }
+
+    pub(super) fn set_paused(&mut self, paused: bool) -> Result<()> {
+        let tx = self.store.0.unchecked_transaction()?;
+        for profile in self.accounts.iter().filter(|p| p.paused != paused) {
+            let mut changed = profile.clone();
+            changed.paused = paused;
+            changed.update(&self.store)?;
+        }
+        tx.commit()?;
+        for profile in &mut self.accounts {
+            if profile.paused != paused {
+                profile.paused = paused;
+                if let Some(worker) = self.workers.get_mut(&profile.id) {
+                    worker.refresh();
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn refresh(&mut self) {
         for worker in self.workers.values_mut() {
             worker.refresh();
@@ -363,45 +403,14 @@ impl Posta {
         }
     }
 
-    pub(super) fn live_frame(&mut self, ui: &mut Ui<'_>) -> bool {
-        let Some(live) = &mut self.live else {
-            return false;
+    pub(super) fn poll_inbox(&mut self, waker: cpui::Waker) {
+        let (Some(live), Some(inbox)) = (&mut self.live, &mut self.inbox) else {
+            return;
         };
-        if let Some(wizard) = &mut live.wizard
-            && self.local.is_none()
-            && self.loading.is_none()
-        {
-            match wizard.show(ui, &self.art, &live.store, &live.accounts) {
-                Some(Outcome::Close) => live.wizard = None,
-                Some(Outcome::Ready(id, passwords)) => match Account::load(&live.store) {
-                    Ok(accounts) => {
-                        live.discard_snapshot();
-                        live.accounts = accounts;
-                        if let Some(account) = live.accounts.iter().find(|p| p.id == id) {
-                            let mut worker = Worker::new(account);
-                            worker.passwords = Some(passwords);
-                            worker.refresh();
-                            live.workers.insert(id, worker);
-                        }
-                        live.wizard = None;
-                        live.next_check = 0;
-                        live.loaded = None;
-                        if let Ok(index) = live.inbox() {
-                            self.inbox = Some(index);
-                        }
-                    }
-                    Err(e) => self.message = Some(e.message()),
-                },
-                None => {}
-            }
-            return true;
-        }
-        let inbox = self.inbox.as_mut().unwrap();
-        ui.request_repaint_after(Duration::from_millis(450));
         let check_date = now() >= live.next_check;
         let update = live
-            .poll(ui.waker(), self.desktop.as_mut(), self.settings.notify)
-            .and_then(|local| live.next_inbox(local, ui.waker()));
+            .poll(waker.clone(), self.desktop.as_mut(), self.settings.notify)
+            .and_then(|local| live.next_inbox(local, waker));
         match update {
             Ok(Some(mut next)) => {
                 let key = inbox.key();
@@ -483,6 +492,46 @@ impl Posta {
             Ok(None) => {}
             Err(e) => self.message = Some(e.message()),
         }
+    }
+
+    pub(super) fn live_frame(&mut self, ui: &mut Ui<'_>) -> bool {
+        let Some(live) = &mut self.live else {
+            return false;
+        };
+        if let Some(wizard) = &mut live.wizard
+            && self.local.is_none()
+            && self.loading.is_none()
+        {
+            match wizard.show(ui, &self.art, &live.store, &live.accounts) {
+                Some(Outcome::Close) => live.wizard = None,
+                Some(Outcome::Ready(id, passwords)) => match Account::load(&live.store) {
+                    Ok(accounts) => {
+                        live.discard_snapshot();
+                        live.accounts = accounts;
+                        if let Some(account) = live.accounts.iter().find(|p| p.id == id) {
+                            let mut worker = Worker::new(account);
+                            worker.passwords = Some(passwords);
+                            worker.refresh();
+                            live.workers.insert(id, worker);
+                        }
+                        live.wizard = None;
+                        live.next_check = 0;
+                        live.loaded = None;
+                        if let Ok(index) = live.inbox() {
+                            self.inbox = Some(index);
+                        }
+                    }
+                    Err(e) => self.message = Some(e.message()),
+                },
+                None => {}
+            }
+            return true;
+        }
+        ui.request_repaint_after(Duration::from_millis(450));
+        self.poll_inbox(ui.waker());
+        let (Some(live), Some(inbox)) = (&mut self.live, &self.inbox) else {
+            return false;
+        };
         if !self.preferences.open
             && self.local.is_none()
             && live.queue.is_none()
