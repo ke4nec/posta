@@ -11,12 +11,20 @@ use crate::{
 use cpui::{IconName, Ui};
 use url::Url;
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum FindOrigin {
+    Search,
+    List,
+    Toolbar,
+}
+
 #[derive(Default)]
 pub struct Reader {
     details: bool,
     raw: bool,
     find_visible: bool,
     focus_find: bool,
+    find_origin: Option<FindOrigin>,
     find_editing: bool,
     query: String,
     hit: usize,
@@ -199,7 +207,16 @@ impl Reader {
         self.find_visible && self.find_editing
     }
 
-    pub fn find(&mut self) {
+    pub fn restore_after_find(&mut self, origin: FindOrigin) -> bool {
+        if self.find_visible || self.find_origin != Some(origin) {
+            return false;
+        }
+        self.find_origin = None;
+        true
+    }
+
+    pub fn find(&mut self, origin: FindOrigin) {
+        self.find_origin.get_or_insert(origin);
         self.focus_find = true;
         self.find_visible = true;
         self.jump_to_hit = true;
@@ -256,12 +273,17 @@ impl Reader {
                 ))
                 .text_sm()
                 .muted();
-                if action(ui, IconName::ChevronUp, zh::PREVIOUS) && count > 0 {
-                    self.hit = (self.hit + count - 1) % count;
-                    self.jump_to_hit = true;
-                }
-                if (action(ui, IconName::ChevronDown, zh::NEXT) || input.submitted()) && count > 0 {
-                    self.hit = (self.hit + 1) % count;
+                let submitted = input.submitted() && ui.input().preedit.is_empty();
+                let previous = action(ui, IconName::ChevronUp, zh::PREVIOUS)
+                    || (submitted && ui.input().shift);
+                let next =
+                    action(ui, IconName::ChevronDown, zh::NEXT) || (submitted && !ui.input().shift);
+                if count > 0 && (previous || next) {
+                    self.hit = if previous {
+                        (self.hit + count - 1) % count
+                    } else {
+                        (self.hit + 1) % count
+                    };
                     self.jump_to_hit = true;
                 }
                 if action(ui, IconName::Close, zh::CLOSE) {
@@ -374,6 +396,11 @@ impl Reader {
                     .icon_only()
                     .tooltip(zh::MORE)
                     .response();
+                if self.restore_after_find(FindOrigin::Toolbar)
+                    || (narrow && self.restore_after_find(FindOrigin::List))
+                {
+                    ui.focus(&more);
+                }
                 ui.dropdown_menu(&more).children(|ui| {
                     if tight && ui.menu_item("全部回复").clicked() {
                         command = Some(Command::ReplyAll);
@@ -392,7 +419,7 @@ impl Reader {
                         self.set_plain(!self.plain);
                     }
                     if ui.menu_item(zh::FIND).clicked() {
-                        self.find();
+                        self.find(FindOrigin::Toolbar);
                     }
                     if mail.missing.is_none() && ui.menu_item(zh::RAW).clicked() {
                         self.raw = !self.raw;

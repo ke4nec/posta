@@ -18,7 +18,7 @@ use crate::{
     components::{
         Artwork, Palette,
         editor::{Editor, SenderChoice, SenderPicker},
-        reader::Reader,
+        reader::{FindOrigin, Reader},
     },
     mail::{self, Letter},
     platform::{self, Activation, Desktop},
@@ -191,13 +191,17 @@ impl Posta {
         });
     }
 
-    fn back_to_list(&mut self) {
-        if self.reading
-            && let Some(inbox) = &self.inbox
-        {
+    fn focus_selected_row(&mut self) {
+        if let Some(inbox) = &self.inbox {
             self.focus_row = inbox
                 .selected
                 .and_then(|id| inbox.visible.iter().position(|&row| row == id));
+        }
+    }
+
+    fn back_to_list(&mut self) {
+        if self.reading {
+            self.focus_selected_row();
         }
         self.back();
     }
@@ -386,7 +390,13 @@ impl Posta {
                                 && live.loaded == self.inbox.as_ref().and_then(Inbox::key)
                         })))
             {
-                self.reader.find();
+                self.reader.find(if self.search_editing {
+                    FindOrigin::Search
+                } else if self.local.is_none() && ui.window_size().0 >= 760. {
+                    FindOrigin::List
+                } else {
+                    FindOrigin::Toolbar
+                });
             } else {
                 self.focus_search = true;
             }
@@ -403,6 +413,12 @@ impl Posta {
             } else {
                 self.back();
             }
+        }
+        if self.reader.restore_after_find(FindOrigin::Search) {
+            self.focus_search = true;
+        }
+        if ui.window_size().0 >= 760. && self.reader.restore_after_find(FindOrigin::List) {
+            self.focus_selected_row();
         }
         if ui.key_pressed(Key::F5) && self.inbox.is_some() {
             self.toggle_sync(ui);

@@ -422,6 +422,86 @@ fn header_details_close_before_leaving_the_message() {
 }
 
 #[test]
+fn reader_find_tracks_keyboard_direction_composition_and_focus() {
+    let mut h = window(1280);
+    h.settle();
+    h.click_at((355., 266.));
+    h.settle();
+    let selected = h.app.inbox.as_ref().unwrap().selected.unwrap();
+    let inbox = h.app.inbox.as_mut().unwrap();
+    let sample = inbox.headers[selected].sample;
+    inbox.samples[sample] = mail::parse(
+        b"From: a@example.org\r\nSubject: hi\r\n\r\nmatch one\r\nmatch two\r\nmatch three",
+    )
+    .unwrap();
+    h.shortcut(Shortcut::command('f'));
+    h.settle();
+    h.type_text("match");
+    h.settle();
+    assert!(h.find(Role::Label, "1 / 3").is_some());
+    h.shortcut(Shortcut::new(Key::Enter).shift());
+    h.settle();
+    assert!(
+        h.find(Role::Label, "3 / 3").is_some(),
+        "Shift+Enter should wrap to the last match"
+    );
+    capture(&h, "find-previous");
+    h.key(Key::Enter);
+    h.settle();
+    assert!(
+        h.find(Role::Label, "1 / 3").is_some(),
+        "Enter should wrap to the first match"
+    );
+    h.compose("pin");
+    h.key(Key::Enter);
+    h.settle();
+    assert!(
+        h.find(Role::Label, "1 / 3").is_some(),
+        "the IME owns Enter during composition"
+    );
+    h.compose("");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::TextInput, zh::FIND).is_none());
+    h.key(Key::Down);
+    h.settle();
+    assert_eq!(
+        h.app.inbox.as_ref().unwrap().selected,
+        Some(selected + 1),
+        "Escape should restore focus to the list"
+    );
+
+    h.click(Role::TextInput, zh::SEARCH);
+    h.type_text("骑行");
+    h.settle();
+    h.shortcut(Shortcut::command('f'));
+    h.settle();
+    assert!(h.find(Role::TextInput, zh::FIND).is_some());
+    h.shortcut(Shortcut::command('f'));
+    h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.search_editing);
+    assert_eq!(h.app.inbox.as_ref().unwrap().query, "骑行");
+
+    h.resize(480, 800);
+    h.app.reading = true;
+    h.settle();
+    h.click(Role::Button, zh::MORE);
+    h.settle();
+    h.click(Role::MenuItem, zh::FIND);
+    h.settle();
+    assert!(h.find(Role::TextInput, zh::FIND).is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.reading);
+    assert!(h.find(Role::TextInput, zh::FIND).is_none());
+    h.key(Key::Enter);
+    h.settle();
+    assert!(h.find(Role::MenuItem, zh::FIND).is_some());
+}
+
+#[test]
 fn find_tracks_the_visible_alternative_and_clears_when_switching() {
     let raw=b"From: a@example.org\r\nSubject: hi\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nplain\r\n--x\r\nContent-Type: text/html\r\n\r\n<p>unique <b>unique</b></p>\r\n--x--\r\n";
     let mut h = window(1280);
