@@ -13,14 +13,22 @@ impl Posta {
         if self.preferences.update() {
             live.reload = true;
         }
-        let (id, usage) = match self.preferences.show(
+        let compact = self.settings.compact;
+        let prefer_plain = self.settings.prefer_plain;
+        let result = self.preferences.show(
             ui,
             &mut self.settings,
             &mut live.accounts,
             &live.store,
             &live.root,
             self.desktop.as_mut(),
-        ) {
+        );
+        self.restore_list |= compact != self.settings.compact;
+        self.reader.zoom = self.settings.zoom;
+        if prefer_plain != self.settings.prefer_plain {
+            self.reader.set_plain(self.settings.prefer_plain);
+        }
+        let (id, usage) = match result {
             Ok(Some(remove)) => remove,
             Err(e) => {
                 self.message = Some(e.message());
@@ -78,7 +86,7 @@ impl Posta {
         self.preferences = Default::default();
         self.contact_transfers = Default::default();
         self.local = None;
-        self.reader = Reader::new(self.settings.zoom);
+        self.reader = Reader::new(&self.settings);
         self.inbox = Some(
             live.inbox()
                 .unwrap_or_else(|_| super::Inbox::live(&live.accounts, vec![], vec![])),
@@ -132,7 +140,7 @@ impl Posta {
         inbox.refresh();
         self.jump = inbox.visible.iter().position(|v| *v == i);
         self.reading = true;
-        self.reader = Reader::new(self.settings.zoom);
+        self.reader = Reader::new(&self.settings);
     }
 
     pub(super) fn system_tick(&mut self, app: &mut AppControl<'_>) -> Result<()> {

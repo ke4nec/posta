@@ -137,11 +137,19 @@ fn data_table(ui: &mut Ui<'_>, rows: &[Vec<String>], scale: f32) {
 }
 
 impl Reader {
-    pub fn new(zoom: i32) -> Self {
+    pub fn new(settings: &crate::settings::Settings) -> Self {
         Self {
-            zoom,
+            zoom: settings.zoom,
+            plain: settings.prefer_plain,
             ..Self::default()
         }
+    }
+
+    pub fn set_plain(&mut self, plain: bool) {
+        self.raw = false;
+        self.plain = plain;
+        self.hit = 0;
+        self.jump_to_hit = self.find_visible;
     }
 
     pub fn editing_find(&self) -> bool {
@@ -338,9 +346,7 @@ impl Reader {
                         .menu_item(if self.plain { zh::RICH } else { zh::SOURCE })
                         .clicked()
                     {
-                        self.raw = false;
-                        self.plain = !self.plain;
-                        self.hit = 0;
+                        self.set_plain(!self.plain);
                     }
                     if ui.menu_item(zh::FIND).clicked() {
                         self.find();

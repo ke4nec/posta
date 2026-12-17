@@ -302,7 +302,7 @@ impl Posta {
         if lib.restore {
             lib.restore = false;
             self.reading = false;
-            self.reader = Reader::new(self.settings.zoom);
+            self.reader = Reader::new(&self.settings);
             let origin = lib.return_to.take();
             lib.reset();
             inbox.query.clear();
@@ -365,7 +365,7 @@ impl Posta {
                 self.jump = Some(i);
                 self.reading = true;
             }
-            self.reader = Reader::new(self.settings.zoom);
+            self.reader = Reader::new(&self.settings);
         }
         let next = std::mem::take(&mut inbox.library.next_unread);
         let wrap = ui
@@ -388,7 +388,7 @@ impl Posta {
                 inbox.selected = Some(inbox.visible[row]);
                 self.jump = Some(row);
                 self.focus_row = Some(row);
-                self.reader = Reader::new(self.settings.zoom);
+                self.reader = Reader::new(&self.settings);
                 self.reading = true;
             } else if inbox.unread_from(0).is_some() {
                 ui.open_dialog("wrap");

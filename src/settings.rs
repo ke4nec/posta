@@ -36,6 +36,7 @@ pub struct Settings {
     pub compact: bool,
     pub mode: Mode,
     pub zoom: i32,
+    pub prefer_plain: bool,
     pub auto_read: u8,
     pub to_tray: bool,
     pub notify: bool,
@@ -57,6 +58,7 @@ impl Default for Settings {
             compact: false,
             mode: Mode::System,
             zoom: 0,
+            prefer_plain: false,
             auto_read: 2,
             to_tray: false,
             notify: true,
@@ -189,6 +191,8 @@ mod tests {
         let mut prefs = Settings {
             mode: Mode::Dark,
             compact: true,
+            zoom: 4,
+            prefer_plain: true,
             position: Some((-1400.0, 25.0)),
             ..Settings::default()
         };
@@ -197,5 +201,9 @@ mod tests {
         prefs.save(dir.path()).unwrap();
         let bytes = std::fs::read(dir.path().join("config/window.json")).unwrap();
         assert_eq!(serde_json::from_slice::<Settings>(&bytes).unwrap(), prefs);
+        let previous: Settings = serde_json::from_str(r#"{"zoom":-2,"compact":true}"#).unwrap();
+        assert!(!previous.prefer_plain);
+        assert!(previous.compact);
+        assert_eq!(previous.zoom, -2);
     }
 }

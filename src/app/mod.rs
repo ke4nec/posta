@@ -72,7 +72,6 @@ pub struct Posta {
     contact_transfers: crate::components::transfer::ContactTransfers,
     editor: Option<Editor>,
     message: Option<&'static str>,
-    compact: bool,
     nav: f32,
     list: Option<f32>,
     collapsed: bool,
@@ -113,7 +112,6 @@ impl Default for Posta {
             contact_transfers: Default::default(),
             editor: None,
             message: None,
-            compact: false,
             nav: 213.5,
             list: None,
             collapsed: false,
@@ -147,8 +145,7 @@ impl Posta {
             nav: settings.nav,
             list: settings.list,
             collapsed: settings.collapsed,
-            compact: settings.compact,
-            reader: Reader::new(settings.zoom),
+            reader: Reader::new(&settings),
             settings,
             message: (!available).then_some(zh::SETTINGS_FAILED),
             save_settings: available,
@@ -167,7 +164,7 @@ impl Posta {
             }
         };
         self.loading = None;
-        self.reader = Reader::new(self.settings.zoom);
+        self.reader = Reader::new(&self.settings);
         self.local = Some(LocalMail {
             letter,
             sent_account: Some(account),
@@ -180,7 +177,7 @@ impl Posta {
 
     fn load(&mut self, path: PathBuf) {
         let (tx, rx) = mpsc::channel();
-        self.reader = Reader::new(self.settings.zoom);
+        self.reader = Reader::new(&self.settings);
         self.loading = Some(rx);
         self.local = None;
         self.reading = true;
@@ -204,7 +201,7 @@ impl Posta {
     fn back(&mut self) {
         self.loading = None;
         self.local = None;
-        self.reader = Reader::new(self.settings.zoom);
+        self.reader = Reader::new(&self.settings);
         self.restore_list = self.reading;
         self.reading = false;
     }
@@ -289,7 +286,7 @@ impl Posta {
             match rx.try_recv() {
                 Ok(result) => {
                     self.loading = None;
-                    self.reader = Reader::new(self.settings.zoom);
+                    self.reader = Reader::new(&self.settings);
                     match result {
                         Ok(letter) => self.local = Some(LocalMail::file(letter)),
                         Err(e) => {
@@ -612,8 +609,6 @@ impl App for Posta {
                 self.settings.nav = self.nav;
                 self.settings.list = self.list;
                 self.settings.collapsed = self.collapsed;
-                self.settings.compact = self.compact;
-                self.settings.zoom = self.reader.zoom;
             }
         } else {
             ui.column().fill().center().children(|ui| {

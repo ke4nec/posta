@@ -4,12 +4,55 @@ use crate::{
     outbox::{Error, Result, Store},
     settings::{Mode, Settings},
     storage::Usage,
+    zh,
 };
 use cpui::{FileDialog, Side, Ui};
 use std::{
     path::Path,
     sync::mpsc::{self, Receiver},
 };
+
+fn reading_preferences(ui: &mut Ui<'_>, settings: &mut Settings) {
+    ui.text(zh::DENSITY).text_sm().muted();
+    ui.segmented(&mut settings.compact)
+        .aria_label(zh::DENSITY)
+        .small()
+        .w_fill()
+        .children(|s| {
+            s.item(false, zh::COMFORTABLE_ROWS);
+            s.item(true, zh::COMPACT_ROWS);
+        });
+    ui.row().w_fill().items_center().children(|ui| {
+        ui.text(zh::DEFAULT_ZOOM).w_fill();
+        ui.select(
+            &mut settings.zoom,
+            &[
+                (-2, "80%"),
+                (-1, "90%"),
+                (0, "100%"),
+                (1, "110%"),
+                (2, "120%"),
+                (3, "130%"),
+                (4, "140%"),
+                (5, "150%"),
+                (6, "160%"),
+            ],
+        )
+        .aria_label(zh::DEFAULT_ZOOM);
+    });
+    super::rule(ui);
+    ui.text(zh::READING_PRIVACY).font_semibold();
+    ui.segmented(&mut settings.prefer_plain)
+        .aria_label(zh::VIEW_MODE)
+        .small()
+        .w_fill()
+        .children(|s| {
+            s.item(false, zh::HTML_FIRST);
+            s.item(true, zh::PLAIN_FIRST);
+        });
+    ui.text(zh::REMOTE_POLICY).text_sm().muted();
+    ui.text(zh::RECEIPT_POLICY).text_sm().muted();
+}
 
 #[derive(Default)]
 pub struct Preferences {
@@ -103,6 +146,17 @@ impl Preferences {
                     {
                         ui.set_appearance(settings.mode.appearance());
                     }
+                    reading_preferences(ui, settings);
+                    ui.text("自动已读").font_semibold();
+                    ui.segmented(&mut settings.auto_read)
+                        .small()
+                        .w_fill()
+                        .children(|s| {
+                            s.item(255, "关闭");
+                            s.item(0, "立即");
+                            s.item(2, "2 秒");
+                        });
+                    super::rule(ui);
                     ui.text("常规与通知").font_semibold();
                     ui.checkbox(&mut settings.to_tray, "关闭窗口时最小化到托盘");
                     ui.checkbox(&mut settings.autostart, "登录 Windows 时启动");
@@ -126,15 +180,6 @@ impl Preferences {
                             }
                         });
                     }
-                    ui.text("自动已读").font_semibold();
-                    ui.segmented(&mut settings.auto_read)
-                        .small()
-                        .w_fill()
-                        .children(|s| {
-                            s.item(255, "关闭");
-                            s.item(0, "立即");
-                            s.item(2, "2 秒");
-                        });
                     ui.text("账户与存储").font_semibold();
                     let mut choose = None;
                     for a in accounts.iter().filter(|_| accounts.len() > 1) {

@@ -471,7 +471,7 @@ impl Posta {
                                 self.reading = false;
                                 self.local = None;
                                 self.loading = None;
-                                self.reader = Reader::new(self.settings.zoom);
+                                self.reader = Reader::new(&self.settings);
                             }
                             if size > 300.0 && inbox.query.is_empty() {
                                 ui.text("Ctrl K").text_sm().muted();
@@ -649,7 +649,7 @@ impl Posta {
                         });
                     }
                     if action(ui, I::List, zh::COMPACT) {
-                        self.compact = !self.compact;
+                        self.settings.compact = !self.settings.compact;
                         self.restore_list = true;
                     }
                 });
@@ -665,7 +665,7 @@ impl Posta {
                     })
                 {
                     inbox.refresh();
-                    self.reader = Reader::new(self.settings.zoom);
+                    self.reader = Reader::new(&self.settings);
                     self.jump = Some(0);
                 }
             });
@@ -678,7 +678,7 @@ impl Posta {
                 let previous = inbox.selected;
                 inbox.reveal_new();
                 if previous != inbox.selected {
-                    self.reader = Reader::new(self.settings.zoom);
+                    self.reader = Reader::new(&self.settings);
                 }
                 self.jump = Some(0);
             }
@@ -691,7 +691,7 @@ impl Posta {
             let mut move_to = None;
             let list = ui
                 .list(inbox.visible.len())
-                .row_height(if self.compact { 66 } else { 86 })
+                .row_height(if self.settings.compact { 66 } else { 86 })
                 .fill()
                 .row_key(|row| inbox.row_key(row).unwrap_or(inbox.visible[row] as i64))
                 .show(|ui, row| {
@@ -761,7 +761,7 @@ impl Posta {
                         },
                         unread: h.unread,
                         starred: h.starred,
-                        compact: self.compact,
+                        compact: self.settings.compact,
                     };
                     let (hit, starred) = row_view.show(ui, &self.art);
                     if let (Some(record), Some(live)) = (record, &mut self.live)
@@ -871,7 +871,7 @@ impl Posta {
                     let previous = inbox.selected;
                     inbox.refresh();
                     if previous != inbox.selected {
-                        self.reader = Reader::new(self.settings.zoom);
+                        self.reader = Reader::new(&self.settings);
                     }
                 }
             }
@@ -919,7 +919,7 @@ impl Posta {
             }
             if let Some(id) = select {
                 inbox.selected = Some(id);
-                self.reader = Reader::new(self.settings.zoom);
+                self.reader = Reader::new(&self.settings);
                 self.reading = move_to.is_none() || ui.window_size().0 >= 760.0;
                 ui.request_repaint();
                 self.loading = None;
@@ -1061,6 +1061,7 @@ impl Posta {
                 },
             )
         });
+        self.settings.zoom = self.reader.zoom;
         if let Some((_, a)) = queued {
             command = match a {
                 MailAction::Reply => Some(Command::Reply),
