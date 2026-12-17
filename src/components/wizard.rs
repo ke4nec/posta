@@ -521,22 +521,10 @@ impl Wizard {
         field(ui, "签名", &mut profile.signature);
         ui.checkbox(&mut profile.sign_new, "新邮件自动附加签名");
         ui.checkbox(&mut profile.sign_reply, "回复和转发自动附加签名");
-        ui.checkbox(&mut profile.primary, "设为默认发件账户");
         ui.checkbox(&mut profile.notify, "接收新邮件通知");
         if profile.notify {
             ui.checkbox(&mut profile.preview, "在通知中预览发件人和主题");
         }
-        ui.text("自动收取").muted();
-        ui.segmented(&mut profile.interval).small().children(|s| {
-            s.item(0, if profile.pop { "5 分钟" } else { "即时" });
-            s.item(1, "1 分钟");
-            if !profile.pop {
-                s.item(5, "5 分钟");
-            }
-            s.item(15, "15 分钟");
-            s.item(30, "30 分钟");
-            s.item(u32::MAX, "仅手动");
-        });
         ui.checkbox(&mut profile.auto_sent, "服务器自动保存已发送副本");
         if !profile.auto_sent {
             field(ui, "已发送文件夹", &mut profile.sent);
@@ -615,7 +603,45 @@ impl Wizard {
         receive.is_some()
     }
 
-    fn connection_results(&mut self, ui: &mut Ui<'_>) {
+    fn sync_options(&mut self, ui: &mut Ui<'_>, first_account: bool, can_send: bool) {
+        let profile = &mut self.profile;
+        super::preferences::group(ui, |ui| {
+            if !profile.pop {
+                ui.row().w_fill().items_center().children(|ui| {
+                    ui.text(zh::SYNC_RANGE).w_fill();
+                    ui.select(&mut profile.days, &zh::SYNC_RANGES)
+                        .aria_label(zh::SYNC_RANGE);
+                });
+                rule(ui);
+            }
+            ui.row().w_fill().items_center().children(|ui| {
+                ui.text(zh::AUTO_RECEIVE).w_fill();
+                let mut interval = if profile.pop && profile.interval == 0 {
+                    5
+                } else {
+                    profile.interval
+                };
+                let choices = if profile.pop {
+                    &zh::RECEIVE_INTERVALS[1..]
+                } else {
+                    &zh::RECEIVE_INTERVALS[..]
+                };
+                if ui
+                    .select(&mut interval, choices)
+                    .aria_label(zh::AUTO_RECEIVE)
+                    .changed()
+                {
+                    profile.interval = interval;
+                }
+            });
+        });
+        if can_send {
+            ui.checkbox(&mut profile.primary, zh::MAKE_DEFAULT_SENDER)
+                .disabled(first_account);
+        }
+    }
+
+    fn connection_results(&mut self, ui: &mut Ui<'_>, first_account: bool) {
         let received = self.show_connections(ui);
         let Some((receive, send)) = self.results else {
             ui.progress(received.then_some(0.5)).w_fill();
@@ -625,31 +651,44 @@ impl Wizard {
         if ui.button(zh::CONNECTION_DETAILS).ghost().clicked() {
             self.details = !self.details;
         }
-        if let Ok(Some(count)) = receive {
-            ui.text(zh::pop_pending(count)).font_semibold();
-            ui.text(zh::POP_LOCAL_ONLY).muted().text_sm().w_fill();
-        } else if receive.is_ok() {
-            ui.text(zh::SYNC_RANGE).muted();
-            ui.segmented(&mut self.profile.days).small().children(|s| {
-                s.item(30, "近 30 天");
-                s.item(90, "近 90 天");
-                s.item(365, "近 1 年");
-                s.item(0, "全部");
-            });
+        if let Ok(count) = receive {
+            if let Some(count) = count {
+                ui.text(zh::pop_pending(count)).font_semibold();
+                ui.text(zh::POP_LOCAL_ONLY).muted().text_sm().w_fill();
+            }
+            self.sync_options(ui, first_account, send.is_ok());
         }
         if receive.is_ok() && send.is_err() {
             ui.alert(zh::SAVE_RECEIVE_HELP).warning();
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, art: &Artwork, store: &Store) -> Option<Outcome> {
+    fn finish_test(&mut self, report: Report, accounts: &[Account]) {
+        let (_, send) = report;
+        // A receive-only save must not apply a hidden sender choice from an earlier test.
+        if send.is_err() {
+            self.profile.primary = accounts
+                .iter()
+                .any(|a| a.id == self.profile.id && a.primary);
+        } else if accounts.is_empty() {
+            self.profile.primary = true;
+        }
+        self.results = Some(report);
+        self.stage = Stage::Results;
+        self.testing = None;
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        art: &Artwork,
+        store: &Store,
+        accounts: &[Account],
+    ) -> Option<Outcome> {
+        let first_account = accounts.is_empty();
         if let Some(test) = &self.testing {
             match test.reports.try_recv() {
-                Ok(report) => {
-                    self.results = Some(report);
-                    self.stage = Stage::Results;
-                    self.testing = None;
-                }
+                Ok(report) => self.finish_test(report, accounts),
                 Err(mpsc::TryRecvError::Empty) => {
                     ui.request_repaint_after(Duration::from_millis(100))
                 }
@@ -670,6 +709,7 @@ impl Wizard {
             Stage::Welcome => 482.,
             Stage::Setup => 710.,
             Stage::Testing => 376.,
+            Stage::Results if self.details || matches!(self.results, Some((Ok(_), Err(_)))) => 606.,
             Stage::Results => 508.,
         };
         ui.column().fill().bg(palette.side).children(|ui| {
@@ -767,7 +807,9 @@ impl Wizard {
                                         }
                                     }
                                     Stage::Setup => self.setup(ui),
-                                    Stage::Testing | Stage::Results => self.connection_results(ui),
+                                    Stage::Testing | Stage::Results => {
+                                        self.connection_results(ui, first_account)
+                                    }
                                 });
                         });
                         if let Some(error) = self.error {
@@ -782,10 +824,7 @@ impl Wizard {
                             .items_center()
                             .children(|ui| match self.stage {
                                 Stage::Welcome => {
-                                    if let Ok(accounts) = Account::load(store)
-                                        && !accounts.is_empty()
-                                        && ui.button("取消").ghost().clicked()
-                                    {
+                                    if !first_account && ui.button("取消").ghost().clicked() {
                                         outcome = Some(Outcome::Close);
                                     }
                                     if ui.button("打开本地邮件").ghost().clicked() {
@@ -919,6 +958,22 @@ impl Wizard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receive_only_save_restores_the_stored_sender_choice_after_retesting() {
+        let mut existing = Account::preset("old@example.org");
+        existing.primary = true;
+        let mut additional = Account::preset("new@example.org");
+        additional.primary = false;
+        let accounts = [existing, additional];
+        for stored in &accounts {
+            let mut wizard = Wizard::new(Some(stored));
+            wizard.finish_test((Ok(None), Ok(None)), &accounts);
+            wizard.profile.primary = !stored.primary;
+            wizard.finish_test((Ok(None), Err(Error::Auth)), &accounts);
+            assert_eq!(wizard.profile.primary, stored.primary);
+        }
+    }
 
     #[test]
     fn switching_protocol_requires_a_fresh_test_and_keeps_local_pop_data() {

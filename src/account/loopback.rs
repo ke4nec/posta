@@ -468,6 +468,18 @@ pub(crate) fn serve_pop(first_uid: u32, total: u32) -> (Endpoint, thread::JoinHa
     (endpoint, worker)
 }
 
+pub(crate) fn probe_imap() -> (Endpoint, thread::JoinHandle<()>) {
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let worker = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+        imap_reply(&mut stream, "LOGIN ", "");
+        imap_reply(&mut stream, "LOGOUT", "* BYE bye\r\n");
+    });
+    (endpoint, worker)
+}
+
 pub(crate) fn probe_smtp(success: bool) -> (Endpoint, thread::JoinHandle<()>) {
     let (endpoint, server, acceptor) = fixture("localhost", false);
     let worker = thread::spawn(move || {

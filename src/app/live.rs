@@ -369,7 +369,7 @@ impl Posta {
             && self.local.is_none()
             && self.loading.is_none()
         {
-            match wizard.show(ui, &self.art, &live.store) {
+            match wizard.show(ui, &self.art, &live.store, &live.accounts) {
                 Some(Outcome::Close) => live.wizard = None,
                 Some(Outcome::Ready(id, secret)) => match Account::load(&live.store) {
                     Ok(accounts) => {

@@ -55,6 +55,22 @@ pub const MAILBOX_READY: &str = "邮箱已就绪";
 pub const CONNECTION_DETAILS: &str = "脱敏技术详情";
 pub const RETEST: &str = "重新测试";
 pub const SYNC_RANGE: &str = "同步范围";
+pub const SYNC_RANGES: [(u32, &str); 4] = [
+    (30, "近 30 天"),
+    (90, "近 90 天"),
+    (365, "近 1 年"),
+    (0, "全部"),
+];
+pub const AUTO_RECEIVE: &str = "自动收取";
+pub const IMMEDIATE_RECEIVE: &str = "即时（IDLE）";
+pub const RECEIVE_INTERVALS: [(u32, &str); 6] = [
+    (0, IMMEDIATE_RECEIVE),
+    (1, "每 1 分钟"),
+    (5, "每 5 分钟"),
+    (15, "每 15 分钟"),
+    (30, "每 30 分钟"),
+    (u32::MAX, "仅手动"),
+];
 pub const SAVE_RECEIVE_HELP: &str = "可先保存收信，之后从账户设置补全发信配置。";
 pub const POP_LOCAL_ONLY: &str = "POP3 将完整下载邮件，已读、整理和删除仅在本机生效。";
 

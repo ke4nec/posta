@@ -1172,6 +1172,92 @@ fn wizard_offers_imap_after_uidl_rejection_and_keeps_the_pop_profile() {
 }
 
 #[test]
+fn wizard_saves_sync_options_and_changes_the_default_only_when_selected() {
+    use crate::{
+        account::{
+            Account,
+            loopback::{probe_imap, probe_smtp},
+        },
+        components::wizard::Wizard,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    for (name, choose_default) in [("first", false), ("second", false), ("third", true)] {
+        let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+        let first = live.accounts.is_empty();
+        let mut profile = Account::preset(&format!("{name}@example.org"));
+        profile.paused = true;
+        let (incoming, receive) = probe_imap();
+        let (outgoing, send) = probe_smtp(true);
+        profile.incoming = incoming;
+        profile.outgoing = outgoing;
+        live.wizard = Some(Wizard::new(Some(&profile)));
+        let mut h = window(if first { 1280 } else { 480 });
+        h.app.inbox = Some(live.inbox().unwrap());
+        h.app.live = Some(live);
+        h.settle();
+        h.click(Role::PasswordInput, "授权码或应用专用密码");
+        h.type_text("synthetic");
+        h.click(Role::Button, "测试连接");
+        wait_for_wizard_action(&mut h, "保存并同步");
+        receive.join().unwrap();
+        send.join().unwrap();
+        assert_eq!(
+            h.get(Role::ComboBox, zh::SYNC_RANGE).node.value(),
+            Some("近 90 天")
+        );
+        assert_eq!(
+            h.get(Role::ComboBox, zh::AUTO_RECEIVE).node.value(),
+            Some(zh::IMMEDIATE_RECEIVE)
+        );
+        let sender = h.get(Role::CheckBox, zh::MAKE_DEFAULT_SENDER);
+        assert_eq!(sender.node.is_disabled(), first);
+        if first {
+            capture(&h, "wizard-ready");
+        }
+        if choose_default {
+            h.click(Role::CheckBox, zh::MAKE_DEFAULT_SENDER);
+            h.settle();
+            h.click(Role::ComboBox, zh::SYNC_RANGE);
+            h.settle();
+            h.click(Role::ListBoxOption, "近 30 天");
+            h.settle();
+            h.click(Role::ComboBox, zh::AUTO_RECEIVE);
+            h.settle();
+            h.click(Role::ListBoxOption, "仅手动");
+            h.settle();
+            capture(&h, "wizard-ready-narrow");
+        }
+        h.click(Role::Button, "保存并同步");
+        h.settle();
+        assert!(h.app.live.as_ref().unwrap().wizard.is_none());
+        drop(h);
+        let reopened = live::Live::open(dir.path().to_owned()).unwrap();
+        let saved = reopened
+            .accounts
+            .iter()
+            .find(|p| p.id == profile.id)
+            .unwrap();
+        assert_eq!(saved.primary, first || choose_default);
+        assert_eq!(saved.days, if choose_default { 30 } else { 90 });
+        assert_eq!(saved.interval, if choose_default { u32::MAX } else { 0 });
+        let primary: Vec<_> = reopened
+            .accounts
+            .iter()
+            .filter(|p| p.primary)
+            .map(|p| p.email.as_str())
+            .collect();
+        assert_eq!(
+            primary,
+            [if choose_default {
+                "third@example.org"
+            } else {
+                "first@example.org"
+            }]
+        );
+    }
+}
+
+#[test]
 fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     use crate::{
         account::{
@@ -1206,6 +1292,12 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     h.settle();
     assert!(h.find(Role::Label, "已连接").is_some());
     assert!(h.find(Role::Label, "发信待配置").is_some());
+    assert!(h.find(Role::CheckBox, zh::MAKE_DEFAULT_SENDER).is_none());
+    assert!(h.find(Role::ComboBox, zh::SYNC_RANGE).is_none());
+    assert_eq!(
+        h.get(Role::ComboBox, zh::AUTO_RECEIVE).node.value(),
+        Some("每 5 分钟")
+    );
     capture(&h, "wizard-receive-only");
     h.click(Role::Button, "仅保存收信");
     h.settle();
