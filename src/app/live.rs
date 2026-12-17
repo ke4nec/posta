@@ -220,7 +220,7 @@ impl Live {
                 thread::spawn(move || {
                     let result = Store::open(&root)
                         .and_then(|db| {
-                            db.fetch_body(key, &profile, &root, secret.as_ref().map(|s| s.as_str()))
+                            db.fetch_body(key, &profile, secret.as_ref().map(|s| s.as_str()))
                         })
                         .and_then(|raw| mail::parse(&raw).map_err(|_| Error::Invalid));
                     let _ = tx.send(result);

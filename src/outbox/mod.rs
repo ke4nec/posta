@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Error {
     Storage,
     Invalid,
@@ -288,11 +288,15 @@ impl Draft {
     }
 }
 
-pub struct Store(pub(crate) Connection);
+pub struct Store(pub(crate) Connection, std::path::PathBuf);
 mod management;
 pub use management::{Decision, Entry, Recipient};
 
 impl Store {
+    pub fn root(&self) -> &Path {
+        &self.1
+    }
+
     pub fn open(root: &Path) -> Result<Self> {
         let directory = root.join("protected");
         std::fs::create_dir_all(&directory).map_err(|_| Error::Storage)?;
@@ -352,7 +356,7 @@ impl Store {
             CREATE INDEX IF NOT EXISTS ready ON recipients(state,due);
         ")?;
         crate::catalog::schema(&conn)?;
-        Ok(Self(conn))
+        Ok(Self(conn, root.to_owned()))
     }
 
     // Only called once on process startup before any workers can claim an envelope.

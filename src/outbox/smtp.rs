@@ -1,4 +1,5 @@
 use super::{Error, Result, Store};
+use crate::diagnostics::{self, Phase};
 use rusqlite::params;
 use std::io::{BufRead, BufReader, Read, Write};
 
@@ -116,9 +117,20 @@ impl Store {
         tx.execute("UPDATE recipients SET state='sending', attempts=attempts+1 WHERE letter=?1 AND state='queued' AND due<=?2",params![id,at])?;
         tx.commit()?;
 
+        let observe = |phase: Phase, response: Result<u16>| {
+            match response {
+                Ok(status @ 400..=599) => {
+                    diagnostics::record(self.root(), account, phase, Error::Rejected, Some(status))
+                }
+                Err(error) => diagnostics::record(self.root(), account, phase, error, None),
+                _ => {}
+            }
+            response
+        };
         let mut accepted = Vec::new();
         let envelope = (|| -> Result<u16> {
-            let (code, _) = session.command(&format!("MAIL FROM:<{}>", sender.email))?;
+            let reply = session.command(&format!("MAIL FROM:<{}>", sender.email));
+            let code = observe(Phase::MailFrom, reply.map(|r| r.0))?;
             if code != 250 {
                 return if (400..=599).contains(&code) {
                     Ok(code)
@@ -127,7 +139,8 @@ impl Store {
                 };
             }
             for addr in &recipients {
-                let (code, _) = session.command(&format!("RCPT TO:<{addr}>"))?;
+                let reply = session.command(&format!("RCPT TO:<{addr}>"));
+                let code = observe(Phase::RcptTo, reply.map(|r| r.0))?;
                 if matches!(code, 250..=252) {
                     accepted.push(addr);
                 } else if (400..=599).contains(&code) {
@@ -139,7 +152,7 @@ impl Store {
             if accepted.is_empty() {
                 return Ok(0);
             }
-            match session.command("DATA")?.0 {
+            match observe(Phase::Data, session.command("DATA").map(|r| r.0))? {
                 code @ (354 | 400..=599) => Ok(code),
                 _ => Err(Error::Rejected),
             }
@@ -165,7 +178,7 @@ impl Store {
         if count != accepted.len() {
             return Err(Error::Conflict);
         }
-        let final_response = session.send_body(&wire);
+        let final_response = observe(Phase::FinalReply, session.send_body(&wire));
         let tx = self.0.unchecked_transaction()?;
         match final_response {
             Ok(code @ (250 | 400..=599)) => {

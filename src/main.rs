@@ -4,6 +4,7 @@ mod account;
 mod app;
 mod catalog;
 mod components;
+mod diagnostics;
 mod folders;
 mod mail;
 mod organize;

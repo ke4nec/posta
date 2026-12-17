@@ -512,6 +512,12 @@ fn wizard_cancels_active_connection_and_keeps_the_form_for_retry() {
         std::io::ErrorKind::WouldBlock
     );
     assert!(
+        !dir.path()
+            .join("cache")
+            .join(crate::diagnostics::LOGS[0])
+            .exists()
+    );
+    assert!(
         Account::load(&h.app.live.as_ref().unwrap().store)
             .unwrap()
             .is_empty()
@@ -1470,6 +1476,13 @@ fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
         assert_eq!(h.app.preferences.message, "已完成");
     };
     click(&mut h, zh::SETTINGS);
+    h.click(Role::Link, zh::READING_PRIVACY);
+    h.settle();
+    click(&mut h, zh::EXPORT_PACKAGE);
+    capture(&h, "diagnostics");
+    assert!(h.find(Role::Label, crate::diagnostics::ARCHIVE).is_some());
+    click(&mut h, zh::CANCEL);
+    assert!(h.app.preferences.busy.is_none());
     h.click(Role::Link, zh::NETWORK_DATA);
     h.settle();
     click(&mut h, zh::REINDEX);
@@ -1580,6 +1593,21 @@ fn settings_navigation_preserves_view_and_account_preferences() {
         narrow.settle();
     }
     capture(&narrow, "settings-proxy-narrow");
+    narrow.click(Role::Button, zh::EXPORT_DIAGNOSTICS);
+    narrow.settle();
+    assert!(
+        narrow
+            .find(Role::Label, crate::diagnostics::ARCHIVE)
+            .is_some()
+    );
+    capture(&narrow, "diagnostics-narrow");
+    narrow.key(Key::Escape);
+    narrow.settle();
+    assert!(narrow.app.preferences.open && narrow.app.preferences.busy.is_none());
+    assert_eq!(
+        narrow.get(Role::TextInput, zh::PROXY_PORT).node.value(),
+        Some("8080")
+    );
     narrow.click(Role::Button, zh::DEFAULT_APPS);
     narrow.settle();
     narrow.click(Role::Button, zh::MAILTO_PREVIEW);

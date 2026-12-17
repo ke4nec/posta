@@ -1,5 +1,6 @@
 use crate::{
     account::{Account, MailSocket},
+    diagnostics::{self, Phase},
     outbox::{Error, Result, Store, now},
     platform::vault,
 };
@@ -46,6 +47,7 @@ impl PendingNotice {
 }
 
 pub(super) struct Worker {
+    cancel_sync: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub secret: Option<Zeroizing<String>>,
     pub status: &'static str,
     pub progress: Option<crate::sync::SyncProgress>,
@@ -72,6 +74,8 @@ impl Drop for Worker {
 
 impl Worker {
     fn stop(&mut self) {
+        self.cancel_sync
+            .store(true, std::sync::atomic::Ordering::Release);
         self.progress = None;
         if let Some(socket) = self.idle.take() {
             socket.stop();
@@ -94,6 +98,7 @@ impl Worker {
             last_success: None,
             completed_sync: false,
             sync: None,
+            cancel_sync: Default::default(),
             sending: None,
             copying: None,
             proxy: account.incoming.proxy.clone(),
@@ -237,13 +242,23 @@ impl Worker {
             self.status = "正在同步…";
             let (tx, rx) = mpsc::channel();
             self.sync = Some(rx);
+            self.cancel_sync = Default::default();
+            let cancelled = self.cancel_sync.clone();
             let (root, mut profile, password) = (root.to_owned(), account.clone(), secret.clone());
             if std::mem::take(&mut self.backfill) {
                 profile.days = 0;
             }
             thread::spawn(move || {
-                if let Err(e) = receive(&root, &profile, &password, &tx) {
-                    let _ = tx.send(Event::Failed(e));
+                if let Err(error) = receive(&root, &profile, &password, &tx)
+                    && !cancelled.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    let phase = if profile.pop {
+                        Phase::PopSync
+                    } else {
+                        Phase::ImapSync
+                    };
+                    diagnostics::record(&root, &profile.id, phase, error, None);
+                    let _ = tx.send(Event::Failed(error));
                 }
             });
         }
@@ -268,6 +283,9 @@ impl Worker {
                 let result = Store::open(&root).and_then(|db| {
                     db.save_copy(&profile.id, |wire| profile.save_sent(&password, wire))
                 });
+                if let Err(error) = result {
+                    diagnostics::record(&root, &profile.id, Phase::SaveSent, error, None);
+                }
                 let _ = tx.send(result.map(|_| ()));
             });
         }
@@ -318,7 +336,9 @@ fn receive(root: &Path, account: &Account, password: &str, tx: &Sender<Event>) -
 
 fn deliver(root: &Path, account: &Account, password: &str, id: &str) -> Result<()> {
     let mut db = Store::open(root)?;
-    let (mut smtp, limit) = account.outgoing.smtp(password)?;
+    let (mut smtp, limit) = account.outgoing.smtp(password).inspect_err(|&error| {
+        diagnostics::record(root, &account.id, Phase::SmtpConnect, error, None);
+    })?;
     if !Account::load(&db)?
         .iter()
         .any(|a| a == account && !a.paused)
@@ -765,6 +785,10 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(worker.status, Error::Proxy.message());
+        let log =
+            std::fs::read_to_string(dir.path().join("cache").join(diagnostics::LOGS[0])).unwrap();
+        assert!(log.contains("ImapSync") && log.contains("Proxy"));
+        assert!(!log.contains("imap.example") && !log.contains("session"));
         assert!(worker.secret.is_some());
 
         for (paused, interval) in [(false, u32::MAX), (true, 5)] {

@@ -320,12 +320,8 @@ impl ContactTransfers {
                     Err(_) => Err("无法读取本地邮件"),
                     Ok(db) => match sources.get(&selection.account) {
                         Some((account, secret)) => {
-                            let body = db.fetch_body(
-                                id.0,
-                                account,
-                                &root,
-                                secret.as_ref().map(|s| s.as_str()),
-                            );
+                            let body =
+                                db.fetch_body(id.0, account, secret.as_ref().map(|s| s.as_str()));
                             result.refreshed |= body.is_ok();
                             body.map_err(|e| e.message())
                         }

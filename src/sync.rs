@@ -222,13 +222,7 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn fetch_body(
-        &self,
-        key: i64,
-        profile: &Account,
-        root: &std::path::Path,
-        secret: Option<&str>,
-    ) -> Result<Vec<u8>> {
+    pub fn fetch_body(&self, key: i64, profile: &Account, secret: Option<&str>) -> Result<Vec<u8>> {
         let (folder, validity, uid, cached): (String, u32, u32, Option<Vec<u8>>) =
             self.0.query_row(
                 "SELECT folder,validity,uid,body FROM messages WHERE key=?1 AND account=?2",
@@ -244,11 +238,33 @@ impl Store {
         if profile.paused {
             return Err(Error::Paused);
         }
-        if !crate::storage::enough_space(root) {
+        if !crate::storage::enough_space(self.root()) {
             return Err(Error::LowSpace);
         }
-        let mut session = profile.incoming.imap(secret.ok_or(Error::SignIn)?)?;
-        let selected = session.examine(&folder).map_err(|_| Error::Rejected)?;
+        let secret = secret.ok_or(Error::SignIn)?;
+        self.download_body(key, profile, &folder, validity, uid, secret)
+            .inspect_err(|&error| {
+                crate::diagnostics::record(
+                    self.root(),
+                    &profile.id,
+                    crate::diagnostics::Phase::FetchBody,
+                    error,
+                    None,
+                );
+            })
+    }
+
+    fn download_body(
+        &self,
+        key: i64,
+        profile: &Account,
+        folder: &str,
+        validity: u32,
+        uid: u32,
+        secret: &str,
+    ) -> Result<Vec<u8>> {
+        let mut session = profile.incoming.imap(secret)?;
+        let selected = session.examine(folder).map_err(|_| Error::Rejected)?;
         if selected.uid_validity != Some(validity) {
             return Err(Error::Conflict);
         }

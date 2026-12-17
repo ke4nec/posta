@@ -1,4 +1,4 @@
-use super::{proxy::ProxyEditor, rule, send_buffer::SendBuffer};
+use super::{diagnostic::DiagnosticExport, proxy::ProxyEditor, rule, send_buffer::SendBuffer};
 use crate::{
     account::Account,
     outbox::{Error, Result, Store},
@@ -6,7 +6,7 @@ use crate::{
     storage::Usage,
     zh,
 };
-use cpui::{Color, FileDialog, IconName as I, Key, Ui};
+use cpui::{Color, FileDialog, FileDialogOutcome, IconName as I, Key, Ui};
 use std::{
     path::Path,
     sync::mpsc::{self, Receiver},
@@ -143,7 +143,12 @@ fn general(ui: &mut Ui<'_>, settings: &mut Settings) {
     });
 }
 
-fn privacy(ui: &mut Ui<'_>, settings: &mut Settings) {
+fn privacy(
+    ui: &mut Ui<'_>,
+    settings: &mut Settings,
+    diagnostic: &mut DiagnosticExport,
+    busy: bool,
+) {
     group(ui, |ui| {
         ui.row().w_fill().items_center().children(|ui| {
             ui.text(zh::AUTO_READ).w_fill();
@@ -170,6 +175,8 @@ fn privacy(ui: &mut Ui<'_>, settings: &mut Settings) {
     section(ui, "本地隐私");
     group(ui, |ui| {
         ui.text("已保存的凭据由当前用户的 Windows 凭据管理器保管。");
+        rule(ui);
+        diagnostic.row(ui, busy, true);
     });
 }
 
@@ -300,11 +307,12 @@ pub struct Preferences {
     pub open: bool,
     page: Page,
     pub sort: i32,
-    pub busy: Option<Receiver<Result<()>>>,
+    pub busy: Option<Receiver<Result<String>>>,
     selected: String,
     buffer: Option<SendBuffer>,
     proxy: Option<ProxyEditor>,
     associations: AssociationGuide,
+    diagnostic: DiagnosticExport,
     maintenance: Option<(String, DataAction)>,
     usage: Option<Usage>,
     pending: Option<(String, Usage)>,
@@ -629,15 +637,9 @@ impl Preferences {
                 });
             }
         }
-        if ui
-            .button("导出脱敏诊断")
-            .ghost()
-            .disabled(self.busy.is_some())
-            .clicked()
-        {
-            action = Some(DataAction::Diagnostic);
-        }
         group(ui, |ui| {
+            self.diagnostic.row(ui, self.busy.is_some(), false);
+            rule(ui);
             ui.row().w_fill().items_center().gap(12).children(|ui| {
                 ui.column().w_fill().gap(3).children(|ui| {
                     ui.text(zh::ASSOCIATIONS).font_semibold();
@@ -732,7 +734,7 @@ impl Preferences {
         let mut job = None;
         let mut action = None;
         let mut export = false;
-        let mut diagnostic = false;
+        let mut destination = None;
         let old = (settings.autostart, settings.silent);
         let width = ui.window_size().0;
         let narrow = width < 760.;
@@ -792,7 +794,9 @@ impl Preferences {
                             Page::Accounts => {
                                 action = self.accounts_page(ui, accounts, db).or(action.take())
                             }
-                            Page::Privacy => privacy(ui, settings),
+                            Page::Privacy => {
+                                privacy(ui, settings, &mut self.diagnostic, self.busy.is_some())
+                            }
                             Page::Organize => group(ui, |ui| {
                                 let mut sort = self.sort;
                                 ui.row().w_fill().items_center().children(|ui| {
@@ -854,20 +858,24 @@ impl Preferences {
                                     ui.open_dialog(MAINTENANCE);
                                 }
                                 Some(DataAction::Export) => export = true,
-                                Some(DataAction::Diagnostic) => diagnostic = true,
-                                None => {}
+                                Some(DataAction::Diagnostic) | None => {}
                             },
                         }
                         if self.busy.is_some() {
                             ui.text("正在处理本机数据…").text_sm();
                         }
                         if !self.message.is_empty() {
-                            ui.text(&self.message).text_sm();
+                            ui.text(&self.message).w_fill().text_sm();
                         }
                     });
             });
         });
-        if ui.is_dialog_open(ASSOCIATIONS) {
+        if self.diagnostic.is_open(ui) {
+            if let Some(folder) = self.diagnostic.show(ui) {
+                destination = Some(folder);
+                job = Some((String::new(), DataAction::Diagnostic));
+            }
+        } else if ui.is_dialog_open(ASSOCIATIONS) {
             self.associations.show(ui);
         } else if ui.is_dialog_open(MAINTENANCE) {
             if let Some((id, task)) = &self.maintenance
@@ -924,29 +932,25 @@ impl Preferences {
         {
             action = self.pending.take().map(|(id, usage)| PreferencesAction::Remove(id, usage));
         }
-        if diagnostic || export {
+        if export {
             self.pick = Some(self.selected.clone());
-            ui.show_file_dialog(
-                if export {
-                    "export-account"
-                } else {
-                    "diagnostic"
-                },
-                FileDialog::open_folder(),
-            );
+            ui.show_file_dialog("export-account", FileDialog::open_folder());
         }
         let mut path = None;
-        for (dialog, task) in [
-            ("export-account", DataAction::Export),
-            ("diagnostic", DataAction::Diagnostic),
-        ] {
-            if let Some(dir) = ui
-                .file_dialog_result(dialog)
-                .and_then(|v| v.first().cloned())
-            {
-                path = Some(dir);
-                job = Some((self.pick.take().ok_or(Error::Conflict)?, task));
+        if let Some(dir) = ui
+            .file_dialog_result("export-account")
+            .and_then(|v| v.first().cloned())
+        {
+            path = Some(dir);
+            job = Some((self.pick.take().ok_or(Error::Conflict)?, DataAction::Export));
+        }
+        match ui.file_dialog_outcome("diagnostic") {
+            Some(FileDialogOutcome::Chosen(dirs)) => {
+                path = dirs.first().cloned();
+                job = Some((String::new(), DataAction::Diagnostic));
             }
+            Some(FileDialogOutcome::Unavailable) => self.message = zh::PICK_FAILED.into(),
+            _ => {}
         }
         if let Some((id, task)) = job {
             let root = root.to_owned();
@@ -954,13 +958,22 @@ impl Preferences {
             self.message.clear();
             self.busy = Some(rx);
             std::thread::spawn(move || {
-                let result = Store::open(&root).and_then(|mut db| match task {
-                    DataAction::Clean => db.clear_cache(&id),
-                    DataAction::Reindex => db.reindex(Some(&id)),
-                    DataAction::Export => db.export_account(&id, &path.ok_or(Error::Invalid)?),
-                    DataAction::Diagnostic => {
-                        crate::storage::diagnostic(&root, &path.ok_or(Error::Invalid)?)
+                let result = Store::open(&root).and_then(|mut db| {
+                    match task {
+                        DataAction::Clean => db.clear_cache(&id)?,
+                        DataAction::Reindex => db.reindex(Some(&id))?,
+                        DataAction::Export => {
+                            db.export_account(&id, &path.ok_or(Error::Invalid)?)?
+                        }
+                        DataAction::Diagnostic => {
+                            let directory = path
+                                .or_else(|| destination.and_then(|folder| folder.path()))
+                                .ok_or(Error::Storage)?;
+                            let saved = crate::diagnostics::export(&db, &directory)?;
+                            return Ok(format!("已导出到 {}", saved.display()));
+                        }
                     }
+                    Ok("已完成".to_owned())
                 });
                 let _ = tx.send(result);
             });
@@ -972,7 +985,7 @@ impl Preferences {
         if let Some(rx) = &self.busy {
             match rx.try_recv() {
                 Ok(done) => {
-                    self.message = done.err().map(|e| e.message()).unwrap_or("已完成").into()
+                    self.message = done.unwrap_or_else(|e| e.message().into());
                 }
                 Err(mpsc::TryRecvError::Empty) => return false,
                 Err(_) => self.message = "操作中断，请核对本机数据".into(),

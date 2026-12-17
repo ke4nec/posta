@@ -330,6 +330,50 @@ pub fn startup(enabled: bool, silent: bool) -> std::io::Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ExportFolder {
+    #[default]
+    Desktop,
+    Downloads,
+    Documents,
+}
+
+impl ExportFolder {
+    pub fn path(self) -> Option<PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::{
+            System::Com::CoTaskMemFree,
+            UI::Shell::{
+                FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, SHGetKnownFolderPath,
+            },
+        };
+        let folder = match self {
+            Self::Desktop => FOLDERID_Desktop,
+            Self::Downloads => FOLDERID_Downloads,
+            Self::Documents => FOLDERID_Documents,
+        };
+        // The shell resolves redirected folders for the current user. It owns the
+        // allocation protocol even when the call fails.
+        let mut raw = std::ptr::null_mut();
+        unsafe {
+            let hr = SHGetKnownFolderPath(&folder, 0, std::ptr::null_mut(), &mut raw);
+            let result = if hr >= 0 && !raw.is_null() {
+                let mut len = 0;
+                while *raw.add(len) != 0 {
+                    len += 1;
+                }
+                Some(PathBuf::from(OsString::from_wide(
+                    std::slice::from_raw_parts(raw, len),
+                )))
+            } else {
+                None
+            };
+            CoTaskMemFree(raw.cast());
+            result
+        }
+    }
+}
+
 pub fn data_root() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Posta"))
 }

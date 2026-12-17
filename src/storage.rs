@@ -184,22 +184,6 @@ pub fn enough_space(root: &Path) -> bool {
     ok != 0 && available >= 200 * 1024 * 1024
 }
 
-pub fn diagnostic(root: &Path, directory: &Path) -> Result<()> {
-    let db = Store::open(root)?;
-    let accounts: i64 =
-        db.0.query_row("SELECT count(*) FROM profiles", [], |r| r.get(0))?;
-    let content = format!(
-        "Posta {}\r\naccounts={accounts}\r\npending={}\r\nconflicts={}\r\nstorage_ok={}\r\n",
-        env!("CARGO_PKG_VERSION"),
-        db.pending_letters()?,
-        db.issues()?.len(),
-        enough_space(root)
-    );
-    Attachment::new("Posta-diagnostic.txt", content.into_bytes())
-        .save(directory, &Default::default())?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

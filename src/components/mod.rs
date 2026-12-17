@@ -1,3 +1,4 @@
+mod diagnostic;
 pub mod editor;
 pub mod library;
 pub mod mail_actions;

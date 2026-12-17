@@ -56,6 +56,7 @@ fn cleanup(root: &Path, confirm: impl FnOnce() -> bool) -> Result<()> {
         exists(dir)?;
     }
     let mut paths: Vec<PathBuf> = vec![dirs[0].join("window.json")];
+    paths.extend(crate::diagnostics::LOGS.map(|name| dirs[1].join(name)));
     if exists(&dirs[2])? {
         for item in fs::read_dir(&dirs[2])? {
             paths.push(item?.path());
@@ -144,9 +145,20 @@ mod tests {
         drop(db);
         let keep = root.join("protected/user.eml");
         fs::write(&keep, b"user").unwrap();
+        let cache = root.join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let logs = crate::diagnostics::LOGS.map(|name| cache.join(name));
+        for path in &logs {
+            fs::write(path, b"log").unwrap();
+        }
+        let other = cache.join("other.jsonl");
+        fs::write(&other, b"user").unwrap();
         assert!(cleanup(&root, || false).is_err());
+        assert!(logs.iter().all(|path| path.exists()));
         assert!(Store::open(&root).unwrap().draft(&draft.id).is_ok());
         cleanup(&root, || true).unwrap();
+        assert!(logs.iter().all(|path| !path.exists()));
+        assert_eq!(fs::read(other).unwrap(), b"user");
         assert!(!root.join("protected/mail.sqlite3").exists());
         assert_eq!(fs::read(keep).unwrap(), b"user");
     }

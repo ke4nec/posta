@@ -1,6 +1,7 @@
 use super::{Artwork, Palette, action, proxy::ProxyEditor, rule, send_buffer::SendBuffer};
 use crate::{
     account::{Account, Endpoint, MailSocket},
+    diagnostics::{self, Phase},
     outbox::{Error, Result, Store},
     platform::vault,
 };
@@ -50,7 +51,7 @@ struct ConnectionTest {
 }
 
 impl ConnectionTest {
-    fn start(account: Account, secret: Zeroizing<String>) -> Self {
+    fn start(account: Account, secret: Zeroizing<String>, root: std::path::PathBuf) -> Self {
         let (tx, reports) = mpsc::channel();
         let state = Arc::new(Mutex::new(ProbeState::default()));
         let probe = Arc::clone(&state);
@@ -83,7 +84,19 @@ impl ConnectionTest {
                 let _ = smtp.command("QUIT");
                 Ok(limit)
             });
-            let _ = tx.send((receive, send));
+            if !probe.lock().unwrap().cancelled {
+                let phase = if account.pop {
+                    Phase::PopTest
+                } else {
+                    Phase::ImapTest
+                };
+                for (phase, result) in [(phase, receive), (Phase::SmtpTest, send)] {
+                    if let Err(error) = result {
+                        diagnostics::record(&root, &account.id, phase, error, None);
+                    }
+                }
+                let _ = tx.send((receive, send));
+            }
         });
         Self { reports, state }
     }
@@ -277,7 +290,7 @@ impl Wizard {
         self.stage = Stage::Setup;
     }
 
-    fn test(&mut self) -> Result<()> {
+    fn test(&mut self, store: &Store) -> Result<()> {
         let profile = &mut self.profile;
         if profile.email.parse::<lettre::Address>().is_err()
             || self.password.is_empty()
@@ -311,6 +324,7 @@ impl Wizard {
         self.testing = Some(ConnectionTest::start(
             profile.clone(),
             self.password.clone(),
+            store.root().to_owned(),
         ));
         self.stage = Stage::Testing;
         self.results = None;
@@ -665,7 +679,7 @@ impl Wizard {
                                         .disabled(self.proxy.value().is_none())
                                         .clicked()
                                     {
-                                        self.error = self.test().err();
+                                        self.error = self.test(store).err();
                                     }
                                 }
                                 Stage::Testing => {

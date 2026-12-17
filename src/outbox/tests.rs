@@ -49,6 +49,28 @@ fn draft() -> Draft {
 }
 
 #[test]
+fn unwritable_diagnostics_do_not_change_recipient_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let draft = draft();
+    let mut store = Store::open(dir.path()).unwrap();
+    store.save(&draft, Some(0)).unwrap();
+    std::fs::write(dir.path().join("cache"), b"unavailable").unwrap();
+    let mut server = smtp(&[250, 550, 451, 250, 354, 250]);
+    store
+        .submit(&mut server, &draft.id, "work", 100, None)
+        .unwrap();
+    let states = store
+        .0
+        .prepare("SELECT state FROM recipients ORDER BY rowid")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(states, ["failed", "queued", "submitted"]);
+}
+
+#[test]
 fn mixed_results_survive_restart_and_only_retry_definite_failures() {
     for (last, expected) in [
         (Some(250), "submitted"),
@@ -67,6 +89,23 @@ fn mixed_results_survive_restart_and_only_retry_definite_failures() {
         store
             .submit(&mut server, &draft.id, "work", 100, None)
             .unwrap();
+        let log =
+            std::fs::read_to_string(dir.path().join("cache").join(crate::diagnostics::LOGS[0]))
+                .unwrap();
+        let rows: Vec<serde_json::Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[0]["phase"], "RcptTo");
+        assert_eq!(rows[0]["status"], 451);
+        assert_eq!(rows[1]["status"], 550);
+        assert!(!log.contains("example.com") && !log.contains("发票"));
+        if last == Some(250) {
+            assert_eq!(rows.len(), 2);
+        } else {
+            assert_eq!(rows[2]["phase"], "FinalReply");
+            assert_eq!(rows[2]["status"], serde_json::json!(last));
+        }
         let data = String::from_utf8_lossy(&server.0.get_ref().wire);
         assert!(data.contains("RCPT TO:<c@example.com>"));
         assert!(
