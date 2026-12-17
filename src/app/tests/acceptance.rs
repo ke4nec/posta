@@ -568,11 +568,19 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
     h.click(Role::Button, "chen@example.org");
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 1);
+    h.click(Role::Button, "往来附件");
+    h.settle();
+    h.click(Role::Button, "work.pdf");
+    h.settle();
+    assert!(h.find(Role::Button, "另存选中附件 (1)").is_some());
+    h.key(Key::Escape);
+    h.settle();
     h.click(Role::Button, "全部账户");
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 2);
     h.click(Role::Button, "往来附件");
     h.settle();
+    assert!(h.find(Role::Button, "另存选中附件 (0)").is_some());
     capture(&h, "contact-files");
     let inbox = h.app.inbox.as_ref().unwrap();
     let item = inbox.records.iter().find(|r| r.key == 2).unwrap();
@@ -592,6 +600,8 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
         .0;
     h.ctx.input.file_dialog = Some((dialog, vec![output.path().to_owned()]));
     h.frame();
+    assert!(!h.app.close_requested(Window::MAIN));
+    assert_eq!(h.app.message, Some(zh::SAVING));
     let wait_for_save = |h: &mut Harness<Posta>, label: &str| {
         let start = Instant::now();
         while h.find(Role::Label, label).is_none() {
@@ -601,6 +611,16 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
         }
         h.settle();
     };
+    h.key(Key::Escape);
+    h.settle();
+    wait_until(&mut h, |app| !app.contact_transfers.busy());
+    assert_ne!(h.app.message, Some(zh::SAVING));
+    assert!(!h.app.inbox.as_ref().unwrap().library.files_open);
+    // 快速磁盘上结果可能早于 Esc 到达。复现面板关闭后才收到的提示。
+    h.app.message = Some(zh::PARTIAL_SAVE);
+    h.click(Role::Button, "往来附件");
+    h.settle();
+    assert_ne!(h.app.message, Some(zh::PARTIAL_SAVE));
     wait_for_save(&mut h, "work (1).pdf · 已保存");
     capture(&h, "contact-offline");
     assert_eq!(
@@ -620,6 +640,7 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
     .unwrap();
     h.click(Role::Button, "联网重试 (1)");
     wait_for_save(&mut h, "home.pdf · 已保存");
+    assert_ne!(h.app.message, Some(zh::PARTIAL_SAVE));
     capture(&h, "contact-retry");
     assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 3);
     for (file, expected) in [("work (1).pdf", "work.pdf"), ("home.pdf", "home.pdf")] {
@@ -637,6 +658,7 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
     h.click(Role::Button, zh::EXIT_SEARCH);
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+    assert!(h.app.close_requested(Window::MAIN));
 }
 
 #[test]

@@ -524,6 +524,19 @@ impl Posta {
                     }
                 });
             rule(ui);
+            if self.contact_transfers.busy()
+                && !self
+                    .inbox
+                    .as_ref()
+                    .is_some_and(|inbox| inbox.library.files_open)
+            {
+                ui.row().w_fill().px(12).items_center().children(|ui| {
+                    ui.text(zh::SAVING).w_fill();
+                    if ui.button(zh::CANCEL_CONTACT_SAVE).ghost().clicked() {
+                        self.contact_transfers.cancel();
+                    }
+                });
+            }
             if self.transfers.busy() {
                 ui.row().w_fill().px(12).items_center().children(|ui| {
                     ui.text(zh::SAVING).w_fill();

@@ -67,6 +67,7 @@ impl Posta {
         let mut jump = None;
         let mut show_tags = std::mem::take(&mut inbox.library.create_tags);
         let mut contact = None;
+        let mut open_files = false;
         let selected = inbox
             .selected
             .map(|i| &inbox.records[inbox.headers[i].sample]);
@@ -144,11 +145,7 @@ impl Posta {
                 },
                 &mut inbox.query,
             );
-            if lib.contact_files {
-                lib.files_open = true;
-                lib.transfers = Default::default();
-                ui.open_dialog("contact-files");
-            }
+            open_files = lib.contact_files;
             refresh = true;
         }
         if show_tags {
@@ -193,11 +190,11 @@ impl Posta {
                             lib.criteria.accounts.clear();
                             refresh = true;
                         }
-                        if ui.button("往来附件").small().clicked() {
-                            lib.files_open = true;
-                            lib.transfers = Default::default();
-                            ui.open_dialog("contact-files");
-                        }
+                        open_files |= ui
+                            .button("往来附件")
+                            .small()
+                            .disabled(self.contact_transfers.busy())
+                            .clicked();
                     }
                     if lib.invalid {
                         ui.text("条件已失效，请编辑范围或标签").text_sm();
@@ -227,13 +224,32 @@ impl Posta {
             lib.restore |= !lib.active();
             refresh = true;
         }
+        if open_files {
+            if self.contact_transfers.busy() {
+                self.message = Some(crate::zh::SAVING);
+            } else {
+                if self.message == Some(crate::zh::PARTIAL_SAVE) {
+                    self.message = None;
+                }
+                self.contact_transfers
+                    .prepare(&lib.criteria.contact, &lib.criteria.accounts);
+                lib.files_open = true;
+                ui.open_dialog("contact-files");
+            }
+        }
         if lib.files_open {
-            jump = lib.files(ui, &live.root, &inbox.records, &live.accounts, |id| {
-                live.workers
-                    .get(id)
-                    .and_then(|worker| worker.secret.clone())
-            });
-            live.reload |= std::mem::take(&mut lib.needs_reload);
+            jump = lib.files(
+                ui,
+                &live.root,
+                &inbox.records,
+                &live.accounts,
+                &mut self.contact_transfers,
+                |id| {
+                    live.workers
+                        .get(id)
+                        .and_then(|worker| worker.secret.clone())
+                },
+            );
             lib.files_open = ui.is_dialog_open("contact-files");
         }
         if lib.advanced {

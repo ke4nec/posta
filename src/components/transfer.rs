@@ -101,8 +101,8 @@ impl Transfers {
     }
 }
 
-/// Selection is scoped to a single contact sheet. Keep the original file name so
-/// that a refreshed MIME index cannot silently redirect a retry to another part.
+/// Keep the original file name so a refreshed MIME index cannot silently
+/// redirect a retry to another part.
 #[derive(Clone)]
 struct SelectedFile {
     account: String,
@@ -148,6 +148,8 @@ struct BatchResult {
 
 #[derive(Default)]
 pub struct ContactTransfers {
+    contact: String,
+    accounts: Vec<String>,
     selected: std::collections::BTreeMap<FileId, SelectedFile>,
     directory: Option<PathBuf>,
     pending: Option<Receiver<BatchResult>>,
@@ -162,6 +164,14 @@ impl Drop for ContactTransfers {
 }
 
 impl ContactTransfers {
+    pub fn prepare(&mut self, contact: &str, accounts: &[String]) {
+        if self.contact != contact || self.accounts != accounts {
+            *self = Self::default();
+            self.contact = contact.to_owned();
+            self.accounts = accounts.to_vec();
+        }
+    }
+
     pub fn selected(&self, key: i64, index: usize) -> bool {
         self.selected.contains_key(&(key, index))
     }
@@ -190,38 +200,57 @@ impl ContactTransfers {
         }
     }
 
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn update(&mut self, ui: &mut Ui<'_>) -> Option<(bool, &'static str)> {
+        let outcome = self.pending.as_ref()?.try_recv();
+        let mut refreshed = false;
+        let message = match outcome {
+            Ok(result) => {
+                for id in result.saved {
+                    self.selected.remove(&id);
+                }
+                self.feedback = result.feedback;
+                refreshed = result.refreshed;
+                if self.selected.is_empty() {
+                    zh::SAVED
+                } else if self.cancel.load(Ordering::Relaxed) {
+                    zh::CANCELED
+                } else {
+                    zh::PARTIAL_SAVE
+                }
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.feedback = vec![zh::SAVE_FAILED.into()];
+                zh::SAVE_FAILED
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                ui.request_repaint_after(Duration::from_millis(40));
+                return None;
+            }
+        };
+        self.pending = None;
+        Some((refreshed, message))
+    }
+
     pub fn controls(
         &mut self,
         ui: &mut Ui<'_>,
         root: &std::path::Path,
         accounts: &[crate::account::Account],
         secret: impl Fn(&str) -> Option<zeroize::Zeroizing<String>>,
-    ) -> bool {
-        let mut refreshed = false;
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok(result) => {
-                    for id in result.saved {
-                        self.selected.remove(&id);
-                    }
-                    self.feedback = result.feedback;
-                    refreshed = result.refreshed;
-                    self.pending = None;
-                    ui.request_repaint();
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending = None;
-                    self.feedback = vec![zh::SAVE_FAILED.into()];
-                    ui.request_repaint();
-                }
-                Err(mpsc::TryRecvError::Empty) => {
-                    ui.request_repaint_after(Duration::from_millis(40));
-                    if ui.button("取消另存").w_fill().clicked() {
-                        self.cancel.store(true, Ordering::Relaxed);
-                    }
-                    return false;
-                }
+    ) {
+        if self.busy() {
+            if ui.button(zh::CANCEL_CONTACT_SAVE).w_fill().clicked() {
+                self.cancel();
             }
+            return;
         }
         let count = self.selected.len();
         let retry = count > 0
@@ -253,7 +282,6 @@ impl ContactTransfers {
             self.start(root, directory, accounts, retry, secret);
             ui.request_repaint();
         }
-        refreshed
     }
 
     fn start(

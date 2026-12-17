@@ -31,6 +31,7 @@ impl Posta {
         if self.editor.is_some()
             || live.workers.get(&id).is_some_and(|w| w.busy())
             || live.reading_body()
+            || self.contact_transfers.busy()
             || self.preferences.busy.is_some()
         {
             self.preferences.message = "请先关闭编辑器，等待收发或本机操作结束后再移除".into();
@@ -75,6 +76,7 @@ impl Posta {
         live.actions = Default::default();
         self.center = Default::default();
         self.preferences = Default::default();
+        self.contact_transfers = Default::default();
         self.local = None;
         self.reader = Reader::new(self.settings.zoom);
         self.inbox = Some(

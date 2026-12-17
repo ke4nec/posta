@@ -147,7 +147,6 @@ pub struct Library {
     file_through: String,
     file_filter: String,
     file_type: String,
-    pub transfers: super::transfer::ContactTransfers,
     pub notice: String,
 }
 
@@ -920,6 +919,7 @@ impl Library {
         root: &Path,
         records: &[Record],
         accounts: &[Account],
+        transfers: &mut super::transfer::ContactTransfers,
         secret: impl Fn(&str) -> Option<zeroize::Zeroizing<String>>,
     ) -> Option<i64> {
         let mut open = None;
@@ -980,8 +980,8 @@ impl Library {
                                 continue;
                             }
                             let name = crate::mail::attachment::safe_name(&f.name);
-                            if choice(ui, &name, self.transfers.selected(r.key, n)) {
-                                self.transfers.toggle(r, n);
+                            if choice(ui, &name, transfers.selected(r.key, n)) {
+                                transfers.toggle(r, n);
                             }
                             if let Some(warning) = crate::mail::attachment::name_warning(&f.name) {
                                 ui.text(warning).text_sm();
@@ -1002,9 +1002,9 @@ impl Library {
                             }
                         }
                     }
-                    self.transfers.feedback(ui);
+                    transfers.feedback(ui);
                 });
-                self.needs_reload |= self.transfers.controls(ui, root, accounts, secret);
+                transfers.controls(ui, root, accounts, secret);
             });
         if open.is_some() {
             ui.close_dialog("contact-files");

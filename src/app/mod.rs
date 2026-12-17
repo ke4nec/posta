@@ -69,6 +69,7 @@ pub struct Posta {
     local: Option<LocalMail>,
     reader: Reader,
     transfers: crate::components::transfer::Transfers,
+    contact_transfers: crate::components::transfer::ContactTransfers,
     editor: Option<Editor>,
     message: Option<&'static str>,
     compact: bool,
@@ -109,6 +110,7 @@ impl Default for Posta {
             local: None,
             reader: Reader::default(),
             transfers: Default::default(),
+            contact_transfers: Default::default(),
             editor: None,
             message: None,
             compact: false,
@@ -487,7 +489,8 @@ impl App for Posta {
     }
 
     fn close_requested(&mut self, _: Window) -> bool {
-        if self.transfers.busy() || self.preferences.busy.is_some() {
+        if self.transfers.busy() || self.contact_transfers.busy() || self.preferences.busy.is_some()
+        {
             self.message = Some(zh::SAVING);
             self.confirmed = false;
             return false;
@@ -566,6 +569,20 @@ impl App for Posta {
         }
         if let Some(result) = self.transfers.update(ui) {
             self.message = Some(result);
+        }
+        if let Some((refreshed, status)) = self.contact_transfers.update(ui) {
+            if let Some(live) = &mut self.live {
+                live.reload |= refreshed;
+            }
+            if !self
+                .inbox
+                .as_ref()
+                .is_some_and(|inbox| inbox.library.files_open)
+            {
+                self.message = Some(status);
+            } else if self.message == Some(zh::SAVING) {
+                self.message = None;
+            }
         }
         self.receive(ui);
         if self
