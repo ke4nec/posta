@@ -69,6 +69,17 @@ impl Store {
         if matches!(operation, "rename" | "remove") && self.special(account, folder)? {
             return Err(Error::Rejected);
         }
+        let target = encode_folder(name);
+        if operation == "rename"
+            && (target == folder
+                || self.0.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM folders WHERE account=?1 AND name=?2)",
+                    params![account, target],
+                    |r| r.get::<_, bool>(0),
+                )?)
+        {
+            return Err(Error::Conflict);
+        }
         let validity: u32 = if operation == "create" {
             0
         } else {
@@ -106,14 +117,7 @@ impl Store {
         };
         tx.execute(
             "INSERT INTO folder_ops VALUES(?1,?2,?3,?4,?5,?6)",
-            params![
-                account,
-                folder,
-                validity,
-                operation,
-                encode_folder(name),
-                state
-            ],
+            params![account, folder, validity, operation, target, state],
         )?;
         if state == "preview" {
             tx.execute("INSERT INTO actions(message,account,folder,validity,uid,subject,kind,target,phase,due)
@@ -222,18 +226,49 @@ impl Store {
             }
             let tx = self.0.transaction()?;
             if operation == "rename" {
-                tx.execute(
-                    "UPDATE folders SET name=?3 WHERE account=?1 AND name=?2",
-                    params![account, folder, target],
-                )?;
+                let source = params![account, folder, target, validity];
+                if tx.execute(
+                    "UPDATE folders SET name=?3 WHERE account=?1 AND name=?2 AND validity=?4",
+                    source,
+                )? != 1
+                {
+                    return Err(Error::Conflict);
+                }
                 tx.execute(
                     "UPDATE messages SET folder=?3 WHERE account=?1 AND folder=?2 AND validity=?4",
-                    params![account, folder, target, validity],
+                    source,
+                )?;
+                // A completed RENAME can be followed by a disconnect before the next SELECT.
+                tx.execute(
+                    "DELETE FROM rights WHERE account=?1 AND folder=?2",
+                    params![account, target],
+                )?;
+                tx.execute(
+                    "UPDATE rights SET folder=?3 WHERE account=?1 AND folder=?2 AND validity=?4",
+                    source,
+                )?;
+                let old_view = format!("folder:{account}:{folder}");
+                let new_view = format!("folder:{account}:{target}");
+                tx.execute("DELETE FROM sorts WHERE view=?1", [&new_view])?;
+                tx.execute(
+                    "UPDATE sorts SET view=?2 WHERE view=?1",
+                    params![old_view, new_view],
                 )?;
             } else if operation == "delete_empty" {
+                if tx.execute(
+                    "DELETE FROM folders WHERE account=?1 AND name=?2 AND validity=?3",
+                    params![account, folder, validity],
+                )? != 1
+                {
+                    return Err(Error::Conflict);
+                }
                 tx.execute(
-                    "DELETE FROM folders WHERE account=?1 AND name=?2",
+                    "DELETE FROM rights WHERE account=?1 AND folder=?2",
                     params![account, folder],
+                )?;
+                tx.execute(
+                    "DELETE FROM sorts WHERE view=?1",
+                    [format!("folder:{account}:{folder}")],
                 )?;
             }
             tx.execute("DELETE FROM folder_ops WHERE account=?1", [account])?;

@@ -6,10 +6,10 @@ struct TlsAcceptor(std::sync::Arc<ServerConfig>);
 
 impl TlsAcceptor {
     fn accept(
-        self,
+        &self,
         mut socket: TcpStream,
     ) -> std::io::Result<StreamOwned<ServerConnection, TcpStream>> {
-        let mut session = ServerConnection::new(self.0).unwrap();
+        let mut session = ServerConnection::new(self.0.clone()).unwrap();
         session.complete_io(&mut socket)?;
         Ok(StreamOwned::new(session, socket))
     }
@@ -755,6 +755,123 @@ fn star_permissions_are_rechecked_on_reconnect_without_affecting_pop() {
             .iter()
             .all(|r| r.starred && r.pending == (r.key == 1))
     );
+}
+
+#[test]
+fn renamed_folder_keeps_permissions_and_sort_until_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("work@example.org");
+    account.id = "work".into();
+    store.0.execute_batch("
+        INSERT INTO folders VALUES('work','Trips',9),('home','Trips',9);
+        INSERT INTO capabilities VALUES('work',1);
+        INSERT INTO rights VALUES('work','Trips',9,'star'),('home','Trips',9,'read');
+        INSERT INTO sorts VALUES('folder:work:Trips',2),('folder:home:Trips',1);
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES(1,'work','Trips',9,12,100,'A','a@example.org','copy','',1,0,0),
+              (2,'home','Trips',9,12,100,'A','a@example.org','copy','',1,0,0);
+    ").unwrap();
+    store.pin("work", "Trips", true).unwrap();
+    store.pin("home", "Trips", true).unwrap();
+    assert!(matches!(
+        store.request_folder("work", "Trips", "rename", "Trips"),
+        Err(crate::outbox::Error::Conflict)
+    ));
+    store
+        .0
+        .execute("INSERT INTO folders VALUES('work','Taken',10)", [])
+        .unwrap();
+    assert!(matches!(
+        store.request_folder("work", "Trips", "rename", "Taken"),
+        Err(crate::outbox::Error::Conflict)
+    ));
+    assert!(store.folder_task("work").unwrap().is_none());
+
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    account.incoming = endpoint;
+    let worker = thread::spawn(move || {
+        let login = || {
+            let mut stream = BufReader::new(
+                acceptor
+                    .accept(accept(server.try_clone().unwrap()))
+                    .unwrap(),
+            );
+            stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+            imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+            imap_reply(&mut stream, "LOGIN ", "");
+            stream
+        };
+        imap_reply(
+            &mut login(),
+            "EXAMINE \"Trips\"",
+            "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n",
+        );
+        imap_reply(&mut login(), "RENAME \"Trips\" \"Past\"", "");
+        let empty = "* 0 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n";
+        let mut scan = login();
+        imap_reply(&mut scan, "EXAMINE \"Past\"", empty);
+        imap_reply(&mut scan, "UID SEARCH ALL", "* SEARCH\r\n");
+        imap_reply(&mut login(), "EXAMINE \"Past\"", empty);
+        imap_reply(&mut login(), "DELETE \"Past\"", "");
+    });
+    store
+        .request_folder("work", "Trips", "rename", "Past")
+        .unwrap();
+    store.process_folders(&account, "test").unwrap();
+    drop(store);
+    let mut store = Store::open(dir.path()).unwrap();
+    assert_eq!(
+        store.catalog().unwrap().pins,
+        [
+            ("work".into(), "Past".into()),
+            ("home".into(), "Trips".into())
+        ]
+    );
+    assert_eq!(store.view_sort("folder:work:Past").unwrap(), 2);
+    assert_eq!(store.view_sort("folder:work:Trips").unwrap(), 0);
+    assert_eq!(store.view_sort("folder:home:Trips").unwrap(), 1);
+    let copies = store.index().unwrap();
+    assert_eq!(copies.len(), 2);
+    assert!(
+        copies
+            .iter()
+            .any(|r| r.key == 1 && r.folder == "Past" && !r.star_writable)
+    );
+    assert!(
+        copies
+            .iter()
+            .any(|r| r.key == 2 && r.folder == "Trips" && r.star_writable)
+    );
+
+    store.prune("work", "Past", 9, &Default::default()).unwrap();
+    store.request_folder("work", "Past", "remove", "").unwrap();
+    store.process_folders(&account, "test").unwrap();
+    store.confirm_folder("work", true).unwrap();
+    store.process_folders(&account, "test").unwrap();
+    worker.join().unwrap();
+    assert_eq!(
+        store.catalog().unwrap().pins,
+        [("home".into(), "Trips".into())]
+    );
+    assert_eq!(store.view_sort("folder:work:Past").unwrap(), 0);
+    let rights: String = store
+        .0
+        .query_row("SELECT group_concat(account) FROM rights", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(rights, "home");
+    store.0.execute_batch("
+        INSERT INTO folders VALUES('work','Past',10);
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES(3,'work','Past',10,12,90,'A','a@example.org','new','',1,0,0);
+    ").unwrap();
+    let copies = store.index().unwrap();
+    assert_eq!(copies.len(), 2);
+    assert!(copies.iter().any(|r| r.key == 3 && r.star_writable));
+    assert_eq!(store.view_sort("folder:work:Past").unwrap(), 0);
+    assert_eq!(store.index().unwrap()[0].key, 2);
 }
 
 #[test]
