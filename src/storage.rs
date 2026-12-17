@@ -22,29 +22,6 @@ impl Store {
     pub fn usage(&self, id: &str) -> Result<Usage> {
         usage(&self.0, id)
     }
-    pub fn clear_cache(&mut self, id: &str) -> Result<()> {
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // Both updates see the same recoverable set until the original MIME data is cleared.
-        tx.execute(
-            "UPDATE search_content SET body=NULL
-             WHERE message IN (SELECT key FROM recoverable_imap WHERE account=?1)",
-            [id],
-        )?;
-        let removed = tx.execute(
-            "UPDATE messages SET body=NULL,preview=''
-             WHERE key IN (SELECT key FROM recoverable_imap WHERE account=?1)",
-            [id],
-        )?;
-        tx.commit()?;
-        if removed > 0 {
-            self.0
-                .execute_batch("PRAGMA wal_checkpoint(PASSIVE); VACUUM;")?;
-        }
-        Ok(())
-    }
-
     pub fn remove_account(&mut self, profile: &Account, confirmed: &Usage) -> Result<()> {
         let id = &profile.id;
         let tx = self
@@ -133,9 +110,9 @@ impl Store {
 fn usage(db: &rusqlite::Connection, id: &str) -> Result<Usage> {
     db.query_row(
         "WITH mail AS (
-            SELECT coalesce(sum(length(body)),0) AS total,
+            SELECT coalesce(sum(coalesce(length(body),length(p.mime))),0) AS total,
                    count(*) FILTER (WHERE validity=0) AS local
-            FROM messages WHERE account=?1
+            FROM messages m LEFT JOIN partial_cache p ON p.message=m.key WHERE m.account=?1
         ), cache AS (
             SELECT coalesce(sum(bytes),0) AS bytes FROM recoverable_imap WHERE account=?1
         )
@@ -187,6 +164,12 @@ pub fn enough_space(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const MAIL: crate::cache::Selection = crate::cache::Selection {
+        body: true,
+        attachments: true,
+        logs: false,
+    };
+
     #[test]
     fn cache_cleanup_preserves_unrecoverable_mail_and_its_search_content() {
         let root = tempfile::tempdir().unwrap();
@@ -209,8 +192,8 @@ mod tests {
         ).unwrap();
         let before = db.usage("a").unwrap();
         assert_eq!((before.cache, before.protected), (2, 10));
-        db.clear_cache("a").unwrap();
-        db.clear_cache("a").unwrap();
+        db.clear_cache("a", MAIL).unwrap();
+        db.clear_cache("a", MAIL).unwrap();
         let after = db.usage("a").unwrap();
         assert_eq!((after.cache, after.protected), (0, 10));
         let retained: i64 =
@@ -256,8 +239,8 @@ mod tests {
         draft.content.body = "未填收件人".into();
         draft.files.push(Attachment::new("报销.pdf", vec![1, 2, 3]));
         db.save(&draft, None).unwrap();
-        db.clear_cache("b").unwrap();
-        db.clear_cache("a").unwrap();
+        db.clear_cache("b", MAIL).unwrap();
+        db.clear_cache("a", MAIL).unwrap();
         db.reindex(Some("a")).unwrap();
         assert_eq!(db.usage("a").unwrap().cache, 0);
         assert_eq!(db.usage("b").unwrap().protected, 2);

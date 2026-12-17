@@ -204,27 +204,45 @@ impl Live {
         }
     }
 
+    pub fn invalidate_mail(&mut self) {
+        self.loaded = None;
+        self.body = None;
+        self.body_error = None;
+        self.downloading = None;
+    }
+
+    pub fn download_complete(&mut self, key: i64, owner: usize) {
+        if self.downloading.is_none() && self.loaded == Some(key) {
+            self.refresh_body_index = true;
+            self.load_mail(key, owner, true);
+        }
+    }
+
+    fn load_mail(&mut self, key: i64, owner: usize, complete: bool) {
+        let Some(profile) = self.accounts.get(owner).cloned() else {
+            return;
+        };
+        let root = self.root.clone();
+        let secret = self.workers.get(&profile.id).and_then(|w| w.secret.clone());
+        let (tx, rx) = mpsc::channel();
+        self.downloading = Some(rx);
+        self.body_error = None;
+        thread::spawn(move || {
+            let result = Store::open(&root).and_then(|db| {
+                db.read_mail(key, &profile, secret.as_ref().map(|s| s.as_str()), complete)
+            });
+            let _ = tx.send(result);
+        });
+    }
+
     fn read(&mut self, key: Option<i64>, account: Option<usize>, ui: &mut Ui<'_>) {
         if key != self.loaded {
             self.loaded = key;
             self.body = None;
             self.body_error = None;
             self.downloading = None;
-            if let (Some(key), Some(profile)) =
-                (key, account.and_then(|i| self.accounts.get(i)).cloned())
-            {
-                let root = self.root.clone();
-                let secret = self.workers.get(&profile.id).and_then(|w| w.secret.clone());
-                let (tx, rx) = mpsc::channel();
-                self.downloading = Some(rx);
-                thread::spawn(move || {
-                    let result = Store::open(&root)
-                        .and_then(|db| {
-                            db.fetch_body(key, &profile, secret.as_ref().map(|s| s.as_str()))
-                        })
-                        .and_then(|raw| mail::parse(&raw).map_err(|_| Error::Invalid));
-                    let _ = tx.send(result);
-                });
+            if let (Some(key), Some(owner)) = (key, account) {
+                self.load_mail(key, owner, false);
             }
         }
         if let Some(rx) = &self.downloading {
@@ -511,7 +529,10 @@ impl Posta {
         }
         let rendered = !self.preferences.open
             && self.editor.as_ref().is_none_or(|e| e.collapsed)
-            && live.body.is_some()
+            && live
+                .body
+                .as_ref()
+                .is_some_and(|mail| mail.missing != Some(crate::cache::Missing::Body))
             && live.loaded == inbox.key()
             && (ui.window_size().0 >= 760. || self.reading);
         let result = live.actions.show(

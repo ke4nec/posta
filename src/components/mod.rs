@@ -1,3 +1,4 @@
+mod cache;
 mod diagnostic;
 pub mod editor;
 pub mod library;

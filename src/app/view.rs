@@ -1064,6 +1064,11 @@ impl Posta {
                     .any(|(id, name)| id == &record.account && name == &record.folder),
             });
         let mut command = ui.column().fill().children(|ui| {
+            if mail.missing.is_some()
+                && let Some(error) = self.live.as_ref().and_then(|live| live.body_error)
+            {
+                ui.alert(error.message()).danger();
+            }
             ui.key(
                 (inbox.key(), self.local.is_some(), origin.and_then(|o| o.0)),
                 |ui| {
@@ -1105,7 +1110,22 @@ impl Posta {
             }
             Some(Command::Back) if narrow => self.back_to_list(),
             Some(Command::Back) => self.back(),
+            Some(Command::DownloadComplete) => {
+                if let (Some(live), Some(key), Some(owner)) = (&mut self.live, inbox.key(), owner) {
+                    if self.message == Some(zh::NEED_COMPLETE) {
+                        self.message = None;
+                    }
+                    live.download_complete(key, owner);
+                    ui.request_repaint();
+                }
+            }
             Some(Command::Reply | Command::ReplyAll | Command::Forward) => {
+                if mail.missing == Some(crate::cache::Missing::Body)
+                    || mail.missing.is_some() && matches!(command, Some(Command::Forward))
+                {
+                    self.message = Some(zh::NEED_COMPLETE);
+                    return;
+                }
                 let profile = self
                     .live
                     .as_ref()

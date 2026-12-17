@@ -1,4 +1,7 @@
-use super::{diagnostic::DiagnosticExport, proxy::ProxyEditor, rule, send_buffer::SendBuffer};
+use super::{
+    cache::CacheDialog, diagnostic::DiagnosticExport, proxy::ProxyEditor, rule,
+    send_buffer::SendBuffer,
+};
 use crate::{
     account::Account,
     outbox::{Error, Result, Store},
@@ -279,7 +282,7 @@ enum DataAction {
     Diagnostic,
 }
 
-fn data_size(bytes: i64) -> String {
+pub(super) fn data_size(bytes: i64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
@@ -314,6 +317,9 @@ pub struct Preferences {
     associations: AssociationGuide,
     diagnostic: DiagnosticExport,
     maintenance: Option<(String, DataAction)>,
+    cache_dialog: CacheDialog,
+    log_bytes: i64,
+    pub cleaning_account: Option<String>,
     usage: Option<Usage>,
     pending: Option<(String, Usage)>,
     pub message: String,
@@ -587,6 +593,7 @@ impl Preferences {
             });
             section(ui, "本机数据");
             if self.usage.is_none() {
+                self.log_bytes = crate::diagnostics::log_bytes(root).unwrap_or_default();
                 match db.usage(&self.selected) {
                     Ok(usage) => self.usage = Some(usage),
                     Err(error) => self.message = error.message().into(),
@@ -618,7 +625,7 @@ impl Preferences {
                             if ui
                                 .button(zh::CLEAN_CACHE)
                                 .small()
-                                .disabled(u.cache == 0)
+                                .disabled(u.cache == 0 && self.log_bytes == 0)
                                 .clicked()
                             {
                                 action = Some(DataAction::Clean);
@@ -854,6 +861,9 @@ impl Preferences {
                             }
                             Page::Data => match self.network_and_data(ui, accounts, db, root) {
                                 Some(task @ (DataAction::Clean | DataAction::Reindex)) => {
+                                    if matches!(task, DataAction::Clean) {
+                                        self.cache_dialog.start(root, self.selected.clone());
+                                    }
                                     self.maintenance = Some((self.selected.clone(), task));
                                     ui.open_dialog(MAINTENANCE);
                                 }
@@ -883,15 +893,7 @@ impl Preferences {
             {
                 let title = account.sender_label();
                 let confirmed = match task {
-                    DataAction::Clean => {
-                        let size = data_size(self.usage.as_ref().ok_or(Error::Conflict)?.cache);
-                        ui.alert_dialog(MAINTENANCE, zh::CLEAN_TITLE)
-                            .description(format!("{title}\n\n可重新下载的 IMAP 正文和随信附件约 {size}。清理后需联网重新下载。\n\n{}", zh::CLEAN_PROTECTED))
-                            .cancel(zh::CANCEL)
-                            .confirm(zh::CLEAN_CONFIRM)
-                            .danger()
-                            .confirmed()
-                    }
+                    DataAction::Clean => self.cache_dialog.show(ui, MAINTENANCE, &title),
                     DataAction::Reindex => ui
                         .alert_dialog(MAINTENANCE, zh::REINDEX_TITLE)
                         .description(format!("{title}\n\n{}", zh::REINDEX_HELP))
@@ -953,6 +955,10 @@ impl Preferences {
             _ => {}
         }
         if let Some((id, task)) = job {
+            let selected = self.cache_dialog.selected;
+            self.cleaning_account = (matches!(task, DataAction::Clean)
+                && (selected.body || selected.attachments))
+                .then(|| id.clone());
             let root = root.to_owned();
             let (tx, rx) = mpsc::channel();
             self.message.clear();
@@ -960,7 +966,7 @@ impl Preferences {
             std::thread::spawn(move || {
                 let result = Store::open(&root).and_then(|mut db| {
                     match task {
-                        DataAction::Clean => db.clear_cache(&id)?,
+                        DataAction::Clean => db.clear_cache(&id, selected)?,
                         DataAction::Reindex => db.reindex(Some(&id))?,
                         DataAction::Export => {
                             db.export_account(&id, &path.ok_or(Error::Invalid)?)?

@@ -318,22 +318,21 @@ impl ContactTransfers {
                 }
                 let raw = match &db {
                     Err(_) => Err("无法读取本地邮件"),
-                    Ok(db) => match sources.get(&selection.account) {
-                        Some((account, secret)) => {
-                            let body =
-                                db.fetch_body(id.0, account, secret.as_ref().map(|s| s.as_str()));
-                            result.refreshed |= body.is_ok();
-                            body.map_err(|e| e.message())
-                        }
-                        None => {
-                            db.0.query_row(
-                                "SELECT body FROM messages WHERE key=?1 AND account=?2",
-                                rusqlite::params![id.0, selection.account],
-                                |row| row.get::<_, Option<Vec<u8>>>(0),
-                            )
-                            .map_err(|_| "无法读取本地邮件")
-                            .and_then(|data| data.ok_or("未下载，请联网后重试"))
-                        }
+                    Ok(db) => match db.cached_files(id.0, &selection.account) {
+                        Ok(Some(raw)) => Ok(raw),
+                        Err(error) => Err(error.message()),
+                        Ok(None) => match sources.get(&selection.account) {
+                            Some((account, secret)) => {
+                                let body = db.fetch_body(
+                                    id.0,
+                                    account,
+                                    secret.as_ref().map(|s| s.as_str()),
+                                );
+                                result.refreshed |= body.is_ok();
+                                body.map_err(|e| e.message())
+                            }
+                            None => Err("未下载，请联网后重试"),
+                        },
                     },
                 };
                 let outcome =

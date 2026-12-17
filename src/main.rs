@@ -2,6 +2,7 @@
 
 mod account;
 mod app;
+mod cache;
 mod catalog;
 mod components;
 mod diagnostics;

@@ -1423,6 +1423,117 @@ fn proxy_preferences_isolate_accounts_and_recover_from_failed_writes() {
 }
 
 #[test]
+fn selective_cleanup_keeps_offline_reading_and_does_not_export_a_partial_original() {
+    use crate::{account::Account, diagnostics, outbox::Store};
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    let mut profile = Account::preset("cache@example.org");
+    profile.paused = true;
+    profile.save(&db, "", false).unwrap();
+    db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',1)", [&profile.id])
+        .unwrap();
+    db.0.execute(
+        "INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+         VALUES (?1,'INBOX',1,1,1,'sender','a@example.org','ride','preview',0,1,1,?2)",
+        rusqlite::params![profile.id,include_bytes!("../../assets/mail/ride.eml").as_slice()],
+    ).unwrap();
+    db.reindex(Some(&profile.id)).unwrap();
+    diagnostics::record(
+        dir.path(),
+        &profile.id,
+        diagnostics::Phase::ImapSync,
+        crate::outbox::Error::Network,
+        None,
+    );
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    let click = |h: &mut Harness<Posta>, label: &str| {
+        h.click(Role::Button, label);
+        h.settle();
+    };
+    let wait = |h: &mut Harness<Posta>, ready: fn(&Harness<Posta>) -> bool| {
+        let start = std::time::Instant::now();
+        while !ready(h) {
+            h.frame();
+            assert!(start.elapsed() < Duration::from_secs(8));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        h.settle();
+    };
+    click(&mut h, zh::SETTINGS);
+    h.click(Role::Link, zh::NETWORK_DATA);
+    h.settle();
+    let open = |h: &mut Harness<Posta>| {
+        click(h, zh::CLEAN_CACHE);
+        wait(h, |h| h.find(Role::CheckBox, zh::CACHE_BODY).is_some());
+    };
+    open(&mut h);
+    capture(&h, "select-cache");
+    h.click(Role::CheckBox, zh::CACHE_FILES);
+    h.click(Role::CheckBox, zh::CACHE_BODY);
+    h.settle();
+    assert!(h.get(Role::Button, zh::CLEAN_CONFIRM).node.is_disabled());
+    h.click(Role::CheckBox, zh::CACHE_LOGS);
+    h.settle();
+    click(&mut h, zh::CLEAN_CONFIRM);
+    wait(&mut h, |h| h.app.preferences.busy.is_none());
+    assert_eq!(diagnostics::log_bytes(dir.path()).unwrap(), 0);
+    assert!(db.cache_sizes(&profile.id).unwrap().attachments > 0);
+    open(&mut h);
+    h.click(Role::CheckBox, zh::CACHE_BODY);
+    h.settle();
+    click(&mut h, zh::CLEAN_CONFIRM);
+    wait(&mut h, |h| h.app.preferences.busy.is_none());
+    assert_eq!(db.cache_sizes(&profile.id).unwrap().attachments, 0);
+    click(&mut h, zh::RETURN_MAIL);
+    wait(&mut h, |h| {
+        h.find(Role::Button, zh::DOWNLOAD_COMPLETE).is_some()
+    });
+    capture(&h, "cache-retained-body");
+    click(&mut h, zh::MORE);
+    assert!(h.find(Role::MenuItem, zh::EXPORT).is_none());
+    assert!(h.find(Role::MenuItem, zh::RAW).is_none());
+    h.key(Key::Escape);
+    h.settle();
+    click(&mut h, zh::FORWARD);
+    assert!(h.app.editor.is_none());
+    click(&mut h, zh::DOWNLOAD_COMPLETE);
+    wait(&mut h, |h| {
+        h.app.live.as_ref().unwrap().body_error.is_some()
+    });
+    let live = h.app.live.as_ref().unwrap();
+    assert_eq!(live.body_error, Some(crate::outbox::Error::Paused));
+    assert!(!live.body.as_ref().unwrap().plain.is_empty());
+    let raw = include_bytes!("../../assets/mail/ride.eml").as_slice();
+    db.0.execute("UPDATE messages SET body=?1 WHERE key=1", [raw])
+        .unwrap();
+    click(&mut h, zh::SETTINGS);
+    h.click(Role::Link, zh::NETWORK_DATA);
+    h.settle();
+    open(&mut h);
+    h.click(Role::CheckBox, zh::CACHE_FILES);
+    h.settle();
+    click(&mut h, zh::CLEAN_CONFIRM);
+    wait(&mut h, |h| h.app.preferences.busy.is_none());
+    click(&mut h, zh::RETURN_MAIL);
+    wait(&mut h, |h| {
+        h.find(Role::Button, zh::DOWNLOAD_COMPLETE).is_some()
+    });
+    let mail = h.app.live.as_ref().unwrap().body.as_ref().unwrap();
+    assert_eq!(mail.missing, Some(crate::cache::Missing::Body));
+    assert_eq!(mail.attachments.len(), 1);
+    assert!(
+        mail.attachments
+            .iter()
+            .any(|file| file.name.ends_with(".pdf") && file.data.starts_with(b"%PDF"))
+    );
+    capture(&h, "cache-retained-attachments");
+}
+
+#[test]
 fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
     use crate::{account::Account, outbox::Store};
     let dir = tempfile::tempdir().unwrap();
@@ -1495,13 +1606,28 @@ fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
     finish(&mut h);
     assert!(indexed(1).unwrap().contains("防风外套"));
     assert_eq!(indexed(2).as_deref(), Some("outdated"));
-    click(&mut h, zh::CLEAN_CACHE);
+    let open_cleanup = |h: &mut Harness<Posta>| {
+        click(h, zh::CLEAN_CACHE);
+        let start = std::time::Instant::now();
+        while h.find(Role::CheckBox, zh::CACHE_BODY).is_none() {
+            h.frame();
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.settle();
+    };
+    open_cleanup(&mut h);
     capture(&h, "confirm-cache");
     h.key(Key::Escape);
     h.settle();
     assert!(h.app.preferences.open && h.app.preferences.busy.is_none());
     assert!(db.usage("first").unwrap().cache > 0);
-    click(&mut h, zh::CLEAN_CACHE);
+    open_cleanup(&mut h);
+    h.click(Role::CheckBox, zh::CACHE_BODY);
+    h.settle();
+    assert!(h.get(Role::Button, zh::CLEAN_CONFIRM).node.is_disabled());
+    h.click(Role::CheckBox, zh::CACHE_BODY);
+    h.settle();
     click(&mut h, zh::CLEAN_CONFIRM);
     finish(&mut h);
     assert!(indexed(1).is_none());

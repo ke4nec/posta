@@ -35,6 +35,7 @@ pub enum Command {
     Reply,
     ReplyAll,
     Forward,
+    DownloadComplete,
     Visit(Url),
     Save(Vec<Attachment>),
     Open(Attachment),
@@ -318,7 +319,7 @@ impl Reader {
                     if let Some(a) = actions.organize(ui) {
                         command = Some(Command::Mail(a));
                     }
-                } else if action(ui, IconName::Download, zh::EXPORT) {
+                } else if mail.missing.is_none() && action(ui, IconName::Download, zh::EXPORT) {
                     command = Some(Command::Save(vec![Attachment::new(
                         &format!("{}.eml", mail.subject),
                         mail.raw.clone(),
@@ -351,11 +352,11 @@ impl Reader {
                     if ui.menu_item(zh::FIND).clicked() {
                         self.find();
                     }
-                    if ui.menu_item(zh::RAW).clicked() {
+                    if mail.missing.is_none() && ui.menu_item(zh::RAW).clicked() {
                         self.raw = !self.raw;
                         self.find_visible = false;
                     }
-                    if ui.menu_item(zh::EXPORT).clicked() {
+                    if mail.missing.is_none() && ui.menu_item(zh::EXPORT).clicked() {
                         command = Some(Command::Save(vec![Attachment::new(
                             &format!("{}.eml", mail.subject),
                             mail.raw.clone(),
@@ -541,8 +542,25 @@ impl Reader {
                                 }
                             });
                     }
+                    if let Some(missing) = mail.missing {
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.text(match missing {
+                                crate::cache::Missing::Body => zh::MISSING_BODY,
+                                crate::cache::Missing::Attachments => zh::MISSING_FILES,
+                            })
+                            .w_fill()
+                            .muted()
+                            .text_sm();
+                            if ui.button(zh::DOWNLOAD_COMPLETE).small().clicked() {
+                                command = Some(Command::DownloadComplete);
+                            }
+                        });
+                    }
                     ui.column().pt(18).w_fill().gap(13).children(|ui| {
-                        if self.raw {
+                        if mail.missing == Some(crate::cache::Missing::Body) {
+                            return;
+                        }
+                        if self.raw && mail.missing.is_none() {
                             ui.text(String::from_utf8_lossy(&mail.raw))
                                 .w_fill()
                                 .mono()

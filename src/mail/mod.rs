@@ -22,6 +22,7 @@ pub struct Letter {
     pub images: HashMap<String, Bitmap>,
     pub attachments: Vec<Attachment>,
     pub raw: Arc<[u8]>,
+    pub missing: Option<crate::cache::Missing>,
     pub cc: String,
     pub reply_to: String,
     pub message_id: Option<String>,
@@ -65,6 +66,42 @@ pub fn decode_image(bytes: &[u8]) -> Option<Bitmap> {
     }
 }
 
+pub(crate) fn embedded_parts(message: &mail_parser::Message<'_>) -> Vec<usize> {
+    let Some(document) = html_document(message) else {
+        return Vec::new();
+    };
+    let embedded = embedded_ids(&document);
+    message
+        .attachments()
+        .enumerate()
+        .filter_map(|(index, part)| {
+            let id = part.content_id()?;
+            (embedded.contains(id) && decode_image(part.contents()).is_some()).then_some(index)
+        })
+        .collect()
+}
+
+fn html_document(message: &mail_parser::Message<'_>) -> Option<Document> {
+    message.html_bodies().find_map(|part| match &part.body {
+        PartType::Html(body) => Some(Document::html(body)),
+        _ => None,
+    })
+}
+
+fn embedded_ids(document: &Document) -> std::collections::HashSet<&str> {
+    document
+        .0
+        .iter()
+        .filter_map(|paragraph| match &paragraph.block {
+            Block::Picture {
+                source: Image::Embedded(key),
+                ..
+            } => Some(key.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn parse_owned(raw: Arc<[u8]>) -> Result<Letter, &'static str> {
     let message = MessageParser::default()
         .parse(raw.as_ref())
@@ -79,27 +116,11 @@ fn parse_owned(raw: Arc<[u8]>) -> Result<Letter, &'static str> {
         PartType::Text(body) => Some(body.as_ref()),
         _ => None,
     });
-    let mut document = message
-        .html_bodies()
-        .find_map(|part| match &part.body {
-            PartType::Html(body) => Some(Document::html(body)),
-            _ => None,
-        })
-        .unwrap_or_default();
+    let mut document = html_document(&message).unwrap_or_default();
     if document.0.is_empty() {
         document = Document::plain(plain.unwrap_or_default());
     }
-    let embedded: std::collections::HashSet<_> = document
-        .0
-        .iter()
-        .filter_map(|paragraph| match &paragraph.block {
-            Block::Picture {
-                source: Image::Embedded(key),
-                ..
-            } => Some(key.as_str()),
-            _ => None,
-        })
-        .collect();
+    let embedded = embedded_ids(&document);
     let mut images = HashMap::new();
     let mut attachments = Vec::new();
     for part in message.attachments() {
@@ -124,6 +145,7 @@ fn parse_owned(raw: Arc<[u8]>) -> Result<Letter, &'static str> {
         recipient: addresses(message.to()),
         cc: addresses(message.cc()),
         raw: raw.clone(),
+        missing: None,
         reply_to: addresses(message.reply_to()),
         message_id: message.message_id().map(str::to_owned),
         references: message

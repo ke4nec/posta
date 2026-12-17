@@ -22,11 +22,18 @@ pub fn schema(db: &Connection) -> Result<()> {
         FOREIGN KEY(account,name) REFERENCES folders(account,name) ON DELETE CASCADE ON UPDATE CASCADE);
     CREATE TABLE IF NOT EXISTS sorts(view TEXT PRIMARY KEY,mode INTEGER);
     CREATE TABLE IF NOT EXISTS missing(message INTEGER PRIMARY KEY REFERENCES messages(key) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS partial_cache(
+        message INTEGER PRIMARY KEY REFERENCES messages(key) ON DELETE CASCADE,
+        body_only INTEGER NOT NULL CHECK(body_only IN (0,1)), mime BLOB NOT NULL,
+        embedded TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS restored_mime AFTER UPDATE OF body ON messages
+        WHEN NEW.body IS NOT NULL BEGIN DELETE FROM partial_cache WHERE message=NEW.key; END;
     CREATE TEMP VIEW IF NOT EXISTS recoverable_imap AS
-        SELECT m.key, m.account, length(m.body) AS bytes
+        SELECT m.key, m.account, coalesce(length(m.body),length(p.mime)) AS bytes
         FROM messages m JOIN folders f
             ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
-        WHERE m.body IS NOT NULL AND m.validity>0 AND m.uid>0
+        LEFT JOIN partial_cache p ON p.message=m.key
+        WHERE (m.body IS NOT NULL OR p.message IS NOT NULL) AND m.validity>0 AND m.uid>0
             AND NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key)
             AND NOT EXISTS(SELECT 1 FROM actions WHERE message=m.key)
             AND NOT EXISTS(SELECT 1 FROM folder_ops WHERE account=m.account AND folder=m.folder);
@@ -228,13 +235,27 @@ impl Store {
     }
 
     pub fn reindex(&self, account: Option<&str>) -> Result<()> {
-        let mut statement=self.0.prepare("SELECT m.key,m.body FROM messages m LEFT JOIN search_content s ON s.message=m.key WHERE m.body IS NOT NULL
-            AND ((?1 IS NULL AND s.body IS NULL) OR m.account=?1)")?;
+        let mut statement = self.0.prepare(
+            "SELECT m.key,coalesce(m.body,p.mime),p.body_only
+            FROM messages m LEFT JOIN search_content s ON s.message=m.key
+            LEFT JOIN partial_cache p ON p.message=m.key
+            WHERE (m.body IS NOT NULL OR p.body_only=1)
+            AND ((?1 IS NULL AND s.body IS NULL) OR m.account=?1)",
+        )?;
         let mut rows = statement.query([account])?;
         while let Some(r) = rows.next()? {
             let raw = r.get::<_, Vec<u8>>(1)?;
             if let Some(mail) = mail_parser::MessageParser::default().parse(&raw) {
-                index_mail(&self.0, r.get(0)?, &mail, Some(raw.len() as u64), true)?;
+                let key: i64 = r.get(0)?;
+                if r.get::<_, Option<bool>>(2)?.is_some() {
+                    let body = mail.body_text(0).unwrap_or_default().to_lowercase();
+                    self.0.execute(
+                        "UPDATE search_content SET body=?2 WHERE message=?1",
+                        params![key, body],
+                    )?;
+                } else {
+                    index_mail(&self.0, key, &mail, Some(raw.len() as u64), true)?;
+                }
             }
         }
         Ok(())

@@ -82,6 +82,31 @@ fn append(root: &Path, event: &Event) -> io::Result<()> {
         .write_all(&line)
 }
 
+pub fn log_bytes(root: &Path) -> Result<i64> {
+    let _guard = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut bytes = 0;
+    for name in LOGS {
+        match fs::symlink_metadata(root.join("cache").join(name)) {
+            Ok(meta) if meta.is_file() => bytes += meta.len() as i64,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(Error::Storage),
+        }
+    }
+    Ok(bytes)
+}
+
+pub fn clear_logs(root: &Path) -> Result<()> {
+    let _guard = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    for name in LOGS {
+        match fs::remove_file(root.join("cache").join(name)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(Error::Storage),
+        }
+    }
+    Ok(())
+}
+
 fn events(root: &Path) -> io::Result<Vec<u8>> {
     let _guard = FILES.lock().unwrap_or_else(|e| e.into_inner());
     let mut output = Vec::new();

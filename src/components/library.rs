@@ -1045,7 +1045,7 @@ impl Library {
                                     r.time,
                                     r.subject,
                                     super::file_size(f.bytes),
-                                    if r.cached {
+                                    if r.files_cached {
                                         zh::CACHED
                                     } else {
                                         zh::NOT_DOWNLOADED

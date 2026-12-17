@@ -23,6 +23,7 @@ pub struct Record {
     pub to: String,
     pub cc: String,
     pub cached: bool,
+    pub files_cached: bool,
     pub body_hit: bool,
     pub body_field_hit: bool,
     pub snippet: String,
@@ -169,8 +170,9 @@ impl Store {
             EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='junk' AND r.name=m.folder),
             EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='trash' AND r.name=m.folder),
             (SELECT group_concat(tag) FROM tagged WHERE message=m.key),coalesce(p.value,0),strftime('%Y-%m-%d',m.stamp,'unixepoch','localtime'),
-            s.recipients,s.cc,s.files,s.bytes,m.body IS NOT NULL,(SELECT due FROM reminders WHERE message=m.key AND done=0)
-            FROM messages m LEFT JOIN search_content s ON s.message=m.key LEFT JOIN priorities p ON p.message=m.key JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity WHERE NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key) AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped') ORDER BY stamp DESC,key DESC")?;
+            s.recipients,s.cc,s.files,s.bytes,(m.body IS NOT NULL OR c.body_only IS 1),(SELECT due FROM reminders WHERE message=m.key AND done=0),
+            (m.body IS NOT NULL OR c.body_only IS 0)
+            FROM messages m LEFT JOIN partial_cache c ON c.message=m.key LEFT JOIN search_content s ON s.message=m.key LEFT JOIN priorities p ON p.message=m.key JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity WHERE NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key) AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped') ORDER BY stamp DESC,key DESC")?;
         Ok(query
             .query_map([], |row| {
                 Ok(Record {
@@ -205,6 +207,7 @@ impl Store {
                     bytes: row.get::<_, Option<i64>>(20)?.map(|n| n as u64),
                     cached: row.get(21)?,
                     reminder: row.get(22)?,
+                    files_cached: row.get(23)?,
                     body_hit: false,
                     body_field_hit: false,
                     snippet: String::new(),
@@ -468,7 +471,7 @@ impl Store {
             if !names.is_empty() {
                 let files = serde_json::to_string(&names).map_err(|_| Error::Invalid)?;
                 tx.execute(
-                    "UPDATE search_content SET files=?2 WHERE message=?1 AND body IS NULL",
+                    "UPDATE search_content SET files=?2 WHERE message=?1 AND body IS NULL AND NOT EXISTS(SELECT 1 FROM partial_cache WHERE message=?1)",
                     params![key, files],
                 )?;
             }

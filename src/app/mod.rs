@@ -583,6 +583,14 @@ impl App for Posta {
         }
         if let Some((refreshed, status)) = self.contact_transfers.update(ui) {
             if let Some(live) = &mut self.live {
+                if refreshed
+                    && live
+                        .body
+                        .as_ref()
+                        .is_some_and(|mail| mail.missing.is_some())
+                {
+                    live.invalidate_mail();
+                }
                 live.reload |= refreshed;
             }
             if !self
@@ -599,6 +607,20 @@ impl App for Posta {
         if self.preferences.update()
             && let Some(live) = &mut self.live
         {
+            if let Some(account) = self.preferences.cleaning_account.take()
+                && let Some(key) = live.loaded
+                && self.inbox.as_ref().is_some_and(|inbox| {
+                    inbox
+                        .records
+                        .iter()
+                        .any(|r| r.key == key && r.account == account)
+                })
+            {
+                live.invalidate_mail();
+                if self.local.is_none() {
+                    self.reader = Reader::new(&self.settings);
+                }
+            }
             live.reload = true;
         }
         if !self.preferences.open
