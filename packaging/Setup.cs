@@ -1,7 +1,6 @@
 using Microsoft.Win32;
 using System;
 using System.Diagnostics;
-using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -11,8 +10,7 @@ internal static class Setup
 {
     static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static readonly string Install = Path.Combine(Local, "Programs", "Posta");
-    static readonly string App = Path.Combine(Install, "posta.exe");
-    static readonly string Uninstaller = Path.Combine(Install, "Uninstall.exe");
+    static readonly Installation Files = new Installation(Install);
     static readonly string Shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Posta.lnk");
     const string Caps = @"Software\Posta\Capabilities";
     const string Classes = @"Software\Classes\";
@@ -29,7 +27,6 @@ internal static class Setup
             throw new IOException("目标路径包含重定向，请检查 " + path);
     }
 
-    static readonly Stack<Action> Rollback = new Stack<Action>();
     static bool removing = false;
 
     static string Read(string path, string name)
@@ -38,15 +35,34 @@ internal static class Setup
             return key == null ? null : key.GetValue(name) as string;
     }
 
+    static RegistryKey OpenForWrite(string path)
+    {
+        var existing = Registry.CurrentUser.OpenSubKey(path, true);
+        if (existing != null || removing) return existing;
+        var created = Registry.CurrentUser.CreateSubKey(path);
+        Files.OnRollback(delegate { RemoveEmpty(path); });
+        return created;
+    }
+
     static void Write(string path, string name, string value)
     {
-        using (var key = removing ? Registry.CurrentUser.OpenSubKey(path, true) : Registry.CurrentUser.CreateSubKey(path))
+        using (var key = OpenForWrite(path))
         {
             if (key == null) return;
             var before = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
             if (removing)
             {
-                if (value == before as string) key.DeleteValue(name, false);
+                if (value != before as string) return;
+                var kind = key.GetValueKind(name);
+                key.DeleteValue(name, false);
+                Files.OnRollback(delegate {
+                    using (var saved = Registry.CurrentUser.CreateSubKey(path))
+                    {
+                        var current = saved.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                        if (current == null) saved.SetValue(name, value, kind);
+                        else if (current as string != value) throw new IOException("注册项已更改，请检查 " + path);
+                    }
+                });
                 return;
             }
             if (before != null)
@@ -55,9 +71,10 @@ internal static class Setup
                 return;
             }
             key.SetValue(name, value);
-            Rollback.Push(delegate {
+            Files.OnRollback(delegate {
                 using (var saved = Registry.CurrentUser.OpenSubKey(path, true))
-                    if (saved != null && saved.GetValue(name) as string == value) saved.DeleteValue(name, false);
+                    if (saved != null && saved.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string == value)
+                        saved.DeleteValue(name, false);
             });
         }
     }
@@ -79,22 +96,29 @@ internal static class Setup
         foreach (var kind in new [] { "Posta.EML", "Posta.Mailto" })
         {
             Write(Classes + kind, "", "Posta 邮件");
-            Write(Classes + kind + @"\shell\open\command", "", "\"" + App + "\" \"%1\"");
+            Write(Classes + kind + @"\shell\open\command", "", "\"" + Files.App + "\" \"%1\"");
         }
         Write(Classes + "Posta.Mailto", "URL Protocol", "");
         Write(Classes + @".eml\OpenWithProgids", "Posta.EML", "");
         Write(Classes + @"AppUserModelId\Posta.Desktop", "DisplayName", "Posta");
         Write(Product, "DisplayName", "Posta");
         Write(Product, "DisplayVersion", "0.1.0");
-        Write(Product, "DisplayIcon", App);
+        Write(Product, "DisplayIcon", Files.App);
         Write(Product, "InstallLocation", Install);
-        Write(Product, "UninstallString", "\"" + Uninstaller + "\"");
+        Write(Product, "UninstallString", "\"" + Files.Uninstaller + "\"");
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
         dynamic link = shell.CreateShortcut(Shortcut);
         if (removing)
         {
-            if (File.Exists(Shortcut) && String.Equals(link.TargetPath, App, StringComparison.OrdinalIgnoreCase))
+            if (File.Exists(Shortcut) && String.Equals(link.TargetPath, Files.App, StringComparison.OrdinalIgnoreCase))
+            {
+                var contents = File.ReadAllBytes(Shortcut);
                 File.Delete(Shortcut);
+                Files.OnRollback(delegate {
+                    using (var output = new FileStream(Shortcut, FileMode.CreateNew, FileAccess.Write))
+                        output.Write(contents, 0, contents.Length);
+                });
+            }
             foreach (var kind in new [] { "Posta.EML", "Posta.Mailto" })
                 foreach (var part in new [] { @"\shell\open\command", @"\shell\open", @"\shell", "" })
                     RemoveEmpty(Classes + kind + part);
@@ -104,46 +128,45 @@ internal static class Setup
         }
         else if (!File.Exists(Shortcut))
         {
-            link.TargetPath = App;
+            link.TargetPath = Files.App;
             link.WorkingDirectory = Install;
+            Files.OnRollback(delegate { File.Delete(Shortcut); });
             link.Save();
-            Rollback.Push(delegate { File.Delete(Shortcut); });
         }
-        else if (!String.Equals(link.TargetPath, App, StringComparison.OrdinalIgnoreCase))
+        else if (!String.Equals(link.TargetPath, Files.App, StringComparison.OrdinalIgnoreCase))
             throw new IOException("开始菜单存在同名快捷方式。");
-        SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
     }
 
 #if REMOVE
     static bool Remove()
     {
-        if (!String.Equals(Application.ExecutablePath, Uninstaller, StringComparison.OrdinalIgnoreCase))
+        if (!String.Equals(Application.ExecutablePath, Files.Uninstaller, StringComparison.OrdinalIgnoreCase))
             throw new IOException("请从 Windows 已安装的应用中卸载 Posta。");
         var choice = MessageBox.Show("卸载 Posta 时保留本机邮件、设置和凭据？\n选择“否”会永久删除这些本机数据。", "卸载 Posta",
             MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
         if (choice == DialogResult.Cancel) return false;
-        if (choice == DialogResult.No)
-        {
-            using (var process = Process.Start(new ProcessStartInfo(App, "--remove-local-data") { UseShellExecute = false }))
-            {
-                process.WaitForExit();
-                if (process.ExitCode != 0) throw new IOException("清理已取消或未完成。请先处理发件箱中的待发邮件，退出 Posta 后重试。");
-            }
-        }
-        using (var key = Registry.CurrentUser.OpenSubKey(Run, true))
-        {
-            string entry = key == null ? null : key.GetValue("Posta") as string;
-            if (entry == "\"" + App + "\"" || entry == "\"" + App + "\" --tray")
-                key.DeleteValue("Posta", false);
-        }
-        File.Delete(App);
-        removing = true;
-        Register();
-        // Windows holds the image until process exit. Move it to a unique temporary name.
-        var temp = Path.Combine(Path.GetTempPath(), "Posta-" + Guid.NewGuid().ToString("N") + ".tmp");
-        File.Move(Uninstaller, temp);
-        if (Directory.GetFileSystemEntries(Install).Length == 0) Directory.Delete(Install);
+        var temp = Path.Combine(Local, "Temp");
+        CheckPath(temp);
+        Files.Remove(temp, Unregister, choice == DialogResult.No ? (Action<string>)ClearData : null);
         return true;
+    }
+
+    static void ClearData(string executable)
+    {
+        using (var process = Process.Start(new ProcessStartInfo(executable, "--remove-local-data") { UseShellExecute = false }))
+        {
+            process.WaitForExit();
+            if (process.ExitCode != 0) throw new IOException("清理已取消或未完成。请先处理发件箱中的待发邮件，退出 Posta 后重试。");
+        }
+    }
+
+    static void Unregister()
+    {
+        removing = true;
+        var entry = Read(Run, "Posta");
+        if (entry == "\"" + Files.App + "\"" || entry == "\"" + Files.App + "\" --tray")
+            Write(Run, "Posta", entry);
+        Register();
     }
 #else
     static void Payload(string name, string destination)
@@ -165,43 +188,6 @@ internal static class Setup
                 input.CopyTo(output);
         }
     }
-
-    static void InstallFiles()
-    {
-        Directory.CreateDirectory(Install);
-        var files = new [] { App, Uninstaller };
-        string suffix = "." + Guid.NewGuid().ToString("N");
-        int replaced = 0;
-        bool complete = false;
-        try
-        {
-            foreach (var file in files) Payload(Path.GetFileName(file), file + suffix);
-            foreach (var file in files)
-            {
-                if (File.Exists(file)) File.Replace(file + suffix, file, file + suffix + ".old");
-                else File.Move(file + suffix, file);
-                replaced++;
-            }
-            Register();
-            complete = true;
-        }
-        finally
-        {
-            if (!complete)
-                while (Rollback.Count != 0) Rollback.Pop()();
-            for (int i = 0; i < files.Length; i++)
-            {
-                var temp = files[i] + suffix;
-                File.Delete(temp);
-                if (!complete && i < replaced)
-                {
-                    if (File.Exists(temp + ".old")) File.Replace(temp + ".old", files[i], null);
-                    else File.Delete(files[i]);
-                }
-                if (complete) File.Delete(temp + ".old");
-            }
-        }
-    }
 #endif
 
     // Keep the handle alive across the confirmation and any cleanup subprocess.
@@ -218,22 +204,23 @@ internal static class Setup
     {
         CheckPath(Path.Combine(Local, "Programs"));
         CheckPath(Install);
-        CheckPath(App);
-        CheckPath(Uninstaller);
+        CheckPath(Files.App);
+        CheckPath(Files.Uninstaller);
         CheckPath(Shortcut);
         var registered = Read(Product, "InstallLocation");
         if (!String.Equals(registered, Install, StringComparison.OrdinalIgnoreCase)
-            && (registered != null || File.Exists(App) || File.Exists(Uninstaller)))
+            && (registered != null || File.Exists(Files.App) || File.Exists(Files.Uninstaller)))
             throw new IOException("安装位置存在其他程序，请核对 " + Install);
         if (Process.GetProcessesByName("posta").Length != 0) throw new IOException("请先彻底退出 Posta。");
 #if REMOVE
-        return Remove();
+        if (!Remove()) return false;
 #else
         if (MessageBox.Show("为当前用户安装 Posta？\n" + Install + "\n将添加开始菜单快捷方式和邮件关联选项。", "安装 Posta",
             MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return false;
-        InstallFiles();
-        return true;
+        Files.Install(Payload, Register);
 #endif
+        SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+        return true;
     }
 
     [STAThread]
