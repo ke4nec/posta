@@ -284,6 +284,12 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::change_in(&tx, key, change)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn change_in(tx: &rusqlite::Transaction<'_>, key: i64, change: Change) -> Result<()> {
         let (account, folder, validity, uid, subject): (String, String, u32, u32, String) = tx
             .query_row(
                 "SELECT account,folder,validity,uid,subject FROM messages WHERE key=?1",
@@ -372,7 +378,6 @@ impl Store {
             tx.execute("INSERT INTO actions(message,account,folder,validity,uid,subject,kind,target,phase,due)
                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'ready',?9)",params![key,account,folder,validity,uid,subject,kind,target,now()+delay])?;
         }
-        tx.commit()?;
         Ok(())
     }
 
@@ -404,16 +409,31 @@ impl Store {
     }
 
     pub fn reapply(&mut self, id: i64, key: i64) -> Result<()> {
-        let (kind,target):(String,String)=self.0.query_row(
-            "SELECT kind,target FROM actions WHERE id=?1 AND phase='conflict' AND account=(SELECT account FROM messages WHERE key=?2)",
-            params![id,key],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (kind, target): (String, String) = tx
+            .query_row(
+                "SELECT a.kind,a.target FROM actions a
+                 JOIN messages m ON m.account=a.account
+                 JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
+                 WHERE a.id=?1 AND a.phase='conflict' AND m.key=?2
+                   AND NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key)
+                   AND NOT EXISTS(SELECT 1 FROM actions WHERE message=m.key AND phase='unmapped')",
+                params![id, key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::Conflict)?;
         let change = match kind.as_str() {
             "read" => Change::Read(target == "true"),
             "star" => Change::Star(target == "true"),
             _ => return Err(Error::Conflict),
         };
-        self.change(key, change)?;
-        self.resolve(id, false)
+        Self::change_in(&tx, key, change)?;
+        tx.execute("DELETE FROM actions WHERE id=?1 AND phase='conflict'", [id])?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn resolve(&self, id: i64, copy: bool) -> Result<()> {
@@ -667,6 +687,56 @@ mod tests {
         assert_eq!(db.locate(1).unwrap().folder, "Trash");
         assert!(db.job_list("a").unwrap().is_empty());
     }
+    #[test]
+    fn reapplying_a_conflict_commits_the_selected_mail_and_queue_together() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Store::open(root.path()).unwrap();
+        db.0.execute_batch("
+            INSERT INTO folders VALUES('a','INBOX',3),('a','Archive',6),('b','Archive',6);
+            INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+            VALUES(1,'a','INBOX',3,4,0,'A','','same','',1,0,0),
+                  (2,'a','Archive',6,4,0,'A','','same','',1,0,0),
+                  (3,'b','Archive',6,4,0,'A','','same','',1,0,0),
+                  (4,'a','INBOX',3,5,0,'A','','same','',1,0,0);
+        ").unwrap();
+        db.change(1, Change::Star(true)).unwrap();
+        db.prune("a", "INBOX", 3, &HashSet::from([5])).unwrap();
+        let issues = db.issues().unwrap();
+        assert_eq!(issues.len(), 1);
+        let id = issues[0].0;
+        assert!(db.reapply(id, 3).is_err());
+        db.0.execute_batch(
+            "
+            CREATE TEMP TRIGGER fail_cleanup BEFORE DELETE ON actions WHEN OLD.phase='conflict'
+            BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;
+        ",
+        )
+        .unwrap();
+        assert!(db.reapply(id, 2).is_err());
+        drop(db);
+        let mut db = Store::open(root.path()).unwrap();
+        assert_eq!(db.issues().unwrap(), issues);
+        assert!(db.job_list("a").unwrap().is_empty());
+        assert!(db.index().unwrap().iter().all(|r| !r.starred && !r.pending));
+        assert!(db.reapply(id, 1).is_err());
+        db.reapply(id, 2).unwrap();
+        assert!(db.reapply(id, 2).is_err());
+        assert!(db.issues().unwrap().is_empty());
+        let jobs = db.job_list("a").unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(
+            (jobs[0].key, jobs[0].folder.as_str(), jobs[0].uid),
+            (2, "Archive", 4)
+        );
+        let copies = db.index().unwrap();
+        assert_eq!(copies.len(), 3);
+        assert!(
+            copies
+                .iter()
+                .all(|r| r.unread && r.starred == (r.key == 2) && r.pending == r.starred)
+        );
+    }
+
     #[test]
     fn stale_actions_and_lost_copy_results_survive_restart_without_repeating() {
         let root = tempfile::tempdir().unwrap();
