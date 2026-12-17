@@ -1,6 +1,11 @@
 use super::{
-    cache::CacheDialog, diagnostic::DiagnosticExport, proxy::ProxyEditor, rule,
-    send_buffer::SendBuffer, space::SpacePanel,
+    cache::CacheDialog,
+    diagnostic::DiagnosticExport,
+    proxy::ProxyEditor,
+    removal::{self, LocalMail},
+    rule,
+    send_buffer::SendBuffer,
+    space::SpacePanel,
 };
 use crate::{
     account::Account,
@@ -9,7 +14,7 @@ use crate::{
     storage::Usage,
     zh,
 };
-use cpui::{Color, FileDialog, FileDialogOutcome, IconName as I, Key, Ui};
+use cpui::{Color, FileDialogOutcome, IconName as I, Key, Ui};
 use std::{
     path::Path,
     sync::mpsc::{self, Receiver},
@@ -296,6 +301,7 @@ pub(super) fn data_size(bytes: i64) -> String {
 
 pub enum PreferencesAction {
     MoveUp(usize),
+    Outbox(String),
     Remove(String, Usage),
     Configure(Option<usize>),
     Pause(usize),
@@ -320,9 +326,8 @@ pub struct Preferences {
     cache_dialog: CacheDialog,
     space: SpacePanel,
     pub cleaning_account: Option<String>,
-    pending: Option<(String, Usage)>,
+    local_mail: Option<LocalMail>,
     pub message: String,
-    pick: Option<String>,
 }
 
 impl Preferences {
@@ -390,7 +395,7 @@ impl Preferences {
         self.page = Page::General;
         self.sort = sort;
         self.clear_fields();
-        self.pending = None;
+        self.local_mail = None;
     }
 
     fn notifications(
@@ -526,12 +531,10 @@ impl Preferences {
                         .clicked()
                     {
                         match db.usage(&account.id) {
-                            Ok(usage) if usage.pending > 0 => {
-                                self.message = "请先在发件箱处理待发任务".into()
-                            }
                             Ok(usage) => {
-                                self.pending = Some((account.id.clone(), usage));
-                                ui.open_dialog("remove-account");
+                                self.local_mail =
+                                    Some(LocalMail::new(account.id.clone(), usage, true));
+                                ui.open_dialog(removal::DIALOG);
                             }
                             Err(e) => self.message = e.message().into(),
                         }
@@ -702,7 +705,6 @@ impl Preferences {
         }
         let mut job = None;
         let mut action = None;
-        let mut export = false;
         let mut destination = None;
         let old = (settings.autostart, settings.silent);
         let width = ui.window_size().0;
@@ -834,7 +836,17 @@ impl Preferences {
                                     self.maintenance = Some((id, task));
                                     ui.open_dialog(MAINTENANCE);
                                 }
-                                Some(DataAction::Export) => export = true,
+                                Some(DataAction::Export) => {
+                                    let id = self.space.target.clone();
+                                    match db.usage(&id) {
+                                        Ok(usage) => {
+                                            self.local_mail =
+                                                Some(LocalMail::new(id, usage, false));
+                                            ui.open_dialog(removal::DIALOG);
+                                        }
+                                        Err(e) => self.message = e.message().into(),
+                                    }
+                                }
                                 Some(DataAction::Diagnostic) | None => {}
                             },
                         }
@@ -877,10 +889,31 @@ impl Preferences {
                 ui.close_dialog(MAINTENANCE);
                 self.message = Error::Conflict.message().into();
             }
-        } else if !ui.is_dialog_open("remove-account")
-            && ui.input().preedit.is_empty()
-            && ui.take_key(Key::Escape)
-        {
+        } else if ui.is_dialog_open(removal::DIALOG) {
+            if let Some(mail) = &mut self.local_mail
+                && let Some(profile) = accounts.iter().find(|a| a.id == mail.account)
+            {
+                match mail.show(ui, profile) {
+                    Some(removal::Action::Remove) => {
+                        action = Some(PreferencesAction::Remove(
+                            mail.account.clone(),
+                            mail.usage.clone(),
+                        ))
+                    }
+                    Some(removal::Action::Outbox) => {
+                        action = Some(PreferencesAction::Outbox(mail.account.clone()))
+                    }
+                    Some(removal::Action::Export(folder)) => {
+                        destination = Some(folder);
+                        job = Some((mail.account.clone(), DataAction::Export));
+                    }
+                    Some(removal::Action::Pick) | None => {}
+                }
+            } else {
+                ui.close_dialog(removal::DIALOG);
+                self.message = Error::Conflict.message().into();
+            }
+        } else if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
             if self.space.details {
                 self.space.details = false;
                 ui.request_repaint();
@@ -897,22 +930,14 @@ impl Preferences {
             (settings.autostart, settings.silent) = old;
             self.message = "设置登录启动失败，请检查当前用户权限".into();
         }
-        if let Some((id, usage)) = &self.pending
-            && let Some(account) = accounts.iter().find(|p| p.id == *id)
-            && ui.alert_dialog("remove-account", format!("移除 {}？", account.email))
-                .description(format!("将删除本机 POP3 邮件 {} 封、草稿 {} 封、已发送 {} 封、标签关联 {} 条和活动提醒 {} 项。",
-                    usage.local, usage.drafts, usage.sent, usage.tags, usage.reminders))
-                .cancel("取消").confirm("移除账户").danger().confirmed()
-        {
-            action = self.pending.take().map(|(id, usage)| PreferencesAction::Remove(id, usage));
-        }
-        if export {
-            self.pick = Some(self.space.target.clone());
-            ui.show_file_dialog("export-account", FileDialog::open_folder());
-        }
         let mut path = None;
-        if let Some(outcome) = ui.file_dialog_outcome("export-account") {
-            let id = self.pick.take().ok_or(Error::Conflict)?;
+        if let Some(outcome) = ui.file_dialog_outcome(removal::PICKER) {
+            let id = self
+                .local_mail
+                .as_ref()
+                .ok_or(Error::Conflict)?
+                .account
+                .clone();
             match outcome {
                 FileDialogOutcome::Chosen(dirs) => {
                     path = dirs.first().cloned();
@@ -932,6 +957,10 @@ impl Preferences {
         }
         if let Some((id, task)) = job {
             let selected = self.cache_dialog.selected;
+            let export = self
+                .local_mail
+                .as_ref()
+                .map(|m| (m.selected, m.selected.count(&m.usage)));
             self.cleaning_account = (matches!(task, DataAction::Clean)
                 && (selected.body || selected.attachments))
                 .then(|| id.clone());
@@ -944,14 +973,16 @@ impl Preferences {
                     match task {
                         DataAction::Clean => db.clear_cache(&id, selected)?,
                         DataAction::Reindex => db.reindex(Some(&id))?,
-                        DataAction::Export => {
-                            db.export_account(&id, &path.ok_or(Error::Invalid)?)?
-                        }
-                        DataAction::Diagnostic => {
+                        DataAction::Export | DataAction::Diagnostic => {
                             let directory = path
                                 .or_else(|| destination.and_then(|folder| folder.path()))
                                 .ok_or(Error::Storage)?;
-                            let saved = crate::diagnostics::export(&db, &directory)?;
+                            let saved = if matches!(task, DataAction::Export) {
+                                let (selection, count) = export.ok_or(Error::Conflict)?;
+                                db.export_account(&id, &directory, selection, count)?
+                            } else {
+                                crate::diagnostics::export(&db, &directory)?
+                            };
                             return Ok(format!("已导出到 {}", saved.display()));
                         }
                     }

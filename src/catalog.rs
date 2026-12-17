@@ -28,6 +28,9 @@ pub fn schema(db: &Connection) -> Result<()> {
         embedded TEXT NOT NULL);
     CREATE TRIGGER IF NOT EXISTS restored_mime AFTER UPDATE OF body ON messages
         WHEN NEW.body IS NOT NULL BEGIN DELETE FROM partial_cache WHERE message=NEW.key; END;
+    CREATE TEMP VIEW IF NOT EXISTS local_sent AS
+        SELECT l.id,l.account FROM letters l JOIN profiles p ON p.id=l.account
+        WHERE l.copy!='none' AND (l.copy!='saved' OR json_extract(p.config,'$.pop'));
     CREATE TEMP VIEW IF NOT EXISTS recoverable_imap AS
         SELECT m.key, m.account, coalesce(length(m.body),length(p.mime)) AS bytes
         FROM messages m JOIN folders f

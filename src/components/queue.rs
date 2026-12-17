@@ -165,6 +165,7 @@ fn reason(recipient: &Recipient) -> Option<String> {
 
 pub struct Queue {
     pub folder: Folder,
+    account: Option<String>,
     expanded: Option<String>,
     prompt: Option<Prompt>,
 }
@@ -174,7 +175,15 @@ impl Queue {
         Self {
             folder,
             expanded: None,
+            account: None,
             prompt: None,
+        }
+    }
+
+    pub fn for_account(account: String) -> Self {
+        Self {
+            account: Some(account),
+            ..Self::new(Folder::Outbox)
         }
     }
 
@@ -187,7 +196,10 @@ impl Queue {
     ) -> Result<Option<Open>> {
         let mut event = None;
         let folder = self.folder;
-        let visible = entries.iter().filter(|entry| folder.contains(entry));
+        let account_id = self.account.clone();
+        let visible = entries.iter().filter(|entry| {
+            folder.contains(entry) && account_id.as_ref().is_none_or(|id| *id == entry.account)
+        });
         let count = visible.clone().count();
         ui.row()
             .w_fill()
@@ -197,6 +209,16 @@ impl Queue {
             .items_center()
             .children(|ui| {
                 ui.text(folder.label()).font_semibold().text_size(18);
+                if let Some(account) = accounts
+                    .iter()
+                    .find(|a| self.account.as_ref() == Some(&a.id))
+                {
+                    ui.text(account.sender_label()).w_fill().truncate().muted();
+                    if ui.button(crate::zh::ALL_TASKS).ghost().clicked() {
+                        self.account = None;
+                        ui.request_repaint();
+                    }
+                }
                 ui.spacer();
                 if ui.button("返回邮箱").ghost().clicked() {
                     event = Some(Ok(Open::Back));

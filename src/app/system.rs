@@ -56,6 +56,20 @@ impl Posta {
         }
         let (id, usage) = match result {
             Ok(Some(PreferencesAction::Remove(id, usage))) => (id, usage),
+            Ok(Some(PreferencesAction::Outbox(id))) => {
+                if let Some(editor) = &mut self.editor
+                    && !editor.save(&mut live.store)
+                {
+                    return;
+                }
+                self.editor = None;
+                self.local = None;
+                self.preferences.open = false;
+                live.queue = Some(crate::components::queue::Queue::for_account(id));
+                live.refresh_entries();
+                ui.request_repaint();
+                return;
+            }
             Ok(Some(PreferencesAction::Close)) => {
                 if self.save_settings && self.settings.save(&live.root).is_err() {
                     self.message = Some(crate::zh::SETTINGS_FAILED);

@@ -21,6 +21,159 @@ fn window(width: u32) -> Harness<Posta> {
 }
 
 #[test]
+fn removal_checks_pending_mail_and_exports_only_selected_local_data() {
+    use crate::{
+        account::Account,
+        components::queue::Folder,
+        outbox::{Draft, Store},
+        storage::ExportSelection,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let mut profile = Account::preset("reader@example.org");
+    profile.label = "订阅".into();
+    profile.paused = true;
+    profile.pop = true;
+    profile.save(&db, "", false).unwrap();
+    let mut other = Account::preset("work@example.org");
+    other.paused = true;
+    other.save(&db, "", false).unwrap();
+    let raw = include_bytes!("../../assets/mail/trip.eml").as_slice();
+    db.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+        VALUES (?1,'INBOX',0,1,1,'sender','from@example.org','trip','',0,0,0,?2)",
+        rusqlite::params![profile.id,raw]).unwrap();
+    let mut draft = Draft::default();
+    draft.content.account = profile.id.clone();
+    draft.content.from = profile.email.clone();
+    draft.content.to = "recipient@example.org".into();
+    draft.content.subject = "待发报销单".into();
+    draft.content.body = "整理发票".into();
+    draft.files.push(crate::mail::attachment::Attachment::new(
+        "报销.pdf",
+        vec![1, 2, 3],
+    ));
+    db.save(&draft, None).unwrap();
+    let mut queued = draft.clone();
+    queued.id = uuid::Uuid::new_v4().to_string();
+    db.save(&queued, Some(60)).unwrap();
+    let mut other_queued = queued.clone();
+    other_queued.id = uuid::Uuid::new_v4().to_string();
+    other_queued.content.account = other.id.clone();
+    other_queued.content.from = other.email.clone();
+    other_queued.content.subject = "另一个邮箱的任务".into();
+    db.save(&other_queued, Some(60)).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    let click = |h: &mut Harness<Posta>, label: &str| {
+        h.click(Role::Button, label);
+        h.settle();
+    };
+    let open = |h: &mut Harness<Posta>| {
+        click(h, zh::SETTINGS);
+        h.click(Role::Link, zh::ACCOUNT_SETTINGS);
+        h.settle();
+        click(h, "移除账户订阅");
+    };
+    open(&mut h);
+    assert!(h.get(Role::Button, zh::REMOVE_ACCOUNT).node.is_disabled());
+    capture(&h, "remove-pending");
+    click(&mut h, zh::EXPORT_EML);
+    assert!(h.get(Role::CheckBox, zh::SENT_COPIES).node.is_disabled());
+    capture(&h, "local-mail-export");
+    h.click(Role::CheckBox, zh::POP_MAIL);
+    h.settle();
+    assert!(h.find(Role::Button, "导出 1 封").is_some());
+    h.click(Role::CheckBox, zh::LOCAL_DRAFTS);
+    h.settle();
+    assert!(h.get(Role::Button, "导出 0 封").node.is_disabled());
+    click(&mut h, zh::CANCEL);
+    click(&mut h, zh::GO_OUTBOX);
+    assert!(h.app.live.as_ref().unwrap().queue.as_ref().unwrap().folder == Folder::Outbox);
+    assert!(h.find(Role::Label, "待处理 · 1 个任务").is_some());
+    assert!(h.find(Role::Label, "另一个邮箱的任务").is_none());
+    capture(&h, "remove-outbox");
+    click(&mut h, zh::ALL_TASKS);
+    assert!(h.find(Role::Label, "待处理 · 2 个任务").is_some());
+    let exports = tempfile::tempdir().unwrap();
+    let selection = ExportSelection {
+        drafts: true,
+        ..Default::default()
+    };
+    assert!(
+        db.export_account(&profile.id, exports.path(), selection, 2)
+            .is_err()
+    );
+    assert_eq!(std::fs::read_dir(exports.path()).unwrap().count(), 0);
+    let invalid = exports.path().join("file");
+    std::fs::write(&invalid, b"original").unwrap();
+    assert!(
+        db.export_account(&profile.id, &invalid, selection, 1)
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&invalid).unwrap(), b"original");
+    let saved = db
+        .export_account(&profile.id, exports.path(), selection, 1)
+        .unwrap();
+    assert_eq!(std::fs::read_dir(&saved).unwrap().count(), 1);
+    let bytes = std::fs::read(saved.join(format!("草稿-{}.eml", draft.id))).unwrap();
+    let mail = mail_parser::MessageParser::default().parse(&bytes).unwrap();
+    assert_eq!(mail.attachments().next().unwrap().contents(), [1, 2, 3]);
+    db.0.execute(
+        "UPDATE recipients SET state='submitted' WHERE letter=?1",
+        [&other_queued.id],
+    )
+    .unwrap();
+    db.0.execute(
+        "UPDATE letters SET copy='saved' WHERE id=?1",
+        [&other_queued.id],
+    )
+    .unwrap();
+    assert_eq!(db.usage(&other.id).unwrap().sent, 0);
+    db.0.execute(
+        "UPDATE letters SET copy='pending' WHERE id=?1",
+        [&other_queued.id],
+    )
+    .unwrap();
+    assert_eq!(db.usage(&other.id).unwrap().sent, 1);
+    let sent = ExportSelection {
+        sent: true,
+        ..Default::default()
+    };
+    let folder = db
+        .export_account(&other.id, exports.path(), sent, 1)
+        .unwrap();
+    assert_eq!(
+        std::fs::read(folder.join(format!("已发送-{}.eml", other_queued.id))).unwrap(),
+        db.sent(&other_queued.id).unwrap()
+    );
+    db.undo(&queued.id).unwrap();
+    click(&mut h, zh::RETURN_MAIL);
+    open(&mut h);
+    capture(&h, "remove-confirm");
+    assert!(!h.get(Role::Button, zh::REMOVE_ACCOUNT).node.is_disabled());
+    click(&mut h, zh::CANCEL);
+    assert_eq!(db.usage(&profile.id).unwrap().local, 1);
+    click(&mut h, "移除账户订阅");
+    click(&mut h, zh::REMOVE_ACCOUNT);
+    let profiles = Account::load(&db).unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].id, other.id);
+    assert_eq!(db.usage(&other.id).unwrap().sent, 1);
+    assert_eq!(db.usage(&profile.id).unwrap().drafts, 0);
+    assert!(
+        !h.app
+            .live
+            .as_ref()
+            .unwrap()
+            .workers
+            .contains_key(&profile.id)
+    );
+}
+
+#[test]
 fn composition_cannot_discard_a_draft() {
     let mut h = window(1280);
     h.click(Role::Button, zh::NEW);

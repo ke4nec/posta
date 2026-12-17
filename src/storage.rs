@@ -18,6 +18,29 @@ pub struct Usage {
     pub protected: i64,
 }
 
+#[derive(Default, Clone, Copy)]
+pub struct ExportSelection {
+    pub pop: bool,
+    pub drafts: bool,
+    pub sent: bool,
+}
+
+impl ExportSelection {
+    pub fn available(usage: &Usage) -> Self {
+        Self {
+            pop: usage.local > 0,
+            drafts: usage.drafts > 0,
+            sent: usage.sent > 0,
+        }
+    }
+
+    pub fn count(self, usage: &Usage) -> i64 {
+        i64::from(self.pop) * usage.local
+            + i64::from(self.drafts) * usage.drafts
+            + i64::from(self.sent) * usage.sent
+    }
+}
+
 #[derive(Default)]
 pub struct MailboxSpace {
     pub usage: Usage,
@@ -156,32 +179,55 @@ impl Store {
         Ok(())
     }
 
-    pub fn export_account(&self, id: &str, path: &Path) -> Result<()> {
+    pub fn export_account(
+        &self,
+        id: &str,
+        path: &Path,
+        selected: ExportSelection,
+        expected: i64,
+    ) -> Result<std::path::PathBuf> {
+        if expected <= 0 {
+            return Err(Error::Invalid);
+        }
+        // Pin draft content and attachment rows to the same read snapshot.
+        let tx = self.0.unchecked_transaction()?;
         let staging = tempfile::Builder::new().prefix("Posta-").tempdir_in(path)?;
-        let save = |name: &str, data: Vec<u8>| -> Result<()> {
+        let mut written = 0;
+        let mut save = |name: &str, data: Vec<u8>| -> Result<()> {
             Attachment::new(name, data).save(staging.path(), &AtomicBool::new(false))?;
+            written += 1;
             Ok(())
         };
-        let mut pop = self
-            .0
-            .prepare("SELECT key,body FROM messages WHERE account=?1 AND validity=0")?;
-        let mut rows = pop.query([id])?;
-        while let Some(r) = rows.next()? {
-            save(&format!("POP3-{}.eml", r.get::<_, i64>(0)?), r.get(1)?)?;
-        }
-        for entry in self.entries()?.into_iter().filter(|e| e.account == id) {
-            if entry.draft.is_some() {
-                let draft = self.draft(&entry.id)?;
-                save(&format!("草稿-{}.eml", entry.id), draft.eml()?)?;
-            } else if entry.copy != "none" {
-                save(&format!("已发送-{}.eml", entry.id), self.sent(&entry.id)?)?;
+        if selected.pop {
+            let mut pop =
+                tx.prepare("SELECT key,body FROM messages WHERE account=?1 AND validity=0")?;
+            let mut rows = pop.query([id])?;
+            while let Some(r) = rows.next()? {
+                save(&format!("POP3-{}.eml", r.get::<_, i64>(0)?), r.get(1)?)?;
             }
         }
-        std::fs::rename(
-            staging.path(),
-            path.join(format!("Posta-{}", uuid::Uuid::new_v4())),
-        )?;
-        Ok(())
+        if selected.drafts || selected.sent {
+            let mut letters = tx.prepare(
+                "SELECT id,wire IS NULL FROM letters WHERE account=?1 AND
+                  ((?2 AND wire IS NULL) OR (?3 AND wire IS NOT NULL AND id IN (SELECT id FROM local_sent WHERE account=?1)))",
+            )?;
+            let mut rows = letters.query(params![id, selected.drafts, selected.sent])?;
+            while let Some(row) = rows.next()? {
+                let key: String = row.get(0)?;
+                if row.get::<_, bool>(1)? {
+                    save(&format!("草稿-{key}.eml"), self.draft(&key)?.eml()?)?;
+                } else {
+                    save(&format!("已发送-{key}.eml"), self.sent(&key)?)?;
+                }
+            }
+        }
+        if written != expected {
+            return Err(Error::Conflict);
+        }
+        tx.commit()?;
+        let destination = path.join(format!("Posta-{}", uuid::Uuid::new_v4()));
+        std::fs::rename(staging.path(), &destination)?;
+        Ok(destination)
     }
 }
 
@@ -196,7 +242,7 @@ fn usage(db: &rusqlite::Connection, id: &str) -> Result<Usage> {
         )
         SELECT cache.bytes, mail.local,
             (SELECT count(*) FROM letters WHERE account=?1 AND wire IS NULL),
-            (SELECT count(*) FROM letters WHERE account=?1 AND copy!='none'),
+            (SELECT count(*) FROM local_sent WHERE account=?1),
             (SELECT count(DISTINCT l.id) FROM letters l JOIN recipients r ON r.letter=l.id
              WHERE l.account=?1 AND state NOT IN ('submitted','cancelled')),
             (SELECT count(*) FROM tagged t JOIN messages m ON m.key=t.message WHERE m.account=?1),
@@ -364,8 +410,12 @@ mod tests {
         let mail = mail_parser::MessageParser::default().parse(&wire).unwrap();
         assert_eq!(mail.attachments().next().unwrap().contents(), [1, 2, 3]);
         let exports = tempfile::tempdir().unwrap();
-        db.export_account("a", exports.path()).unwrap();
-        db.export_account("b", exports.path()).unwrap();
+        for id in ["a", "b"] {
+            let usage = db.usage(id).unwrap();
+            let selection = ExportSelection::available(&usage);
+            db.export_account(id, exports.path(), selection, selection.count(&usage))
+                .unwrap();
+        }
         let files: Vec<_> = std::fs::read_dir(exports.path())
             .unwrap()
             .flat_map(|folder| std::fs::read_dir(folder.unwrap().path()).unwrap())

@@ -83,6 +83,26 @@ pub const REBUILDABLE_HELP: &str = "IMAP 正文、附件缓存、全文索引与
 pub const LOCAL_ONLY: &str = "本机独有";
 pub const LOCAL_HELP: &str = "POP3 邮件、草稿、队列副本、仅本机已发送、整理及受保护数据";
 pub const EXPORT_LOCAL: &str = "导出本地邮件";
+pub const BEFORE_REMOVE: &str = "移除账户前检查";
+pub const CONFIRM_REMOVE: &str = "确认移除账户？";
+pub const HANDLE_PENDING: &str = "请先完成发送、取消待发任务或退回草稿。";
+pub const GO_OUTBOX: &str = "去处理";
+pub const ALL_TASKS: &str = "全部任务";
+pub const REMOVAL_EFFECTS: &str = "将清除本机邮件、凭据、缓存、关联、通知与快捷入口。限定此账户的智能文件夹需要修复。服务器原信和共用标签库保留。";
+pub const REMOVE_ACCOUNT: &str = "移除账户";
+pub const EXPORT_EML: &str = "导出 EML";
+pub const EML_SCOPE: &str = "EML 包含邮件与完整附件。标签、提醒和优先级仅保存在 Posta 中。";
+pub const POP_MAIL: &str = "POP3 邮件";
+pub const LOCAL_DRAFTS: &str = "本机草稿";
+pub const SENT_COPIES: &str = "已发送副本";
+
+pub fn message_count(count: i64) -> String {
+    format!("{count} 封")
+}
+
+pub fn export_count(count: i64) -> String {
+    format!("导出 {count} 封")
+}
 pub const EXPORT_LOCAL_HELP: &str = "EML 包含 POP3 邮件、草稿、已发送邮件及其附件。";
 pub const FULL_TEXT_INDEX: &str = "全文检索索引";
 pub const LOW_SPACE: &str = "空间不足 200 MB，已暂停自动下载";

@@ -11,6 +11,7 @@ pub mod reader;
 mod recipients;
 pub mod reminders;
 mod remote;
+mod removal;
 pub mod row;
 pub mod send_buffer;
 mod space;
