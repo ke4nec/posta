@@ -211,6 +211,9 @@ impl Posta {
     }
 
     fn back(&mut self) {
+        if self.local.is_some() {
+            self.preferences.resume();
+        }
         self.loading = None;
         self.local = None;
         self.reader = Reader::new(&self.settings);
@@ -252,7 +255,7 @@ impl Posta {
             self.message = Some(zh::CONFLICT);
             return;
         }
-        self.preferences.open = false;
+        self.preferences.suspend();
         self.editor = Some(editor);
     }
 
@@ -309,10 +312,24 @@ impl Posta {
                     self.loading = None;
                     self.reader = Reader::new(&self.settings);
                     match result {
-                        Ok(letter) => self.local = Some(LocalMail::file(letter)),
+                        Ok(letter) => {
+                            self.preferences.suspend();
+                            if let Some(live) = &mut self.live {
+                                live.queue = None;
+                                live.actions.clear_selection();
+                            }
+                            if let Some(editor) = &mut self.editor {
+                                editor.collapsed = true;
+                            }
+                            self.local = Some(LocalMail::file(letter));
+                        }
                         Err(e) => {
                             self.back();
-                            self.message = Some(e);
+                            if self.preferences.open {
+                                self.preferences.message = e.into();
+                            } else {
+                                self.message = Some(e);
+                            }
                         }
                     }
                 }
@@ -413,6 +430,9 @@ impl Posta {
             self.back();
         }
         if ui.key_pressed(Key::Escape) && !ui.is_dialog_open("nav") && !self.reader.dismiss() {
+            if self.local.is_some() {
+                ui.take_key(Key::Escape);
+            }
             if let Some(live) = &mut self.live
                 && live.actions.selecting
                 && self.local.is_none()
@@ -685,9 +705,6 @@ impl App for Posta {
             self.exit_prompt(ui);
             return;
         }
-        if self.preferences.open {
-            return;
-        }
         if let Some(live) = &mut self.live
             && let Some(mut picker) = self.sender_picker.take()
         {
@@ -702,6 +719,9 @@ impl App for Posta {
             }
             return;
         }
+        if self.preferences.open {
+            return;
+        }
         if let Some(editor) = &mut self.editor {
             let close = if let Some(live) = &mut self.live {
                 let result = editor.show(ui, Some(&mut live.store), &live.accounts, &live.entries);
@@ -714,6 +734,7 @@ impl App for Posta {
             };
             if close {
                 self.editor = None;
+                self.preferences.resume();
             }
         }
     }

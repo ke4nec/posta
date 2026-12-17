@@ -558,6 +558,120 @@ fn undo_trash_only_cancels_the_last_accepted_batch() {
 }
 
 #[test]
+fn external_eml_opens_above_settings_and_the_outbox_without_losing_a_draft() {
+    use crate::components::queue::{Folder, Queue};
+
+    let (dir, _db) = mixed_mailbox_copies();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    let mut draft = Editor::default();
+    draft.bind(&live.accounts[0]);
+    draft.body = "保留输入的正文".into();
+    h.app.editor = Some(draft);
+    live.queue = Some(Queue::new(Folder::Outbox));
+    h.app.live = Some(live);
+    h.settle();
+    h.app.load("assets/mail/trip.eml".into());
+    wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    assert!(
+        h.find(Role::Label, "冬日徒步活动报名成功").is_some(),
+        "outbox covered external EML"
+    );
+    let draft = h.app.editor.as_ref().unwrap();
+    assert!(draft.collapsed);
+    assert_eq!(draft.body, "保留输入的正文");
+    h.app
+        .preferences
+        .enter(h.app.inbox.as_ref().unwrap().library.criteria.sort);
+    h.settle();
+    h.app.load(dir.path().join("missing.eml"));
+    wait_until(&mut h, |app| app.loading.is_none());
+    h.settle();
+    assert!(h.app.preferences.open);
+    assert!(h.app.editor.is_some());
+    assert!(h.find(Role::Label, zh::READ_FAILED).is_some());
+    h.app.load("assets/mail/ride.eml".into());
+    wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    assert!(
+        h.find(Role::Label, "周六的骑行路线").is_some(),
+        "settings covered external EML"
+    );
+    h.key(Key::Escape);
+    h.settle();
+    assert!(
+        h.app.preferences.open,
+        "leaving the local EML lost the settings page"
+    );
+}
+
+#[test]
+fn mailto_sender_picker_can_open_from_settings_without_submitting_mail() {
+    let (dir, db) = mixed_mailbox_copies();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    Account::set_default_sender(&mut live.accounts, &db, None).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.app
+        .preferences
+        .enter(h.app.inbox.as_ref().unwrap().library.criteria.sort);
+    h.settle();
+    h.click(Role::Link, zh::NETWORK_DATA);
+    h.settle();
+    h.click(Role::ComboBox, zh::CONNECTION_MODE);
+    h.settle();
+    h.click(Role::ListBoxOption, zh::PROXY_HTTP);
+    h.settle();
+    h.click(Role::TextInput, zh::PROXY_PORT);
+    h.type_text("8080");
+    h.settle();
+    let open_link = |h: &mut Harness<Posta>| {
+        h.app.compose(Editor::mailto(
+            "m+tag@example.org".into(),
+            "咨询活动日程".into(),
+            "请告知时间".into(),
+        ));
+        h.settle();
+    };
+    open_link(&mut h);
+    assert!(
+        h.find(Role::Button, "使用 work@example.org").is_some(),
+        "settings covered sender picker"
+    );
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(h.app.preferences.open);
+    assert_eq!(
+        h.get(Role::TextInput, zh::PROXY_PORT).node.value(),
+        Some("8080")
+    );
+    assert!(h.app.sender_picker.is_none() && h.app.editor.is_none());
+    assert!(db.entries().unwrap().is_empty());
+    open_link(&mut h);
+    h.click(Role::Button, "使用 work@example.org");
+    h.settle();
+    assert!(!h.app.preferences.open);
+    let editor = h.app.editor.as_ref().unwrap();
+    assert_eq!(editor.to, "m+tag@example.org");
+    assert_eq!(editor.subject, "咨询活动日程");
+    assert_eq!(editor.body, "请告知时间");
+    assert!(db.entries().unwrap().is_empty());
+    h.click(Role::Button, "保存并关闭");
+    h.settle();
+    assert!(
+        h.app.preferences.open,
+        "closing the mailto draft lost the settings page"
+    );
+    assert_eq!(
+        h.get(Role::TextInput, zh::PROXY_PORT).node.value(),
+        Some("8080")
+    );
+}
+
+#[test]
 fn opening_a_local_mail_supersedes_narrow_batch_actions() {
     let (dir, _db) = mixed_mailbox_copies();
     let live = live::Live::open(dir.path().to_owned()).unwrap();

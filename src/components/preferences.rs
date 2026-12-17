@@ -323,6 +323,7 @@ pub enum PreferencesAction {
 #[derive(Default)]
 pub struct Preferences {
     pub open: bool,
+    suspended: bool,
     page: Page,
     pub sort: i32,
     pub busy: Option<Receiver<Result<String>>>,
@@ -399,8 +400,24 @@ impl Preferences {
         self.message.clear();
     }
 
+    pub fn suspend(&mut self) {
+        if self.open {
+            self.suspended = true;
+            self.open = false;
+        }
+    }
+
+    pub fn resume(&mut self) {
+        if std::mem::take(&mut self.suspended) {
+            self.open = true;
+        }
+    }
+
     pub fn enter(&mut self, sort: i32) {
         self.open = true;
+        if std::mem::take(&mut self.suspended) {
+            return;
+        }
         self.page = Page::General;
         self.sort = sort;
         self.clear_fields();
