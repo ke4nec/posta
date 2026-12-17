@@ -481,7 +481,7 @@ fn allow_cover_and_wait(h: &mut Harness<Posta>, listener: &std::net::TcpListener
             served = true;
         }
         h.frame();
-        if h.find(Role::Button, zh::LOAD_IMAGES).is_none() {
+        if served && h.find(Role::Label, zh::LOADING_IMAGES).is_none() {
             break;
         }
         thread::sleep(Duration::from_millis(15));
@@ -500,17 +500,30 @@ fn remote_content_needs_a_new_click_each_time() {
     let eml = format!(
         "From: a@example.org\r\nSubject: hi\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello</p><img src=\"http://{addr}/cover.png\" alt=\"cover\">"
     );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photos.eml");
+    std::fs::write(&path, eml.as_bytes()).unwrap();
     let mut h = window(1280);
-    h.app.local = Some(LocalMail::file(mail::parse(eml.as_bytes()).unwrap()));
+    let open = |h: &mut Harness<Posta>| {
+        h.app.load(path.clone());
+        acceptance::wait_until(h, |app| app.local.is_some());
+        h.settle();
+    };
+    open(&mut h);
+    let notice = h.find(Role::Label, zh::REMOTE).unwrap();
+    assert!(notice.center().1 < h.find(Role::Label, "hi").unwrap().center().1);
+    capture(&h, "remote-banner");
+    h.resize(480, 600);
+    h.ctx.set_themes(Palette::theme(true), Palette::theme(true));
     h.settle();
+    capture(&h, "remote-narrow-dark");
     assert_eq!(
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
     allow_cover_and_wait(&mut h, &listener);
     h.app.back();
-    h.app.local = Some(LocalMail::file(mail::parse(eml.as_bytes()).unwrap()));
-    h.settle();
+    open(&mut h);
     assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_some());
     assert_eq!(
         listener.accept().unwrap_err().kind(),
@@ -634,7 +647,7 @@ fn remote_content_respects_junk_and_cancels_queued_requests_on_settings_change()
         "From: test@example.org\r\nSubject: Photos\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<img src=\"http://{addr}/one.png\" alt=\"one\"><img src=\"http://{addr}/two.png\" alt=\"two\">"
     );
     let dir = tempfile::tempdir().unwrap();
-    let db = Store::open(dir.path()).unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
     let mut account = Account::preset("reader@example.org");
     account.paused = true;
     account.save(&db, "", false).unwrap();
@@ -647,6 +660,11 @@ fn remote_content_respects_junk_and_cancels_queued_requests_on_settings_change()
         .unwrap();
     db.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
         VALUES(?1,'Junk',1,1,1,'test','test@example.org','Photos','',0,0,0,?2)",rusqlite::params![account.id,eml.as_bytes()]).unwrap();
+    db.change(
+        db.0.last_insert_rowid(),
+        crate::organize::Change::Star(true),
+    )
+    .unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
     h.app.inbox = Some(live.inbox().unwrap());
@@ -673,7 +691,34 @@ fn remote_content_respects_junk_and_cancels_queued_requests_on_settings_change()
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+    assert!(h.app.inbox.as_ref().unwrap().records[0].pending);
+    h.app.live.as_mut().unwrap().actions.selecting = true;
+    h.settle();
+    assert!(h.find(Role::Button, zh::NOT_JUNK).is_none());
+    assert!(h.find(Role::Label, zh::JUNK_BLOCKED).is_some());
+    h.app.live.as_mut().unwrap().actions.selecting = false;
+    h.settle();
     capture(&h, "privacy-junk");
+    let key = h.app.inbox.as_ref().unwrap().key().unwrap();
+    click_banner(&mut h, zh::JUNK_BLOCKED, zh::NOT_JUNK);
+    let queued: i64 = db.0.query_row(
+        "SELECT message FROM actions WHERE folder='Junk' AND kind='move' AND target='INBOX' AND phase='ready'",
+        [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(queued, key);
+    assert!(h.find(Role::Label, zh::JUNK_BLOCKED).is_some());
+    assert!(h.find(Role::Button, zh::NOT_JUNK).is_none());
+    assert!(h.find(Role::Label, zh::RESTORE_PENDING).is_some());
+    capture(&h, "restore-pending");
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    db.0.execute(
+        "DELETE FROM actions WHERE kind='move' AND message=?1",
+        [key],
+    )
+    .unwrap();
     db.0.execute(
         "UPDATE messages SET folder='INBOX' WHERE account=?1 AND folder='Junk'",
         [&account.id],
@@ -713,6 +758,86 @@ fn remote_content_respects_junk_and_cancels_queued_requests_on_settings_change()
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+}
+
+fn click_banner(h: &mut Harness<Posta>, label: &str, action: &str) {
+    let banner = h.find(Role::Label, label).unwrap();
+    let button = h
+        .all(Role::Button)
+        .into_iter()
+        .find(|button| {
+            button.name() == Some(action) && (button.center().1 - banner.center().1).abs() < 2.
+        })
+        .unwrap();
+    h.click_at(button.center());
+    h.settle();
+}
+
+#[test]
+fn trash_banner_restores_only_the_selected_mail_and_resumes_its_reminder_once() {
+    use crate::{account::Account, organize::Change, outbox::Store};
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("archive@example.org");
+    account.paused = true;
+    account.pop = true;
+    account.save(&db, "", false).unwrap();
+    db.0.execute(
+        "INSERT INTO folders VALUES(?1,'INBOX',0), (?1,'Trash',0)",
+        [&account.id],
+    )
+    .unwrap();
+    db.0.execute(
+        "INSERT INTO roles VALUES(?1,'trash','Trash')",
+        [&account.id],
+    )
+    .unwrap();
+    let wire = b"From: example@example.org\r\nSubject: Trip\r\n\r\nHello";
+    for uid in [1, 2] {
+        db.0.execute(
+            "INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+             VALUES(?1,'INBOX',0,?2,?2,'test','example@example.org','Trip','',0,0,0,?3)",
+            rusqlite::params![account.id,uid,wire.as_slice()],
+        ).unwrap();
+    }
+    let key = db.0.last_insert_rowid();
+    let other =
+        db.0.query_row("SELECT key FROM messages WHERE uid=1", [], |row| row.get(0))
+            .unwrap();
+    let due = crate::outbox::now() + 3600;
+    db.schedule(key, due, due - 60).unwrap();
+    for id in [other, key] {
+        db.change(id, Change::Move("Trash".into())).unwrap();
+    }
+    assert!(db.claim_reminders(due).unwrap().is_empty());
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut inbox = live.inbox().unwrap();
+    inbox.folder = crate::components::library::Folder::Server(0);
+    inbox.refresh();
+    assert_eq!(inbox.key(), Some(key));
+    let mut h = window(1280);
+    h.app.inbox = Some(inbox);
+    h.app.live = Some(live);
+    let wait_for = |h: &mut Harness<Posta>, id| {
+        acceptance::wait_until(h, |app| {
+            app.live
+                .as_ref()
+                .is_some_and(|live| live.loaded == Some(id) && live.body.is_some())
+        });
+        h.settle();
+    };
+    wait_for(&mut h, key);
+    capture(&h, "trash-banner");
+    click_banner(&mut h, zh::TRASH_PAUSED, zh::RESTORE_MAIL);
+    wait_for(&mut h, other);
+    assert!(h.find(Role::Label, zh::TRASH_PAUSED).is_none());
+    assert!(h.find(Role::Label, zh::TRASH_FOLDER).is_some());
+    assert_eq!(db.locate(key).unwrap().folder, "INBOX");
+    assert_eq!(db.locate(other).unwrap().folder, "Trash");
+    let reminders = db.claim_reminders(due).unwrap();
+    assert_eq!(reminders.len(), 1);
+    assert_eq!(reminders[0].key, key);
+    assert!(db.claim_reminders(due).unwrap().is_empty());
 }
 
 #[test]

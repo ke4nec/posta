@@ -61,12 +61,19 @@ impl MailActions<'_> {
         let r = self.record;
         let restore = r.junk || r.trash;
         let (icon, label) = if restore {
-            (Icon::Inbox, if r.junk { "非垃圾邮件" } else { "恢复" })
+            (
+                Icon::Inbox,
+                if r.junk {
+                    zh::NOT_JUNK
+                } else {
+                    zh::RESTORE_MAIL
+                },
+            )
         } else {
             (Icon::Archive, "归档")
         };
         let mut chosen = None;
-        if action(ui, icon, label) {
+        if !(restore && r.restoring) && action(ui, icon, label) {
             chosen = Some(if restore {
                 MailAction::Restore
             } else {
@@ -190,10 +197,10 @@ impl MailActions<'_> {
                 item("置顶", PinFirst);
             }
         } else {
-            if r.trash || r.junk {
-                item("移回收件箱", Restore);
-            } else {
+            if !r.trash && !r.junk {
                 item("归档", Archive);
+            } else if !r.restoring {
+                item("移回收件箱", Restore);
             }
             if r.trash {
                 item("永久删除", Delete);

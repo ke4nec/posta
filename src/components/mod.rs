@@ -151,6 +151,47 @@ pub fn transition() -> Motion {
     Motion::new(0.14).cubic_bezier(0.25, 0.1, 0.25, 1.0)
 }
 
+pub(super) enum Banner {
+    Info,
+    Warning,
+}
+
+impl Banner {
+    pub(super) fn show(self, ui: &mut Ui<'_>, message: &str, action: Option<&str>) -> bool {
+        let mut theme = ui.theme();
+        let palette = Palette::for_theme(theme);
+        let contrast = theme.foreground == theme.muted_foreground;
+        let (icon, background, ink) = match self {
+            Self::Info => (IconName::Info, palette.tint, palette.accent),
+            Self::Warning => (
+                IconName::Warning,
+                theme.surface.mix(Color::hex(0xf5a943), 0.13),
+                palette.warning,
+            ),
+        };
+        if !contrast {
+            theme.foreground = ink;
+        }
+        ui.with_theme(theme, |ui| {
+            ui.row()
+                .w_fill()
+                .rounded(8)
+                .px(13)
+                .py(11)
+                .my(8)
+                .gap(10)
+                .items_center()
+                .bg(if contrast { theme.surface } else { background })
+                .when(contrast, |row| row.border(1, theme.foreground))
+                .children(|ui| {
+                    ui.icon(icon).size(17);
+                    ui.text(message).text_size(13).line_height(20.8).w_fill();
+                    action.is_some_and(|label| ui.button(label).small().ghost().clicked())
+                })
+        })
+    }
+}
+
 pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
     ui.button(name)
         .ghost()

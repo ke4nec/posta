@@ -39,6 +39,7 @@ pub struct Record {
     pub starred: bool,
     pub attachment: bool,
     pub pending: bool,
+    pub restoring: bool,
     pub junk: bool,
     pub trash: bool,
 }
@@ -171,7 +172,11 @@ impl Store {
             EXISTS(SELECT 1 FROM roles r WHERE r.account=m.account AND r.role='trash' AND r.name=m.folder),
             (SELECT group_concat(tag) FROM tagged WHERE message=m.key),coalesce(p.value,0),strftime('%Y-%m-%d',m.stamp,'unixepoch','localtime'),
             s.recipients,s.cc,s.files,s.bytes,(m.body IS NOT NULL OR c.body_only IS 1),(SELECT due FROM reminders WHERE message=m.key AND done=0),
-            (m.body IS NOT NULL OR c.body_only IS 0)
+            (m.body IS NOT NULL OR c.body_only IS 0),
+            CASE WHEN m.folder != 'INBOX' THEN EXISTS(
+                SELECT 1 FROM actions a WHERE a.message=m.key AND a.kind='move'
+                AND a.target='INBOX' AND a.phase IN ('ready','transferring','copied')
+            ) ELSE 0 END
             FROM messages m LEFT JOIN partial_cache c ON c.message=m.key LEFT JOIN search_content s ON s.message=m.key LEFT JOIN priorities p ON p.message=m.key JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity WHERE NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key) AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped') ORDER BY stamp DESC,key DESC")?;
         Ok(query
             .query_map([], |row| {
@@ -188,6 +193,7 @@ impl Store {
                     starred: row.get(9)?,
                     attachment: row.get(10)?,
                     pending: row.get(11)?,
+                    restoring: row.get(24)?,
                     junk: row.get(12)?,
                     trash: row.get(13)?,
                     tags: row

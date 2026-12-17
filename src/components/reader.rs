@@ -1,5 +1,5 @@
 use super::mail_actions::{MailAction, MailActions};
-use super::{Artwork, Palette, account, action, remote::RemoteImages, rule};
+use super::{Artwork, Banner, Palette, account, action, remote::RemoteImages, rule};
 use crate::mail::attachment::Attachment;
 use crate::{
     mail::{
@@ -161,43 +161,31 @@ impl Reader {
     }
 
     fn remote_notice(&mut self, ui: &mut Ui<'_>, mail: &Letter) {
-        if self.junk {
-            ui.text(zh::JUNK_BLOCKED).muted();
+        if self.plain
+            || self.raw
+            || (self.find_visible && !self.query.is_empty())
+            || mail.missing == Some(crate::cache::Missing::Body)
+            || !self.remote.has_unloaded(&mail.document, self.quoted)
+        {
             return;
         }
         if !self.block_remote && !self.remote.failed && !self.remote.pending() {
             self.remote.allow(&mail.document);
             ui.request_repaint();
         }
-        let bg = ui.theme().muted;
-        ui.row()
-            .w_fill()
-            .rounded_md()
-            .p(12)
-            .items_center()
-            .bg(bg)
-            .gap(8)
-            .children(|ui| {
-                ui.icon(IconName::Shield).size(17);
-                let status = if self.remote.pending() {
-                    zh::LOADING_IMAGES
-                } else if self.remote.failed {
-                    zh::IMAGE_FAILED
-                } else {
-                    zh::REMOTE
-                };
-                ui.text(status).w_fill();
-                if ui
-                    .button(zh::LOAD_IMAGES)
-                    .small()
-                    .ghost()
-                    .disabled(self.remote.pending())
-                    .clicked()
-                {
-                    self.remote.allow(&mail.document);
-                    ui.request_repaint();
-                }
-            });
+        if self.remote.pending() {
+            Banner::Info.show(ui, zh::LOADING_IMAGES, None);
+            return;
+        }
+        let (tone, status) = if self.remote.failed {
+            (Banner::Warning, zh::IMAGE_FAILED)
+        } else {
+            (Banner::Info, zh::REMOTE)
+        };
+        if tone.show(ui, status, Some(zh::LOAD_IMAGES)) {
+            self.remote.allow(&mail.document);
+            ui.request_repaint();
+        }
     }
 
     pub fn set_plain(&mut self, plain: bool) {
@@ -470,11 +458,39 @@ impl Reader {
         ui.scroll()
             .fill()
             .px(pad)
-            .pt(22)
+            .pt(8)
             .pb(28)
             .items_center()
             .children(|ui| {
                 ui.column().w_fill().max_w(620).children(|ui| {
+                    let restoring = actions.is_some_and(|a| a.record.restoring);
+                    let folder_notice = if self.junk {
+                        Some((zh::JUNK_BLOCKED, zh::NOT_JUNK))
+                    } else if let Some(a) = actions
+                        && a.record.trash
+                    {
+                        let message = if a.record.reminder.is_some() {
+                            zh::TRASH_PAUSED
+                        } else {
+                            zh::TRASH_FOLDER
+                        };
+                        Some((message, zh::RESTORE_MAIL))
+                    } else {
+                        None
+                    };
+                    if let Some((message, label)) = folder_notice {
+                        let action = (actions.is_some() && !restoring).then_some(label);
+                        if Banner::Warning.show(ui, message, action) {
+                            command = Some(Command::Mail(MailAction::Restore));
+                        }
+                        if restoring {
+                            ui.text(zh::RESTORE_PENDING).text_sm().muted();
+                        }
+                    }
+                    if !self.junk {
+                        self.remote_notice(ui, mail);
+                    }
+                    ui.row().w_fill().h(14);
                     if origin.is_none() {
                         ui.text(zh::LOCAL).text_sm().text_color(palette.accent);
                     }
@@ -635,7 +651,6 @@ impl Reader {
                             return;
                         }
                         let mut seen_quote = false;
-                        let mut remote_notice = false;
                         for paragraph in &mail.document.0 {
                             if paragraph.quote > 0 {
                                 if !seen_quote
@@ -733,10 +748,6 @@ impl Reader {
                                                 .size(display, display * h as f32 / w as f32)
                                                 .alt(alt);
                                             continue;
-                                        }
-                                        if !remote_notice {
-                                            self.remote_notice(ui, mail);
-                                            remote_notice = true;
                                         }
                                         if !alt.is_empty() {
                                             ui.text(alt).muted().w_fill().tooltip(url.as_str());
