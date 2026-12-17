@@ -37,6 +37,7 @@ pub struct Settings {
     pub mode: Mode,
     pub zoom: i32,
     pub prefer_plain: bool,
+    pub block_remote: bool,
     pub auto_read: u8,
     pub to_tray: bool,
     pub notify: bool,
@@ -59,6 +60,7 @@ impl Default for Settings {
             mode: Mode::System,
             zoom: 0,
             prefer_plain: false,
+            block_remote: true,
             auto_read: 2,
             to_tray: false,
             notify: true,
@@ -75,10 +77,17 @@ impl Settings {
         let Some(root) = platform::data_root() else {
             return Err(io::ErrorKind::NotFound.into());
         };
+        Self::load_from(&root)
+    }
+
+    pub(crate) fn load_from(root: &Path) -> io::Result<Self> {
         match std::fs::read(root.join("config").join("window.json")) {
             Ok(bytes) => {
                 let mut s: Self = serde_json::from_slice(&bytes)?;
                 s.zoom = s.zoom.clamp(-2, 6);
+                if !matches!(s.auto_read, 0 | 2 | 255) {
+                    s.auto_read = Self::default().auto_read;
+                }
                 s.nav = s.nav.clamp(180.0, 290.0);
                 s.list = s.list.map(|w| w.clamp(290.0, 510.0));
                 s.size.0 = s.size.0.clamp(480.0, 16384.0);
@@ -188,22 +197,40 @@ mod tests {
     #[test]
     fn settings_roundtrip_without_message_content() {
         let dir = tempfile::tempdir().unwrap();
+        let defaults = Settings::load_from(dir.path()).unwrap();
+        assert!(defaults.block_remote && defaults.notify && defaults.due_notify);
+        assert_eq!(defaults.auto_read, 2);
+        assert_eq!(defaults.mode, Mode::System);
+        assert!(
+            !defaults.compact && !defaults.prefer_plain && !defaults.autostart && !defaults.to_tray
+        );
         let mut prefs = Settings {
             mode: Mode::Dark,
             compact: true,
             zoom: 4,
             prefer_plain: true,
+            block_remote: false,
+            auto_read: 255,
+            notify: false,
+            due_notify: false,
+            to_tray: true,
             position: Some((-1400.0, 25.0)),
             ..Settings::default()
         };
         prefs.save(dir.path()).unwrap();
         prefs.list = Some(380.0);
         prefs.save(dir.path()).unwrap();
-        let bytes = std::fs::read(dir.path().join("config/window.json")).unwrap();
-        assert_eq!(serde_json::from_slice::<Settings>(&bytes).unwrap(), prefs);
-        let previous: Settings = serde_json::from_str(r#"{"zoom":-2,"compact":true}"#).unwrap();
-        assert!(!previous.prefer_plain);
-        assert!(previous.compact);
+        assert_eq!(Settings::load_from(dir.path()).unwrap(), prefs);
+        std::fs::write(
+            dir.path().join("config/window.json"),
+            br#"{"zoom":-2,"compact":true,"nav":400,"list":32,"size":[300,240],"auto_read":7}"#,
+        )
+        .unwrap();
+        let previous = Settings::load_from(dir.path()).unwrap();
+        assert!(previous.block_remote && previous.compact && !previous.prefer_plain);
         assert_eq!(previous.zoom, -2);
+        assert_eq!(previous.size, (480., 600.));
+        assert_eq!((previous.nav, previous.list), (290., Some(290.)));
+        assert_eq!(previous.auto_read, 2);
     }
 }

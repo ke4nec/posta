@@ -6,7 +6,11 @@ use cpui::{Bitmap, Ui};
 use std::{
     collections::{HashMap, HashSet},
     io::Read,
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
+    },
     thread,
     time::Duration,
 };
@@ -17,6 +21,13 @@ pub struct RemoteImages {
     pub loaded: HashMap<Url, Bitmap>,
     pub failed: bool,
     receiving: Option<Receiver<(Url, Option<Bitmap>)>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for RemoteImages {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 impl RemoteImages {
@@ -39,6 +50,10 @@ impl RemoteImages {
                 _ => None,
             })
             .collect();
+        if urls.is_empty() {
+            return;
+        }
+        let cancel = self.cancel.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         self.receiving = Some(rx);
         self.failed = false;
@@ -48,6 +63,9 @@ impl RemoteImages {
                 .redirect(reqwest::redirect::Policy::none())
                 .build();
             for url in urls {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
                 let image = client.as_ref().ok().and_then(|c| download(c, &url));
                 if tx.send((url, image)).is_err() {
                     break;

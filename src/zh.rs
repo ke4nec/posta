@@ -197,7 +197,12 @@ pub const VIEW_MODE: &str = "邮件查看模式";
 pub const HTML_FIRST: &str = "HTML 优先";
 pub const PLAIN_FIRST: &str = "纯文本优先";
 pub const READING_PRIVACY: &str = "阅读与隐私";
-pub const REMOTE_POLICY: &str = "远程图片仅在本次阅读时按需加载，垃圾邮件始终拦截。";
+pub const BLOCK_REMOTE: &str = "拦截远程内容";
+pub const REMOTE_POLICY: &str = "可在阅读时单次放行图片。垃圾邮件始终拦截。";
+pub const REMOTE_AUTO: &str =
+    "普通邮件会自动加载远程图片，发件人可能据此获知阅读时间。垃圾邮件始终拦截。";
+pub const JUNK_BLOCKED: &str = "垃圾邮件已拦截远程图片";
+pub const LOADING_IMAGES: &str = "正在加载图片…";
 pub const RECEIPT_POLICY: &str = "自动忽略已读回执请求。";
 pub const LIGHT: &str = "浅色";
 pub const DARK: &str = "深色";

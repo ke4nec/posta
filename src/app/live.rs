@@ -490,6 +490,9 @@ impl Posta {
             && (self.reading || ui.window_size().0 >= 760.)
         {
             if inbox.key() != live.loaded {
+                if live.loaded.is_some() {
+                    self.reader = super::Reader::new(&self.settings);
+                }
                 live.refresh_body_index = inbox
                     .selected
                     .is_some_and(|i| !inbox.records[inbox.headers[i].sample].cached);

@@ -41,6 +41,7 @@ impl Posta {
         };
         let compact = self.settings.compact;
         let prefer_plain = self.settings.prefer_plain;
+        let block_remote = self.settings.block_remote;
         let result = self.preferences.show(
             ui,
             &mut self.settings,
@@ -51,6 +52,9 @@ impl Posta {
         );
         self.restore_list |= compact != self.settings.compact;
         self.reader.zoom = self.settings.zoom;
+        if block_remote != self.settings.block_remote {
+            self.reader.set_block_remote(self.settings.block_remote);
+        }
         if prefer_plain != self.settings.prefer_plain {
             self.reader.set_plain(self.settings.prefer_plain);
         }

@@ -23,7 +23,8 @@ pub struct Reader {
     jump_to_hit: bool,
     pub zoom: i32,
     remote: RemoteImages,
-    pub block_remote: bool,
+    junk: bool,
+    block_remote: bool,
     quoted: bool,
     plain: bool,
     destination: Option<Url>,
@@ -142,8 +143,61 @@ impl Reader {
         Self {
             zoom: settings.zoom,
             plain: settings.prefer_plain,
+            block_remote: settings.block_remote,
             ..Self::default()
         }
+    }
+
+    pub fn set_block_remote(&mut self, block_remote: bool) {
+        self.set_remote_policy(self.junk, block_remote);
+    }
+
+    pub fn set_remote_policy(&mut self, junk: bool, block_remote: bool) {
+        if self.junk != junk || self.block_remote != block_remote {
+            self.remote = RemoteImages::default();
+            self.junk = junk;
+            self.block_remote = block_remote;
+        }
+    }
+
+    fn remote_notice(&mut self, ui: &mut Ui<'_>, mail: &Letter) {
+        if self.junk {
+            ui.text(zh::JUNK_BLOCKED).muted();
+            return;
+        }
+        if !self.block_remote && !self.remote.failed && !self.remote.pending() {
+            self.remote.allow(&mail.document);
+            ui.request_repaint();
+        }
+        let bg = ui.theme().muted;
+        ui.row()
+            .w_fill()
+            .rounded_md()
+            .p(12)
+            .items_center()
+            .bg(bg)
+            .gap(8)
+            .children(|ui| {
+                ui.icon(IconName::Shield).size(17);
+                let status = if self.remote.pending() {
+                    zh::LOADING_IMAGES
+                } else if self.remote.failed {
+                    zh::IMAGE_FAILED
+                } else {
+                    zh::REMOTE
+                };
+                ui.text(status).w_fill();
+                if ui
+                    .button(zh::LOAD_IMAGES)
+                    .small()
+                    .ghost()
+                    .disabled(self.remote.pending())
+                    .clicked()
+                {
+                    self.remote.allow(&mail.document);
+                    ui.request_repaint();
+                }
+            });
     }
 
     pub fn set_plain(&mut self, plain: bool) {
@@ -581,6 +635,7 @@ impl Reader {
                             return;
                         }
                         let mut seen_quote = false;
+                        let mut remote_notice = false;
                         for paragraph in &mail.document.0 {
                             if paragraph.quote > 0 {
                                 if !seen_quote
@@ -671,10 +726,6 @@ impl Reader {
                                         }
                                     }
                                     Image::Remote(url) => {
-                                        if self.block_remote {
-                                            ui.text("垃圾邮件已拦截远程图片").muted();
-                                            continue;
-                                        }
                                         if let Some(bitmap) = self.remote.loaded.get(url) {
                                             let (w, h) = bitmap.size();
                                             let display = ui.available_width().min(w as f32);
@@ -683,32 +734,13 @@ impl Reader {
                                                 .alt(alt);
                                             continue;
                                         }
-                                        ui.row()
-                                            .w_fill()
-                                            .rounded_md()
-                                            .p(12)
-                                            .bg(theme.muted)
-                                            .gap(8)
-                                            .children(|ui| {
-                                                ui.icon(IconName::Shield).size(17);
-                                                let status = if self.remote.failed {
-                                                    zh::IMAGE_FAILED
-                                                } else {
-                                                    zh::REMOTE
-                                                };
-                                                ui.text(format_args!("{} · {}", status, alt))
-                                                    .w_fill()
-                                                    .tooltip(url.as_str());
-                                                if ui
-                                                    .button(zh::LOAD_IMAGES)
-                                                    .small()
-                                                    .ghost()
-                                                    .disabled(self.remote.pending())
-                                                    .clicked()
-                                                {
-                                                    self.remote.allow(&mail.document);
-                                                }
-                                            });
+                                        if !remote_notice {
+                                            self.remote_notice(ui, mail);
+                                            remote_notice = true;
+                                        }
+                                        if !alt.is_empty() {
+                                            ui.text(alt).muted().w_fill().tooltip(url.as_str());
+                                        }
                                     }
                                 },
                             }

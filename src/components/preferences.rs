@@ -177,7 +177,16 @@ fn privacy(
                 s.item(true, zh::PLAIN_FIRST);
             });
         rule(ui);
-        ui.text(zh::REMOTE_POLICY).text_sm().muted();
+        ui.switch(&mut settings.block_remote, zh::BLOCK_REMOTE);
+        ui.text(if settings.block_remote {
+            zh::REMOTE_POLICY
+        } else {
+            zh::REMOTE_AUTO
+        })
+        .w_fill()
+        .muted()
+        .text_sm();
+        rule(ui);
         ui.text(zh::RECEIPT_POLICY).text_sm().muted();
     });
     section(ui, "本地隐私");

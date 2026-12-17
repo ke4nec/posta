@@ -461,23 +461,8 @@ fn invalid_file_can_be_dismissed_and_stale_results_do_not_replace_another_letter
     assert!(h.app.local.is_none());
 }
 
-#[test]
-fn remote_content_needs_a_new_click_each_time() {
+fn allow_cover_and_wait(h: &mut Harness<Posta>, listener: &std::net::TcpListener) {
     use std::io::{Read, Write};
-    use std::net::TcpListener;
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let eml = format!(
-        "From: a@example.org\r\nSubject: hi\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello</p><img src=\"http://{addr}/cover.png\" alt=\"cover\">"
-    );
-    let mut h = window(1280);
-    h.app.local = Some(LocalMail::file(mail::parse(eml.as_bytes()).unwrap()));
-    h.settle();
-    assert_eq!(
-        listener.accept().unwrap_err().kind(),
-        std::io::ErrorKind::WouldBlock
-    );
     h.click(Role::Button, zh::LOAD_IMAGES);
     let start = std::time::Instant::now();
     let mut served = false;
@@ -503,8 +488,225 @@ fn remote_content_needs_a_new_click_each_time() {
     }
     assert!(served);
     assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_none());
+}
+
+#[test]
+fn remote_content_needs_a_new_click_each_time() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let eml = format!(
+        "From: a@example.org\r\nSubject: hi\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello</p><img src=\"http://{addr}/cover.png\" alt=\"cover\">"
+    );
+    let mut h = window(1280);
+    h.app.local = Some(LocalMail::file(mail::parse(eml.as_bytes()).unwrap()));
+    h.settle();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    allow_cover_and_wait(&mut h, &listener);
     h.app.back();
     h.app.local = Some(LocalMail::file(mail::parse(eml.as_bytes()).unwrap()));
+    h.settle();
+    assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_some());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    h.app.settings.block_remote = false;
+    h.app.reader.set_plain(true);
+    h.settle();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    h.app.reader.set_plain(false);
+    let start = std::time::Instant::now();
+    let mut requests = 0;
+    while start.elapsed() < Duration::from_secs(5) {
+        h.frame();
+        if let Ok((mut stream, _)) = listener.accept() {
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut request = [0; 2048];
+            let n = stream.read(&mut request).unwrap();
+            assert!(request[..n].starts_with(b"GET /cover.png "));
+            stream
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            requests += 1;
+        }
+        if h.find(Role::Label, zh::IMAGE_FAILED).is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    h.settle();
+    assert_eq!(requests, 1);
+    assert!(h.find(Role::Label, zh::IMAGE_FAILED).is_some());
+    h.app.settings.block_remote = true;
+    h.settle();
+    assert!(h.find(Role::Label, zh::REMOTE).is_some());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn remote_content_consent_expires_on_automatic_selection_change() {
+    use crate::{account::Account, outbox::Store};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("photos@example.org");
+    account.paused = true;
+    account.save(&db, "", false).unwrap();
+    db.0.execute(
+        "INSERT INTO folders VALUES(?1,'INBOX',1), (?1,'Junk',1)",
+        [&account.id],
+    )
+    .unwrap();
+    for uid in [1, 2] {
+        let eml = format!(
+            "From: a@example.org\r\nSubject: Message {uid}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<img src=\"http://{address}/cover.png\" alt=\"cover\">"
+        );
+        db.0.execute(
+            "INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+             VALUES(?1,'INBOX',1,?2,?2,'test','a@example.org','Photos','',0,0,0,?3)",
+            rusqlite::params![account.id,uid,eml.as_bytes()],
+        ).unwrap();
+    }
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    let wait_for_message = |h: &mut Harness<Posta>, subject: &str| {
+        acceptance::wait_until(h, |app| {
+            app.live
+                .as_ref()
+                .unwrap()
+                .body
+                .as_ref()
+                .is_some_and(|mail| mail.subject == subject)
+        });
+        h.settle();
+    };
+    wait_for_message(&mut h, "Message 2");
+    allow_cover_and_wait(&mut h, &listener);
+    db.0.execute("UPDATE messages SET starred=1 WHERE uid=2", [])
+        .unwrap();
+    h.app.live.as_mut().unwrap().sync_changed = true;
+    acceptance::wait_until(&mut h, |app| app.inbox.as_ref().unwrap().headers[0].starred);
+    h.settle();
+    assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_none());
+    db.0.execute("UPDATE messages SET folder='Junk' WHERE uid=2", [])
+        .unwrap();
+    h.app.live.as_mut().unwrap().sync_changed = true;
+    wait_for_message(&mut h, "Message 1");
+    assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_some());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn remote_content_respects_junk_and_cancels_queued_requests_on_settings_change() {
+    use crate::{account::Account, outbox::Store};
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let eml = format!(
+        "From: test@example.org\r\nSubject: Photos\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<img src=\"http://{addr}/one.png\" alt=\"one\"><img src=\"http://{addr}/two.png\" alt=\"two\">"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("reader@example.org");
+    account.paused = true;
+    account.save(&db, "", false).unwrap();
+    db.0.execute(
+        "INSERT INTO folders VALUES(?1,'INBOX',1), (?1,'Junk',1)",
+        [&account.id],
+    )
+    .unwrap();
+    db.0.execute("INSERT INTO roles VALUES(?1,'junk','Junk')", [&account.id])
+        .unwrap();
+    db.0.execute("INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+        VALUES(?1,'Junk',1,1,1,'test','test@example.org','Photos','',0,0,0,?2)",rusqlite::params![account.id,eml.as_bytes()]).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.app.settings.block_remote = false;
+    let inbox = h.app.inbox.as_mut().unwrap();
+    assert!(inbox.records[0].junk && inbox.visible.is_empty());
+    let junk = inbox
+        .folders
+        .iter()
+        .position(|(_, name)| name == "Junk")
+        .unwrap();
+    inbox.folder = crate::components::library::Folder::Server(junk);
+    inbox.refresh();
+    let start = std::time::Instant::now();
+    while h.find(Role::Label, zh::JUNK_BLOCKED).is_none() {
+        h.frame();
+        assert!(start.elapsed() < Duration::from_secs(6));
+        thread::sleep(Duration::from_millis(10));
+    }
+    h.settle();
+    assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_none());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    capture(&h, "privacy-junk");
+    db.0.execute(
+        "UPDATE messages SET folder='INBOX' WHERE account=?1 AND folder='Junk'",
+        [&account.id],
+    )
+    .unwrap();
+    h.app.inbox = Some(h.app.live.as_ref().unwrap().inbox().unwrap());
+    assert!(!h.app.inbox.as_ref().unwrap().records[0].junk);
+    let (mut stream, _) = loop {
+        h.frame();
+        if let Ok(pair) = listener.accept() {
+            break pair;
+        }
+        assert!(start.elapsed() < Duration::from_secs(8));
+        thread::sleep(Duration::from_millis(10));
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut request = [0; 2048];
+    assert!(stream.read(&mut request).unwrap() > 0);
+    h.click(Role::Button, zh::SETTINGS);
+    h.settle();
+    h.click(Role::Link, zh::READING_PRIVACY);
+    h.settle();
+    h.click(Role::Switch, zh::BLOCK_REMOTE);
+    h.settle();
+    assert!(h.app.settings.block_remote);
+    stream
+        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    drop(stream);
+    h.click(Role::Button, zh::RETURN_MAIL);
     h.settle();
     assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_some());
     assert_eq!(
@@ -1856,6 +2058,17 @@ fn settings_navigation_preserves_view_and_account_preferences() {
     h.settle();
     assert!(h.find(Role::Button, "返回邮箱").is_some());
     h.app.save_settings = true;
+    h.click(Role::Link, zh::READING_PRIVACY);
+    h.settle();
+    assert!(h.app.settings.block_remote);
+    h.click(Role::Switch, zh::BLOCK_REMOTE);
+    h.settle();
+    assert!(!h.app.settings.block_remote);
+    capture(&h, "privacy-automatic");
+    h.click(Role::Switch, zh::BLOCK_REMOTE);
+    h.settle();
+    assert!(h.app.settings.block_remote);
+    capture(&h, "privacy-blocked");
     h.click(Role::Link, zh::REMINDER_SETTINGS);
     h.settle();
     h.click(Role::Switch, zh::DUE_NOTIFY);
@@ -1880,8 +2093,7 @@ fn settings_navigation_preserves_view_and_account_preferences() {
     assert!(h.find(Role::Button, "设置").is_some());
     assert_eq!(h.app.inbox.as_ref().unwrap().library.criteria.sort, 1);
     assert_eq!(store.view_sort("inbox").unwrap(), 1);
-    let config = std::fs::read(dir.path().join("config/window.json")).unwrap();
-    let saved: crate::settings::Settings = serde_json::from_slice(&config).unwrap();
+    let saved = crate::settings::Settings::load_from(dir.path()).unwrap();
     assert!(!saved.due_notify);
     let mut narrow = window(480);
     narrow.app.live = h.app.live.take();

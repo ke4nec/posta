@@ -1039,11 +1039,13 @@ impl Posta {
                 ))
             }
         });
-        self.reader.block_remote = self.local.is_none()
+        let junk = self.local.is_none()
             && inbox
                 .selected
                 .and_then(|i| inbox.records.get(inbox.headers[i].sample))
                 .is_some_and(|r| r.junk);
+        self.reader
+            .set_remote_policy(junk, self.settings.block_remote);
         let actions = inbox
             .selected
             .and_then(|id| inbox.records.get(inbox.headers[id].sample))
