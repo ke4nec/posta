@@ -1041,8 +1041,12 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
     assert!(!h.app.inbox.as_ref().unwrap().library.files_open);
     // 快速磁盘上结果可能早于 Esc 到达。复现面板关闭后才收到的提示。
     h.app.message = Some(zh::PARTIAL_SAVE);
+    // Render the completion notice and re-enabled button before sending the next click.
+    h.settle();
+    assert_eq!(h.app.message, Some(zh::PARTIAL_SAVE));
     h.click(Role::Button, "往来附件");
     h.settle();
+    assert!(h.app.inbox.as_ref().unwrap().library.files_open);
     assert_ne!(h.app.message, Some(zh::PARTIAL_SAVE));
     wait_for_save(&mut h, "work (1).pdf · 已保存");
     capture(&h, "contact-offline");
