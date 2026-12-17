@@ -15,6 +15,7 @@ fn window(width: u32) -> Harness<Posta> {
             ..Posta::default()
         },
     );
+    h.ctx.set_locale(cpui::Locale::zh_cn());
     h.ctx
         .set_themes(Palette::theme(false), Palette::theme(true));
     h
@@ -1774,7 +1775,9 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     h.click(Role::Button, "稍后提醒");
     h.settle();
-    h.click(Role::Button, "1 小时后");
+    h.click(Role::Button, zh::REMINDER_HOUR);
+    h.settle();
+    h.click(Role::Button, zh::SET_REMINDER);
     h.settle();
     capture(&h, "reminders");
     assert_eq!(

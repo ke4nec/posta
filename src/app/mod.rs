@@ -49,6 +49,7 @@ pub fn options() -> Options {
         .integrated_title_bar(true)
         .icon(platform::logo())
         .app_id("Posta.Desktop")
+        .locale(cpui::Locale::zh_cn())
         .font(FontSpec::Name("Segoe UI".into()))
         .mono_font(FontSpec::Name("Consolas".into()))
         .themes(Palette::theme(false), Palette::theme(true));

@@ -333,11 +333,17 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     h.settle();
     h.click(Role::Button, "稍后提醒");
     h.settle();
-    h.click(Role::Button, "1 小时后");
+    capture(&h, "reminder-create");
+    let start = crate::outbox::now();
+    h.click(Role::Button, zh::REMINDER_HOUR);
     h.settle();
-    h.click(Role::Button, "关闭提醒");
+    assert!(db.reminders().unwrap().is_empty());
+    h.click(Role::Button, "设置提醒");
     h.settle();
     let scheduled = db.reminders().unwrap().pop().unwrap();
+    assert!((start + 3600..=crate::outbox::now() + 3600).contains(&scheduled.due));
+    h.click(Role::Button, zh::CLOSE_REMINDERS);
+    h.settle();
     assert_eq!(scheduled.key, key);
     assert!(scheduled.due > crate::outbox::now());
     h.click(Role::Button, "归档");
@@ -418,9 +424,12 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     let label = format!("{} · {}", zh::REMINDER_DUE, due[0].display);
     capture(&h, "invoice-due");
     click_banner(&mut h, &label, zh::SNOOZE);
-    assert!(h.find(Role::Button, "1 小时后").is_some());
-    h.click(Role::Button, "关闭提醒");
+    assert!(h.find(Role::Button, zh::CONFIRM_SNOOZE).is_some());
+    h.click(Role::Button, zh::REMINDER_TOMORROW);
     h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    assert_eq!(db.reminders().unwrap()[0].due, due[0].due);
     h.resize(480, 600);
     h.settle();
     capture(&h, "invoice-due-narrow");
@@ -633,6 +642,60 @@ fn due_trip(width: u32) -> (tempfile::TempDir, Harness<Posta>, String) {
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     (dir, h, token)
+}
+
+#[test]
+fn reminder_editor_requires_confirmation_and_preserves_the_old_deadline() {
+    let (dir, mut h, token) = due_trip(480);
+    let db = Store::open(dir.path()).unwrap();
+    let original = db.reminders().unwrap().pop().unwrap();
+    h.resize(480, 600);
+    h.ctx.set_themes(Palette::theme(true), Palette::theme(true));
+    h.app.activate_reminder("due");
+    h.settle();
+    h.click(Role::Button, zh::SNOOZE);
+    h.settle();
+    assert!(h.find(Role::Label, "发票副本").is_some());
+    assert!(h.find(Role::Label, "home@example.org").is_some());
+    h.click(Role::Button, zh::CONFIRM_SNOOZE);
+    h.settle();
+    capture(&h, "reminder-past");
+    assert!(
+        h.all(Role::Alert)
+            .iter()
+            .any(|alert| alert.node.value() == Some(zh::REMINDER_PAST))
+    );
+    assert_eq!(db.reminders().unwrap()[0].due, original.due);
+    h.click(Role::Button, zh::REMINDER_TOMORROW);
+    h.settle();
+    capture(&h, "reminder-adjust-dark");
+    h.click(Role::CheckBox, zh::TO_TRAY);
+    h.settle();
+    h.click(Role::Button, zh::CANCEL);
+    h.settle();
+    assert!(!h.app.settings.to_tray && !h.app.settings.reminder_intro);
+    assert_eq!(db.reminders().unwrap()[0].due, original.due);
+    h.app.activate_reminder("due");
+    h.settle();
+    h.click(Role::Button, zh::SNOOZE);
+    h.settle();
+    h.click(Role::Button, zh::REMINDER_TOMORROW);
+    h.settle();
+    h.click(Role::Button, zh::CONFIRM_SNOOZE);
+    h.settle();
+    let tomorrow = db
+        .reminder_local_time(crate::outbox::now())
+        .unwrap()
+        .date()
+        .succ_opt()
+        .unwrap();
+    let updated = db.reminders().unwrap().pop().unwrap();
+    assert_eq!(updated.display, format!("{tomorrow} 09:00"));
+    assert!(!updated.done && !updated.notified);
+    h.click(Role::Button, zh::CLOSE_REMINDERS);
+    h.settle();
+    h.app.activate_reminder(&token);
+    assert!(h.app.center.due.is_empty() && !h.app.center.open);
 }
 
 #[test]

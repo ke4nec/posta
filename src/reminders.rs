@@ -140,17 +140,43 @@ impl Store {
         Ok(claimed)
     }
 
-    pub fn when_local(&self, value: &str) -> Result<i64> {
-        let stamp:Option<i64>=self.0.query_row("SELECT unixepoch(?1,'utc') WHERE strftime('%Y-%m-%d %H:%M',?1,'utc','localtime')=?1",[value],|r|r.get(0)).optional()?;
-        stamp.ok_or(Error::Invalid)
+    pub fn reminder_mail(&self, key: i64) -> Result<(String, String)> {
+        let sql = if key < 0 {
+            "SELECT l.account, coalesce(json_extract(l.content,'$.subject'),'')
+             FROM sent_targets t JOIN letters l ON l.id=t.letter
+             WHERE t.id=-?1 AND l.copy!='none' AND l.wire IS NOT NULL"
+        } else {
+            "SELECT account,subject FROM messages WHERE key=?1 AND NOT EXISTS (
+                SELECT 1 FROM roles r WHERE r.account=messages.account
+                AND r.name=messages.folder AND r.role IN ('junk','trash'))"
+        };
+        self.0
+            .query_row(sql, [key], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?
+            .ok_or(Error::Conflict)
     }
 
-    pub fn tomorrow(&self) -> Result<i64> {
-        Ok(self.0.query_row(
-            "SELECT unixepoch('now','localtime','start of day','+1 day','+9 hours','utc')",
-            [],
+    pub fn reminder_local_time(&self, stamp: i64) -> Result<chrono::NaiveDateTime> {
+        let local: i64 = self.0.query_row(
+            "SELECT unixepoch(?1,'unixepoch','localtime')",
+            [stamp],
             |r| r.get(0),
-        )?)
+        )?;
+        chrono::DateTime::from_timestamp(local, 0)
+            .map(|date| date.naive_utc())
+            .ok_or(Error::Invalid)
+    }
+
+    pub fn when_local(&self, value: &str) -> Result<i64> {
+        self.0
+            .query_row(
+                "SELECT unixepoch(?1,'utc')
+                 WHERE strftime('%Y-%m-%d %H:%M',?1,'utc','localtime')=?1",
+                [value],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(Error::Invalid)
     }
 
     pub fn relink(&mut self, key: i64, target: i64) -> Result<()> {
