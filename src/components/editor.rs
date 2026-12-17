@@ -1,4 +1,4 @@
-use super::{action, rule};
+use super::{action, file_size, rule};
 use crate::zh;
 use crate::{
     account::Account,
@@ -10,14 +10,6 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-
-fn file_size(bytes: usize) -> String {
-    match bytes {
-        0..=1023 => format!("{bytes} B"),
-        1024..=1048575 => format!("{} KB", bytes.div_ceil(1024)),
-        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
-    }
-}
 
 fn attachment_notice(ui: &mut Ui<'_>, files: &[Attachment], limit: Option<usize>) -> bool {
     let Some(limit) = limit else {

@@ -570,7 +570,7 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
     assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 1);
     h.click(Role::Button, "往来附件");
     h.settle();
-    h.click(Role::Button, "work.pdf");
+    h.click(Role::CheckBox, "work.pdf");
     h.settle();
     assert!(h.find(Role::Button, "另存选中附件 (1)").is_some());
     h.key(Key::Escape);
@@ -581,6 +581,51 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
     h.click(Role::Button, "往来附件");
     h.settle();
     assert!(h.find(Role::Button, "另存选中附件 (0)").is_some());
+    h.click(Role::RadioButton, "当前账户");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 1);
+    assert!(h.find(Role::CheckBox, "home.pdf").is_none());
+    h.resize(480, 600);
+    let original = {
+        let records = &mut h.app.inbox.as_mut().unwrap().records;
+        let file = &mut records.iter_mut().find(|r| r.key == 1).unwrap().files[0];
+        std::mem::replace(&mut file.name, format!("{}.pdf", "往来附件测试".repeat(15)))
+    };
+    h.settle();
+    capture(&h, "contact-long");
+    let full_name = format!("{}.pdf", "往来附件测试".repeat(15));
+    assert!(h.find(Role::CheckBox, &full_name).is_some());
+    let locate = h.get(Role::Button, zh::LOCATE).rect();
+    assert!(locate.x + locate.w <= 480., "{locate:?}");
+    let records = &mut h.app.inbox.as_mut().unwrap().records;
+    records.iter_mut().find(|r| r.key == 1).unwrap().files[0].name = original;
+    h.resize(1280, 800);
+    h.settle();
+    h.click(Role::RadioButton, "全部账户");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 2);
+    h.click(Role::RadioButton, "图片");
+    h.settle();
+    assert!(h.find(Role::CheckBox, "work.pdf").is_none());
+    h.click(Role::RadioButton, "PDF");
+    h.settle();
+    assert!(h.find(Role::CheckBox, "work.pdf").is_some());
+    h.click(Role::RadioButton, "近 90 天");
+    h.settle();
+    assert!(h.find(Role::CheckBox, "work.pdf").is_none());
+    h.click(Role::RadioButton, "自定义");
+    h.settle();
+    h.click(Role::TextInput, zh::START_DATE);
+    h.type_text("2025-02-29");
+    h.settle();
+    assert!(h.find(Role::Label, zh::INVALID_DATES).is_some());
+    h.click(Role::RadioButton, "不限");
+    h.settle();
+    h.resize(480, 600);
+    h.settle();
+    capture(&h, "contact-narrow");
+    h.resize(1280, 800);
+    h.settle();
     capture(&h, "contact-files");
     let inbox = h.app.inbox.as_ref().unwrap();
     let item = inbox.records.iter().find(|r| r.key == 2).unwrap();
@@ -589,9 +634,9 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
         item.day, item.time
     );
     assert!(h.find(Role::Label, &source).is_some());
-    assert!(h.find(Role::Button, "other.pdf").is_none());
-    h.click(Role::Button, "work.pdf");
-    h.click(Role::Button, "home.pdf");
+    assert!(h.find(Role::CheckBox, "other.pdf").is_none());
+    h.click(Role::CheckBox, "work.pdf");
+    h.click(Role::CheckBox, "home.pdf");
     h.settle();
     let dialog = h
         .click(Role::Button, "另存选中附件 (2)")
@@ -653,7 +698,24 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
         assert!(zone.contains("ZoneId=3"));
     }
     assert!(h.find(Role::Button, "联网重试 (1)").is_none());
-    h.key(Key::Escape);
+    h.click(Role::TextInput, zh::FILE_NAME);
+    h.type_text("HOME");
+    h.settle();
+    assert!(h.find(Role::CheckBox, "work.pdf").is_none());
+    assert!(h.find(Role::CheckBox, "home.pdf").is_some());
+    h.resize(480, 600);
+    h.settle();
+    h.click(Role::Button, zh::LOCATE);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    assert!(h.app.reading);
+    wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
+    h.settle();
+    capture(&h, "contact-source");
+    h.click(Role::Button, zh::BACK);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    h.resize(1280, 800);
     h.settle();
     h.click(Role::Button, zh::EXIT_SEARCH);
     h.settle();

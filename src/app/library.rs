@@ -145,6 +145,7 @@ impl Posta {
                 },
                 &mut inbox.query,
             );
+            inbox.filter = Filter::All;
             open_files = lib.contact_files;
             refresh = true;
         }
@@ -237,21 +238,6 @@ impl Posta {
                 ui.open_dialog("contact-files");
             }
         }
-        if lib.files_open {
-            jump = lib.files(
-                ui,
-                &live.root,
-                &inbox.records,
-                &live.accounts,
-                &mut self.contact_transfers,
-                |id| {
-                    live.workers
-                        .get(id)
-                        .and_then(|worker| worker.secret.clone())
-                },
-            );
-            lib.files_open = ui.is_dialog_open("contact-files");
-        }
         if lib.advanced {
             lib.advanced = false;
             lib.editing = lib.criteria.clone();
@@ -343,6 +329,30 @@ impl Posta {
         if refresh {
             inbox.refresh();
         }
+        if inbox.library.files_open {
+            let all = inbox.library.criteria.accounts.is_empty();
+            let records = inbox
+                .visible
+                .iter()
+                .map(|&i| &inbox.records[inbox.headers[i].sample]);
+            jump = inbox.library.files(
+                ui,
+                &live.root,
+                records,
+                &live.accounts,
+                &mut self.contact_transfers,
+                |id| {
+                    live.workers
+                        .get(id)
+                        .and_then(|worker| worker.secret.clone())
+                },
+            );
+            inbox.library.files_open = ui.is_dialog_open("contact-files");
+            if all != inbox.library.criteria.accounts.is_empty() {
+                inbox.refresh();
+                ui.request_repaint();
+            }
+        }
         if let Some(key) = jump
             && let Some(i) = inbox
                 .visible
@@ -353,6 +363,7 @@ impl Posta {
             self.focus_row = Some(i);
             if !self.restore_list {
                 self.jump = Some(i);
+                self.reading = true;
             }
             self.reader = Reader::new(self.settings.zoom);
         }

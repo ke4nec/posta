@@ -3,6 +3,7 @@ use crate::{
     catalog::{BodyHits, Catalog, Criteria},
     outbox::{Error, Result, Store},
     sync::Record,
+    zh,
 };
 use cpui::Ui;
 use std::{
@@ -117,6 +118,7 @@ pub struct Library {
     pub month: String,
     today: String,
     yesterday: String,
+    recent: String,
     pub invalid: bool,
     pub smart: Option<i64>,
     pub advanced: bool,
@@ -143,10 +145,7 @@ pub struct Library {
     deleting: Option<i64>,
     pending: Option<Receiver<Result<BodyHits>>>,
     last: Option<(String, String)>,
-    file_from: String,
-    file_through: String,
-    file_filter: String,
-    file_type: String,
+    file_filters: FileFilters,
     pub notice: String,
 }
 
@@ -196,6 +195,7 @@ impl Library {
         self.search_name.clear();
         self.invalid = false;
         self.files_open = false;
+        self.file_filters = FileFilters::default();
         self.last = None;
         self.pending = None;
         self.notice.clear();
@@ -203,6 +203,11 @@ impl Library {
 
     pub fn start(&mut self, criteria: Criteria, query: &mut String) {
         self.clear_search();
+        if !criteria.contact.is_empty()
+            && let [account] = criteria.accounts.as_slice()
+        {
+            self.file_filters.account = Some(account.clone());
+        }
         query.clone_from(&criteria.keyword);
         self.criteria = criteria;
     }
@@ -221,11 +226,12 @@ impl Library {
         Ok(())
     }
     pub fn update_calendar(&mut self, db: &Store) -> Result<bool> {
-        let (today, yesterday): (String, String) = db.0.query_row(
-            "SELECT date('now','localtime'),date('now','localtime','-1 day')",
+        let (today, yesterday, recent): (String, String, String) = db.0.query_row(
+            "SELECT date('now','localtime'),date('now','localtime','-1 day'),date('now','localtime','-89 days')",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
+        self.recent = recent;
         let month_changed = self.month != today[..7];
         self.month = today[..7].into();
         self.today = today;
@@ -913,11 +919,11 @@ impl Library {
         Ok(())
     }
 
-    pub fn files(
+    pub fn files<'a>(
         &mut self,
         ui: &mut Ui<'_>,
         root: &Path,
-        records: &[Record],
+        records: impl Iterator<Item = &'a Record>,
         accounts: &[Account],
         transfers: &mut super::transfer::ContactTransfers,
         secret: impl Fn(&str) -> Option<zeroize::Zeroizing<String>>,
@@ -925,33 +931,62 @@ impl Library {
         let mut open = None;
         ui.sheet("contact-files")
             .side(cpui::Side::Right)
-            .size(414)
-            .title("往来附件")
+            .size(460)
+            .title(zh::CONTACT_FILES)
             .children(|ui| {
-                ui.row().w_fill().gap(6).children(|ui| {
-                    ui.text_input(&mut self.file_from)
-                        .placeholder("起始 YYYY-MM-DD")
-                        .clearable()
-                        .w_fill();
-                    ui.text_input(&mut self.file_through)
-                        .placeholder("截止 YYYY-MM-DD")
-                        .clearable()
-                        .w_fill();
+                ui.column().w_fill().gap(8).children(|ui| {
+                    ui.text(&self.criteria.contact)
+                        .w_fill()
+                        .truncate()
+                        .tooltip(&self.criteria.contact)
+                        .muted();
+                    let mut files = true;
+                    if ui.segmented(&mut files).w_fill().children(|s| {
+                        s.item(false, zh::CONTACT_MAIL);
+                        s.item(true, zh::CONTACT_FILES);
+                    }) && !files
+                    {
+                        ui.close_dialog("contact-files");
+                    }
+                    self.file_filters.show(ui);
                 });
-                ui.text_input(&mut self.file_filter)
-                    .placeholder("文件名")
-                    .w_fill()
-                    .clearable();
-                ui.text_input(&mut self.file_type)
-                    .placeholder("类型，例如 pdf")
-                    .w_fill()
-                    .clearable();
+                if !transfers.busy()
+                    && let Some(account) = &self.file_filters.account
+                    && (self.criteria.accounts.is_empty()
+                        || self.criteria.accounts.as_slice() == std::slice::from_ref(account))
+                {
+                    let mut all = self.criteria.accounts.is_empty();
+                    if ui
+                        .segmented(&mut all)
+                        .aria_label(zh::ACCOUNTS)
+                        .small()
+                        .w_fill()
+                        .children(|s| {
+                            s.item(false, zh::CURRENT_ACCOUNT);
+                            s.item(true, zh::ALL_ACCOUNTS);
+                        })
+                    {
+                        self.criteria.accounts.clear();
+                        if !all {
+                            self.criteria.accounts.push(account.clone());
+                        }
+                        transfers.prepare(&self.criteria.contact, &self.criteria.accounts);
+                        return;
+                    }
+                }
+                super::rule(ui);
                 ui.scroll().fill().gap(8).children(|ui| {
+                    let filters = &self.file_filters;
+                    if filters.period == Period::Custom
+                        && !crate::catalog::valid_dates(&filters.from, &filters.through)
+                    {
+                        ui.text(zh::INVALID_DATES).text_sm();
+                        return;
+                    }
+                    let needle = filters.name.trim().to_lowercase();
+                    let mut found = false;
                     for r in records {
-                        if (!self.file_from.is_empty() && r.day < self.file_from)
-                            || (!self.file_through.is_empty() && r.day > self.file_through)
-                            || !self.criteria.matching(r, &self.month, &HashSet::new())
-                        {
+                        if !r.attachment || !filters.matches_day(&r.day, self) {
                             continue;
                         }
                         let account_name = accounts
@@ -959,48 +994,71 @@ impl Library {
                             .find(|p| p.id == r.account)
                             .map(|p| p.short_name(accounts))
                             .unwrap_or_default();
-                        if r.attachment && r.files.is_empty() {
+                        if r.files.is_empty() {
+                            found = true;
                             ui.text(format!("{} · {} · 附件详情待下载", account_name, r.subject))
                                 .text_sm();
-                            if ui.button("定位原信并重试").small().clicked() {
+                            if ui.button(zh::LOCATE_RETRY).small().clicked() {
                                 open = Some(r.key);
                             }
                         }
                         for (n, f) in r.files.iter().enumerate() {
-                            if !f
-                                .name
-                                .to_lowercase()
-                                .contains(&self.file_filter.to_lowercase())
-                                || !self.file_type.is_empty()
-                                    && !f
-                                        .name
-                                        .to_lowercase()
-                                        .ends_with(&format!(".{}", self.file_type.to_lowercase()))
-                            {
+                            if !filters.matches_name(&f.name, &needle) {
                                 continue;
                             }
-                            let name = crate::mail::attachment::safe_name(&f.name);
-                            if choice(ui, &name, transfers.selected(r.key, n)) {
-                                transfers.toggle(r, n);
-                            }
-                            if let Some(warning) = crate::mail::attachment::name_warning(&f.name) {
-                                ui.text(warning).text_sm();
-                            }
-                            ui.text(format!(
-                                "{} · {} {} · {} · {} B · {}",
-                                account_name,
-                                r.day,
-                                r.time,
-                                r.subject,
-                                f.bytes,
-                                if r.cached { "已缓存" } else { "未下载" }
-                            ))
-                            .text_sm()
-                            .muted();
-                            if ui.button("定位原信").small().ghost().clicked() {
-                                open = Some(r.key);
-                            }
+                            found = true;
+                            ui.key((r.key, n), |ui| {
+                                let name = crate::mail::attachment::safe_name(&f.name);
+                                let mut checked = transfers.selected(r.key, n);
+                                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                    let label = if name.chars().count() <= 18 {
+                                        name.clone()
+                                    } else {
+                                        // Keep the extension and leave room for the action in the narrow sheet.
+                                        let head: String = name.chars().take(10).collect();
+                                        let tail = name.char_indices().rev().nth(6).unwrap().0;
+                                        format!("{head}…{}", &name[tail..])
+                                    };
+                                    if ui
+                                        .checkbox(&mut checked, label)
+                                        .aria_label(&name)
+                                        .tooltip(&name)
+                                        .disabled(transfers.busy())
+                                        .changed()
+                                    {
+                                        transfers.toggle(r, n);
+                                    }
+                                    ui.spacer();
+                                    if ui.button(zh::LOCATE).small().ghost().clicked() {
+                                        open = Some(r.key);
+                                    }
+                                });
+                                if let Some(warning) =
+                                    crate::mail::attachment::name_warning(&f.name)
+                                {
+                                    ui.text(warning).text_sm();
+                                }
+                                ui.text(format!(
+                                    "{} · {} {} · {} · {} · {}",
+                                    account_name,
+                                    r.day,
+                                    r.time,
+                                    r.subject,
+                                    super::file_size(f.bytes),
+                                    if r.cached {
+                                        zh::CACHED
+                                    } else {
+                                        zh::NOT_DOWNLOADED
+                                    }
+                                ))
+                                .text_sm()
+                                .muted();
+                                super::rule(ui);
+                            });
                         }
+                    }
+                    if !found {
+                        ui.text(zh::NO_MATCHING_FILES).muted().text_sm();
                     }
                     transfers.feedback(ui);
                 });
@@ -1010,5 +1068,117 @@ impl Library {
             ui.close_dialog("contact-files");
         }
         open
+    }
+}
+
+#[derive(Default, PartialEq)]
+enum FileKind {
+    #[default]
+    All,
+    Pdf,
+    Image,
+    Extension,
+}
+
+#[derive(Default, PartialEq)]
+enum Period {
+    #[default]
+    All,
+    Recent,
+    Month,
+    Custom,
+}
+
+#[derive(Default)]
+struct FileFilters {
+    account: Option<String>,
+    name: String,
+    kind: FileKind,
+    extension: String,
+    period: Period,
+    from: String,
+    through: String,
+}
+
+impl FileFilters {
+    fn show(&mut self, ui: &mut Ui<'_>) {
+        ui.text_input(&mut self.name)
+            .aria_label(zh::FILE_NAME)
+            .placeholder(zh::FILE_NAME)
+            .w_fill()
+            .clearable();
+        ui.segmented(&mut self.kind)
+            .aria_label(zh::FILE_KIND)
+            .w_fill()
+            .small()
+            .children(|s| {
+                s.item(FileKind::All, zh::ALL);
+                s.item(FileKind::Pdf, "PDF");
+                s.item(FileKind::Image, zh::IMAGES);
+                s.item(FileKind::Extension, zh::EXTENSION);
+            });
+        if self.kind == FileKind::Extension {
+            ui.text_input(&mut self.extension)
+                .aria_label(zh::EXTENSION)
+                .placeholder(zh::EXTENSION_HINT)
+                .w_fill()
+                .clearable();
+        }
+        ui.segmented(&mut self.period)
+            .aria_label(zh::FILE_PERIOD)
+            .w_fill()
+            .small()
+            .children(|s| {
+                s.item(Period::All, zh::ANY_DATE);
+                s.item(Period::Recent, zh::RECENT_DAYS);
+                s.item(Period::Month, zh::THIS_MONTH);
+                s.item(Period::Custom, zh::CUSTOM_DATES);
+            });
+        if self.period == Period::Custom {
+            ui.row().w_fill().gap(6).children(|ui| {
+                for (value, label) in [
+                    (&mut self.from, zh::START_DATE),
+                    (&mut self.through, zh::END_DATE),
+                ] {
+                    ui.text_input(value)
+                        .aria_label(label)
+                        .placeholder(label)
+                        .w_fill()
+                        .clearable();
+                }
+            });
+        }
+    }
+
+    fn matches_day(&self, day: &str, library: &Library) -> bool {
+        match self.period {
+            Period::All => true,
+            Period::Recent => library.recent.as_str() <= day && day <= library.today.as_str(),
+            Period::Month => day.starts_with(&library.month),
+            Period::Custom => {
+                self.from.as_str() <= day
+                    && (self.through.is_empty() || day <= self.through.as_str())
+            }
+        }
+    }
+
+    fn matches_name(&self, name: &str, needle: &str) -> bool {
+        if !needle.is_empty() && !name.to_lowercase().contains(needle) {
+            return false;
+        }
+        let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+        match self.kind {
+            FileKind::All => true,
+            FileKind::Pdf => ext.eq_ignore_ascii_case("pdf"),
+            FileKind::Image => [
+                "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "heic", "avif", "svg",
+            ]
+            .iter()
+            .any(|kind| ext.eq_ignore_ascii_case(kind)),
+            FileKind::Extension => {
+                let query = self.extension.trim().trim_start_matches('.');
+                query.is_empty() || ext.eq_ignore_ascii_case(query)
+            }
+        }
     }
 }

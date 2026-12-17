@@ -261,6 +261,13 @@ pub fn index_mail(
     Ok(())
 }
 
+pub fn valid_dates(from: &str, through: &str) -> bool {
+    let valid_day = |s: &str| {
+        s.is_empty() || s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
+    };
+    valid_day(from) && valid_day(through) && (through.is_empty() || from <= through)
+}
+
 impl Criteria {
     pub fn valid(
         &self,
@@ -309,14 +316,8 @@ impl Criteria {
         }
     }
     pub fn validate_input(&self) -> bool {
-        let valid_day = |s: &str| {
-            s.is_empty()
-                || s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
-        };
         let number = |s: &str| s.is_empty() || s.parse::<u64>().is_ok();
-        valid_day(&self.from)
-            && valid_day(&self.through)
-            && (self.through.is_empty() || self.from <= self.through)
+        valid_dates(&self.from, &self.through)
             && number(&self.min_kb)
             && number(&self.max_kb)
             && self.min_kb.parse::<u64>().unwrap_or_default()

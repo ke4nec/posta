@@ -181,6 +181,14 @@ pub fn sync_progress(ui: &mut Ui<'_>, progress: &crate::sync::SyncProgress) {
     });
 }
 
+fn file_size(bytes: usize) -> String {
+    match bytes {
+        0..=1023 => format!("{bytes} B"),
+        1024..=1048575 => format!("{} KB", bytes.div_ceil(1024)),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
+}
+
 pub fn rule(ui: &mut Ui<'_>) {
     let line = Palette::for_theme(ui.theme()).line;
     ui.row().w_fill().h(1).bg(line);
