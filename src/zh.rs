@@ -63,6 +63,16 @@ pub const REMINDER_SETTINGS: &str = "邮件提醒";
 pub const WRITING_SETTINGS: &str = "写信与发送";
 pub const NOTIFICATIONS: &str = "通知";
 pub const NETWORK_DATA: &str = "网络与数据";
+pub const CLEAN_CACHE: &str = "清理缓存";
+pub const CLEAN_TITLE: &str = "清理可重建缓存";
+pub const CLEAN_CONFIRM: &str = "确认清理";
+pub const CLEAN_PROTECTED: &str =
+    "保留 POP3 邮件、待定位邮件、草稿、已发送、队列副本、整理记录和另存的文件。";
+pub const REINDEX: &str = "重建索引";
+pub const REINDEX_TITLE: &str = "重新建立全文索引？";
+pub const REINDEX_HELP: &str =
+    "重建期间，搜索只覆盖已完成索引的邮件。星标、标签、优先级与提醒将保留。";
+pub const REINDEX_CONFIRM: &str = "开始重建";
 pub const ASSOCIATIONS: &str = "协议与文件关联";
 pub const DEFAULT_APPS: &str = "默认应用";
 pub const DEFAULT_MAIL_APP: &str = "设置默认邮件应用";

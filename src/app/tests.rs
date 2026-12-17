@@ -1417,6 +1417,88 @@ fn proxy_preferences_isolate_accounts_and_recover_from_failed_writes() {
 }
 
 #[test]
+fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
+    use crate::{account::Account, outbox::Store};
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    for (id, address) in [
+        ("first", "work@example.org"),
+        ("second", "other@example.org"),
+    ] {
+        let mut account = Account::preset(address);
+        account.id = id.into();
+        account.paused = true;
+        account.save(&db, "", false).unwrap();
+        db.0.execute("INSERT INTO folders VALUES(?1,'INBOX',1)", [id])
+            .unwrap();
+        db.0.execute(
+            "INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+             VALUES (?1,'INBOX',1,1,1,'sender','a@example.org','trip','preview',0,1,0,?2)",
+            rusqlite::params![id,include_bytes!("../../assets/mail/trip.eml").as_slice()],
+        ).unwrap();
+    }
+    db.0.execute(
+        "INSERT INTO search_content(message,body) SELECT key,'outdated' FROM messages",
+        [],
+    )
+    .unwrap();
+    let indexed = |key: i64| -> Option<String> {
+        db.0.query_row(
+            "SELECT body FROM search_content WHERE message=?1",
+            [key],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    let click = |h: &mut Harness<Posta>, label: &str| {
+        h.click(Role::Button, label);
+        h.settle();
+    };
+    let finish = |h: &mut Harness<Posta>| {
+        let start = std::time::Instant::now();
+        while h.app.preferences.busy.is_some() {
+            h.frame();
+            assert!(start.elapsed() < Duration::from_secs(8));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.settle();
+        assert_eq!(h.app.preferences.message, "已完成");
+    };
+    click(&mut h, zh::SETTINGS);
+    h.click(Role::Link, zh::NETWORK_DATA);
+    h.settle();
+    click(&mut h, zh::REINDEX);
+    capture(&h, "confirm-reindex");
+    click(&mut h, zh::CANCEL);
+    assert!(h.app.preferences.busy.is_none());
+    assert_eq!(indexed(1).as_deref(), Some("outdated"));
+    click(&mut h, zh::REINDEX);
+    click(&mut h, zh::REINDEX_CONFIRM);
+    finish(&mut h);
+    assert!(indexed(1).unwrap().contains("防风外套"));
+    assert_eq!(indexed(2).as_deref(), Some("outdated"));
+    click(&mut h, zh::CLEAN_CACHE);
+    capture(&h, "confirm-cache");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.preferences.open && h.app.preferences.busy.is_none());
+    assert!(db.usage("first").unwrap().cache > 0);
+    click(&mut h, zh::CLEAN_CACHE);
+    click(&mut h, zh::CLEAN_CONFIRM);
+    finish(&mut h);
+    assert!(indexed(1).is_none());
+    assert_eq!(db.usage("first").unwrap().cache, 0);
+    assert!(db.usage("second").unwrap().cache > 0);
+    assert_eq!(indexed(2).as_deref(), Some("outdated"));
+    assert!(h.get(Role::Button, zh::CLEAN_CACHE).node.is_disabled());
+}
+
+#[test]
 fn settings_navigation_preserves_view_and_account_preferences() {
     use crate::{account::Account, outbox::Store};
     let dir = tempfile::tempdir().unwrap();

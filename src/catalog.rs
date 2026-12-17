@@ -22,6 +22,14 @@ pub fn schema(db: &Connection) -> Result<()> {
         FOREIGN KEY(account,name) REFERENCES folders(account,name) ON DELETE CASCADE ON UPDATE CASCADE);
     CREATE TABLE IF NOT EXISTS sorts(view TEXT PRIMARY KEY,mode INTEGER);
     CREATE TABLE IF NOT EXISTS missing(message INTEGER PRIMARY KEY REFERENCES messages(key) ON DELETE CASCADE);
+    CREATE TEMP VIEW IF NOT EXISTS recoverable_imap AS
+        SELECT m.key, m.account, length(m.body) AS bytes
+        FROM messages m JOIN folders f
+            ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
+        WHERE m.body IS NOT NULL AND m.validity>0 AND m.uid>0
+            AND NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key)
+            AND NOT EXISTS(SELECT 1 FROM actions WHERE message=m.key)
+            AND NOT EXISTS(SELECT 1 FROM folder_ops WHERE account=m.account AND folder=m.folder);
     CREATE TABLE IF NOT EXISTS sent_targets(id INTEGER PRIMARY KEY AUTOINCREMENT,letter TEXT NOT NULL UNIQUE REFERENCES letters(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS sent_reminders(target INTEGER PRIMARY KEY REFERENCES sent_targets(id) ON DELETE CASCADE,
         due INTEGER NOT NULL,done INTEGER DEFAULT 0,notified INTEGER DEFAULT 0);

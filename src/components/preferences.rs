@@ -262,11 +262,26 @@ impl AssociationGuide {
     }
 }
 
+const MAINTENANCE: &str = "account-maintenance";
+
+#[derive(Clone, Copy)]
 enum DataAction {
     Clean,
     Reindex,
     Export,
     Diagnostic,
+}
+
+fn data_size(bytes: i64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.)
+    } else if bytes < 1024 * 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / 1048576.)
+    } else {
+        format!("{:.2} GB", bytes as f64 / 1073741824.)
+    }
 }
 
 pub enum PreferencesAction {
@@ -290,6 +305,7 @@ pub struct Preferences {
     buffer: Option<SendBuffer>,
     proxy: Option<ProxyEditor>,
     associations: AssociationGuide,
+    maintenance: Option<(String, DataAction)>,
     usage: Option<Usage>,
     pending: Option<(String, Usage)>,
     pub message: String,
@@ -571,9 +587,9 @@ impl Preferences {
             if let Some(u) = &self.usage {
                 group(ui, |ui| {
                     ui.text(format!(
-                        "缓存 {:.2} MB · 本地邮件和草稿 {:.2} MB",
-                        u.cache as f64 / 1048576.,
-                        u.protected as f64 / 1048576.
+                        "可清理 {} · 受保护 {}",
+                        data_size(u.cache),
+                        data_size(u.protected)
                     ))
                     .text_sm();
                     ui.text(format!(
@@ -591,10 +607,15 @@ impl Preferences {
                     }
                     if self.busy.is_none() {
                         ui.row().w_fill().gap(5).children(|ui| {
-                            if ui.button("清理缓存").small().clicked() {
+                            if ui
+                                .button(zh::CLEAN_CACHE)
+                                .small()
+                                .disabled(u.cache == 0)
+                                .clicked()
+                            {
                                 action = Some(DataAction::Clean);
                             }
-                            if ui.button("重建索引").small().clicked() {
+                            if ui.button(zh::REINDEX).small().clicked() {
                                 action = Some(DataAction::Reindex);
                             }
                             if ui.button("导出 EML").small().clicked() {
@@ -828,8 +849,10 @@ impl Preferences {
                                 self.notifications(ui, settings, accounts, db, desktop)
                             }
                             Page::Data => match self.network_and_data(ui, accounts, db, root) {
-                                Some(DataAction::Clean) => job = Some("clean"),
-                                Some(DataAction::Reindex) => job = Some("index"),
+                                Some(task @ (DataAction::Clean | DataAction::Reindex)) => {
+                                    self.maintenance = Some((self.selected.clone(), task));
+                                    ui.open_dialog(MAINTENANCE);
+                                }
                                 Some(DataAction::Export) => export = true,
                                 Some(DataAction::Diagnostic) => diagnostic = true,
                                 None => {}
@@ -846,6 +869,37 @@ impl Preferences {
         });
         if ui.is_dialog_open(ASSOCIATIONS) {
             self.associations.show(ui);
+        } else if ui.is_dialog_open(MAINTENANCE) {
+            if let Some((id, task)) = &self.maintenance
+                && let Some(account) = accounts.iter().find(|a| a.id == *id)
+            {
+                let title = account.sender_label();
+                let confirmed = match task {
+                    DataAction::Clean => {
+                        let size = data_size(self.usage.as_ref().ok_or(Error::Conflict)?.cache);
+                        ui.alert_dialog(MAINTENANCE, zh::CLEAN_TITLE)
+                            .description(format!("{title}\n\n可重新下载的 IMAP 正文和随信附件约 {size}。清理后需联网重新下载。\n\n{}", zh::CLEAN_PROTECTED))
+                            .cancel(zh::CANCEL)
+                            .confirm(zh::CLEAN_CONFIRM)
+                            .danger()
+                            .confirmed()
+                    }
+                    DataAction::Reindex => ui
+                        .alert_dialog(MAINTENANCE, zh::REINDEX_TITLE)
+                        .description(format!("{title}\n\n{}", zh::REINDEX_HELP))
+                        .cancel(zh::CANCEL)
+                        .confirm(zh::REINDEX_CONFIRM)
+                        .confirmed(),
+                    _ => return Err(Error::Conflict),
+                };
+                if confirmed {
+                    job = self.maintenance.take();
+                }
+            } else {
+                self.maintenance = None;
+                ui.close_dialog(MAINTENANCE);
+                self.message = Error::Conflict.message().into();
+            }
         } else if !ui.is_dialog_open("remove-account")
             && ui.input().preedit.is_empty()
             && ui.take_key(Key::Escape)
@@ -882,30 +936,31 @@ impl Preferences {
             );
         }
         let mut path = None;
-        for (dialog, task) in [("export-account", "export"), ("diagnostic", "diagnostic")] {
+        for (dialog, task) in [
+            ("export-account", DataAction::Export),
+            ("diagnostic", DataAction::Diagnostic),
+        ] {
             if let Some(dir) = ui
                 .file_dialog_result(dialog)
                 .and_then(|v| v.first().cloned())
             {
                 path = Some(dir);
-                job = Some(task);
+                job = Some((self.pick.take().ok_or(Error::Conflict)?, task));
             }
         }
-        if let Some(task) = job {
-            let id = if path.is_some() {
-                self.pick.take().ok_or(Error::Conflict)?
-            } else {
-                self.selected.clone()
-            };
+        if let Some((id, task)) = job {
             let root = root.to_owned();
             let (tx, rx) = mpsc::channel();
+            self.message.clear();
             self.busy = Some(rx);
             std::thread::spawn(move || {
                 let result = Store::open(&root).and_then(|mut db| match task {
-                    "clean" => db.clear_cache(&id),
-                    "index" => db.reindex(Some(&id)),
-                    "export" => db.export_account(&id, &path.ok_or(Error::Invalid)?),
-                    _ => crate::storage::diagnostic(&root, &path.ok_or(Error::Invalid)?),
+                    DataAction::Clean => db.clear_cache(&id),
+                    DataAction::Reindex => db.reindex(Some(&id)),
+                    DataAction::Export => db.export_account(&id, &path.ok_or(Error::Invalid)?),
+                    DataAction::Diagnostic => {
+                        crate::storage::diagnostic(&root, &path.ok_or(Error::Invalid)?)
+                    }
                 });
                 let _ = tx.send(result);
             });

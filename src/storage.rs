@@ -23,16 +23,25 @@ impl Store {
         usage(&self.0, id)
     }
     pub fn clear_cache(&mut self, id: &str) -> Result<()> {
-        let tx = self.0.transaction()?;
-        tx.execute("UPDATE search_content SET body=NULL WHERE message IN(SELECT key FROM messages WHERE account=?1 AND validity!=0)",[id])?;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Both updates see the same recoverable set until the original MIME data is cleared.
         tx.execute(
-            "UPDATE messages SET body=NULL,preview='' WHERE account=?1 AND validity!=0",
+            "UPDATE search_content SET body=NULL
+             WHERE message IN (SELECT key FROM recoverable_imap WHERE account=?1)",
+            [id],
+        )?;
+        let removed = tx.execute(
+            "UPDATE messages SET body=NULL,preview=''
+             WHERE key IN (SELECT key FROM recoverable_imap WHERE account=?1)",
             [id],
         )?;
         tx.commit()?;
-        // Reclaim unused pages after committing the logical changes.
-        self.0
-            .execute_batch("PRAGMA wal_checkpoint(PASSIVE); VACUUM;")?;
+        if removed > 0 {
+            self.0
+                .execute_batch("PRAGMA wal_checkpoint(PASSIVE); VACUUM;")?;
+        }
         Ok(())
     }
 
@@ -122,19 +131,41 @@ impl Store {
 }
 
 fn usage(db: &rusqlite::Connection, id: &str) -> Result<Usage> {
-    Ok(db.query_row("SELECT
-        (SELECT coalesce(sum(length(body)),0) FROM messages WHERE account=?1 AND validity<>0),
-        (SELECT count(*) FROM messages WHERE account=?1 AND validity=0),
-        (SELECT count(*) FROM letters WHERE account=?1 AND wire IS NULL),
-        (SELECT count(*) FROM letters WHERE account=?1 AND copy!='none'),
-        (SELECT count(DISTINCT l.id) FROM letters l JOIN recipients r ON r.letter=l.id WHERE account=?1 AND state NOT IN ('submitted','cancelled')),
-        (SELECT count(*) FROM tagged t JOIN messages m ON m.key=t.message WHERE m.account=?1),
-        (SELECT count(*) FROM reminders r JOIN messages m ON m.key=r.message WHERE m.account=?1 AND done=0)
-        +(SELECT count(*) FROM sent_reminders r JOIN sent_targets t ON t.id=r.target JOIN letters l ON l.id=t.letter WHERE l.account=?1 AND r.done=0),
-        (SELECT coalesce(sum(length(body)),0) FROM messages WHERE account=?1 AND validity=0)
-        +(SELECT coalesce(sum(length(content)+coalesce(length(wire),0)),0) FROM letters WHERE account=?1)
-        +(SELECT coalesce(sum(length(data)),0) FROM files f JOIN letters l ON f.letter=l.id WHERE l.account=?1)",
-        [id],|r|Ok(Usage{cache:r.get(0)?,local:r.get(1)?,drafts:r.get(2)?,sent:r.get(3)?,pending:r.get(4)?,tags:r.get(5)?,reminders:r.get(6)?,protected:r.get(7)?}))?)
+    db.query_row(
+        "WITH mail AS (
+            SELECT coalesce(sum(length(body)),0) AS total,
+                   count(*) FILTER (WHERE validity=0) AS local
+            FROM messages WHERE account=?1
+        ), cache AS (
+            SELECT coalesce(sum(bytes),0) AS bytes FROM recoverable_imap WHERE account=?1
+        )
+        SELECT cache.bytes, mail.local,
+            (SELECT count(*) FROM letters WHERE account=?1 AND wire IS NULL),
+            (SELECT count(*) FROM letters WHERE account=?1 AND copy!='none'),
+            (SELECT count(DISTINCT l.id) FROM letters l JOIN recipients r ON r.letter=l.id
+             WHERE l.account=?1 AND state NOT IN ('submitted','cancelled')),
+            (SELECT count(*) FROM tagged t JOIN messages m ON m.key=t.message WHERE m.account=?1),
+            (SELECT count(*) FROM reminders r JOIN messages m ON m.key=r.message WHERE m.account=?1 AND done=0)
+            +(SELECT count(*) FROM sent_reminders r JOIN sent_targets t ON t.id=r.target
+              JOIN letters l ON l.id=t.letter WHERE l.account=?1 AND r.done=0),
+            mail.total - cache.bytes
+            +(SELECT coalesce(sum(length(CAST(content AS BLOB))+coalesce(length(wire),0)),0)
+              FROM letters WHERE account=?1)
+            +(SELECT coalesce(sum(length(data)),0) FROM files f JOIN letters l ON f.letter=l.id
+              WHERE l.account=?1)
+        FROM mail, cache",
+        [id],
+        |r| Ok(Usage {
+            cache: r.get(0)?,
+            local: r.get(1)?,
+            drafts: r.get(2)?,
+            sent: r.get(3)?,
+            pending: r.get(4)?,
+            tags: r.get(5)?,
+            reminders: r.get(6)?,
+            protected: r.get(7)?,
+        }),
+    ).map_err(Into::into)
 }
 
 pub fn enough_space(root: &Path) -> bool {
@@ -172,6 +203,52 @@ pub fn diagnostic(root: &Path, directory: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cache_cleanup_preserves_unrecoverable_mail_and_its_search_content() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Store::open(root.path()).unwrap();
+        db.0.execute_batch(
+            "INSERT INTO folders VALUES ('a','INBOX',2), ('a','Archive',7), ('a','Local',0), ('b','INBOX',2);
+             INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+             VALUES
+                (1,'a','INBOX',2,1,1,'','','online','preview',0,1,0,X'6162'),
+                (2,'a','INBOX',2,2,1,'','','missing','preview',0,0,0,X'6162'),
+                (3,'a','Archive',6,3,1,'','','stale','preview',0,0,0,X'6162'),
+                (4,'a','Gone',2,4,1,'','','detached','preview',0,0,0,X'6162'),
+                (5,'a','INBOX',2,5,1,'','','unmapped','preview',0,0,0,X'6162'),
+                (6,'a','Local',0,6,1,'','','local','preview',0,0,0,X'6162'),
+                (7,'b','INBOX',2,7,1,'','','other','preview',0,0,0,X'6162');
+             INSERT INTO missing VALUES (2);
+             INSERT INTO actions(message,account,folder,validity,uid,subject,kind,target,phase,due)
+             VALUES (5,'a','INBOX',2,5,'unmapped','move','Other','unmapped',0);
+             INSERT INTO search_content(message,body) SELECT key,'indexed' FROM messages;",
+        ).unwrap();
+        let before = db.usage("a").unwrap();
+        assert_eq!((before.cache, before.protected), (2, 10));
+        db.clear_cache("a").unwrap();
+        db.clear_cache("a").unwrap();
+        let after = db.usage("a").unwrap();
+        assert_eq!((after.cache, after.protected), (0, 10));
+        let retained: i64 =
+            db.0.query_row(
+                "SELECT count(*) FROM messages m JOIN search_content s ON m.key=s.message
+             WHERE m.key<>1 AND m.body=X'6162' AND m.preview='preview' AND s.body='indexed'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(retained, 6);
+        let cleared: bool =
+            db.0.query_row(
+                "SELECT m.body IS NULL AND m.preview='' AND m.starred AND s.body IS NULL
+             FROM messages m JOIN search_content s ON m.key=s.message WHERE m.key=1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(cleared);
+    }
+
     #[test]
     fn clearing_rebuilding_and_removing_preserve_local_sources_and_other_accounts() {
         let root = tempfile::tempdir().unwrap();
