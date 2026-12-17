@@ -1,0 +1,47 @@
+# git-cliff 配置：按 Conventional Commits 生成 Release 修改日志
+# 模板只依赖本地 git 历史，不需要配置 [remote.github]
+# 用法：git cliff --latest --strip all（输出最新标签对应的日志，不含首尾框架行）
+
+[changelog]
+# Release 页面自带版本标题，这里只输出正文
+header = ""
+body = """
+{%- for group, commits in commits | group_by(attribute="group") %}\
+{% if group is containing("其他变更") %}\
+<details>
+<summary>{{ group | striptags | trim }}</summary>
+
+{% for commit in commits %}\
+- {% if commit.scope %}{{ commit.scope }}：{% endif %}{{ commit.message }}
+{% endfor %}
+</details>
+
+{% else %}\
+### {{ group | striptags | trim }}
+
+{% for commit in commits %}\
+- {% if commit.scope %}{{ commit.scope }}：{% endif %}{% if commit.breaking %}**不兼容变更：**{% endif %}{{ commit.message }}
+{% endfor %}
+{% endif %}\
+{% endfor %}\
+{% if previous.version %}\
+**完整对比**：[{{ previous.version }}…{{ version }}](https://github.com/ke4nec/posta/compare/{{ previous.version }}...{{ version }})
+{% endif %}\
+"""
+footer = ""
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+# 分组名前的 <!-- N --> 决定各组在日志中的先后顺序
+commit_parsers = [
+  { message = "^feat", group = "<!-- 0 -->新增" },
+  { message = "^fix", group = "<!-- 1 -->修复" },
+  { message = "^perf", group = "<!-- 2 -->性能优化" },
+  { message = "^revert", group = "<!-- 3 -->回退" },
+  { message = "^chore\\(release\\)", skip = true },
+  { message = "^.*", group = "<!-- 9 -->其他变更" },
+]
+filter_commits = true
+tag_pattern = "v[0-9].*"

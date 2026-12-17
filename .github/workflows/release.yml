@@ -1,0 +1,125 @@
+# 推送 vX.Y.Z 标签时构建 Windows x64 安装包，并连同自动生成的修改日志发布到 Releases
+# 第三方 Action 固定到提交 SHA，行尾注释是对应的版本号，升级时两者一起更新
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # 在默认分支上手动运行：预热构建缓存并预演构建，不发布
+  workflow_dispatch:
+
+# 同一引用上的多次运行串行执行，避免并发写同一个 Release
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    name: Build Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # 创建 Release 并上传安装包
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # 修改日志需要完整历史和标签
+          persist-credentials: false # 后续步骤不需要带凭据的 git 操作
+
+      - name: 安装 Rust
+        # 固定到 master 历史内的提交后需要显式指定工具链；与 AGENTS.md 约定的版本保持一致，
+        # 固定版本也让构建缓存长期有效
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.97.1
+
+      - name: 缓存依赖编译产物
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # GitHub 缓存按引用隔离：标签构建读不到其他标签保存的缓存，只能读默认分支上的。
+          # 所以只在默认分支保存（手动预热），标签构建只读取。
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+          cache-on-failure: true # 构建失败时也保存已编译的依赖，重跑时接着编
+
+      - name: 确定版本号
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($env:EVENT -eq 'push') {
+            if ($env:TAG -cnotmatch '^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
+              throw "标签 $env:TAG 不是 vX.Y.Z 或 vX.Y.Z-预发布 的格式"
+            }
+            $version = $Matches[1]
+            if ($cargo -ne $version) {
+              throw "标签 $env:TAG 与 Cargo.toml 中的版本 $cargo 不一致，请先更新 Cargo.toml 和 Cargo.lock 再打标签"
+            }
+          } else {
+            $version = $cargo # 手动运行时直接采用 Cargo.toml 的版本号
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$($version.Contains('-').ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      # 修改日志放在构建之前：问题能早暴露，也不用等几分钟构建后才失败
+      - name: 生成修改日志
+        id: changelog
+        if: github.event_name == 'push'
+        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4
+        with:
+          config: cliff.toml
+          args: --latest --strip all
+        env:
+          OUTPUT: dist/RELEASE_NOTES.md
+
+      - name: 核对日志版本
+        if: github.event_name == 'push'
+        env:
+          NOTES_VERSION: ${{ steps.changelog.outputs.version }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ($env:NOTES_VERSION -ne $env:TAG) {
+            throw "修改日志对应的版本是 $env:NOTES_VERSION，与推送的标签 $env:TAG 不一致，已中止发布"
+          }
+
+      - name: 构建安装包
+        run: '& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe" packaging\build.proj /nologo /v:minimal'
+
+      - name: 整理发布文件
+        id: stage
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $name = "PostaSetup-$env:VERSION-windows-x64.exe"
+          $asset = "dist\$name"
+          Copy-Item target\release\PostaSetup.exe $asset
+          # 采用 sha256sum 的二进制模式格式，Windows（Git Bash）和 Linux 上都可用 sha256sum -c 校验
+          $hash = (Get-FileHash -Path $asset -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$env:GITHUB_WORKSPACE\dist\SHA256SUMS.txt", "$hash *$name`n")
+          "asset=$asset" >> $env:GITHUB_OUTPUT
+          "checksums=dist\SHA256SUMS.txt" >> $env:GITHUB_OUTPUT
+          # 打包用的中间产物即时清理，最终安装包只保留在 dist 中
+          Remove-Item target\release\PostaSetup.exe, target\release\Uninstall.exe, target\release\posta.exe, target\release\posta.pdb -ErrorAction SilentlyContinue
+
+      - name: 发布到 Releases
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        with:
+          name: Posta ${{ github.ref_name }}
+          body_path: ${{ steps.changelog.outputs.changelog }}
+          files: |
+            ${{ steps.stage.outputs.asset }}
+            ${{ steps.stage.outputs.checksums }}
+          fail_on_unmatched_files: true
+          prerelease: ${{ steps.version.outputs.prerelease }}
+
+      - name: 清理发布目录
+        if: always()
+        run: Remove-Item dist -Recurse -Force -ErrorAction SilentlyContinue
