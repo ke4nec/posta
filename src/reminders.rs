@@ -41,23 +41,42 @@ impl Store {
         if due <= stamp {
             return Err(Error::Invalid);
         }
-        if key < 0 {
-            self.0.execute(
-                "INSERT INTO sent_reminders(target,due) VALUES(-?1,?2)
-                ON CONFLICT(target) DO UPDATE SET due=excluded.due,done=0,
-                notified=CASE WHEN due=excluded.due THEN notified ELSE 0 END",
-                params![key, due],
+
+        // Archive the previous delivery before replacing it, including notifications
+        // from older databases where only the current deadline had a notified flag.
+        let tx = self.0.unchecked_transaction()?;
+        let changed = if key < 0 {
+            tx.execute(
+                "INSERT OR IGNORE INTO sent_reminder_deliveries(target,due)
+                 SELECT target,due FROM sent_reminders WHERE target=-?1 AND notified=1",
+                [key],
             )?;
-            return Ok(());
-        }
-        let rows=self.0.execute("INSERT INTO reminders(message,due,done,notified)
-            SELECT key,?2,0,0 FROM messages m WHERE key=?1 AND NOT EXISTS(
-                SELECT 1 FROM roles r WHERE r.account=m.account AND r.name=m.folder AND role IN ('junk','trash'))
-            ON CONFLICT(message) DO UPDATE SET due=excluded.due,done=0,
-            notified=CASE WHEN due=excluded.due THEN notified ELSE 0 END",params![key,due])?;
-        if rows != 1 {
+            tx.execute(
+                "INSERT INTO sent_reminders(target,due) VALUES(-?1,?2)
+                 ON CONFLICT(target) DO UPDATE SET due=excluded.due,done=0,
+                 notified=EXISTS(SELECT 1 FROM sent_reminder_deliveries WHERE target=-?1 AND due=?2)",
+                params![key, due],
+            )?
+        } else {
+            tx.execute(
+                "INSERT OR IGNORE INTO reminder_deliveries(message,due)
+                 SELECT message,due FROM reminders WHERE message=?1 AND notified=1",
+                [key],
+            )?;
+            tx.execute(
+                "INSERT INTO reminders(message,due,done,notified)
+                 SELECT key,?2,0,0 FROM messages m WHERE key=?1 AND NOT EXISTS(
+                     SELECT 1 FROM roles r WHERE r.account=m.account AND r.name=m.folder
+                     AND role IN ('junk','trash'))
+                 ON CONFLICT(message) DO UPDATE SET due=excluded.due,done=0,
+                 notified=EXISTS(SELECT 1 FROM reminder_deliveries WHERE message=?1 AND due=?2)",
+                params![key, due],
+            )?
+        };
+        if changed != 1 {
             return Err(Error::Conflict);
         }
+        tx.commit()?;
         Ok(())
     }
 
@@ -247,6 +266,54 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clock_rollback_does_not_repeat_a_previously_delivered_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path()).unwrap();
+        db.0.execute_batch(
+            "INSERT INTO folders VALUES('a','INBOX',1);
+             INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+             VALUES(1,'a','INBOX',1,1,1,'A','','test','',1,0,0),
+                   (2,'a','INBOX',1,2,1,'A','','test','',1,0,0);
+             INSERT INTO letters(id,account,content,updated,wire,copy)
+             VALUES('sent','a','{}',1,X'6162','pending');",
+        )
+        .unwrap();
+        let sent = db.sent_target("sent").unwrap();
+        for key in [1, sent] {
+            db.schedule(key, 100, 10).unwrap();
+        }
+        assert_eq!(db.claim_reminders(120).unwrap().len(), 2);
+
+        // A clock correction makes the delivered deadline selectable again.
+        assert!(db.claim_reminders(80).unwrap().is_empty());
+        for key in [1, sent] {
+            db.schedule(key, 200, 80).unwrap();
+        }
+        db.0.execute("INSERT INTO missing(message) VALUES(1)", [])
+            .unwrap();
+        db.relink(1, 2).unwrap();
+        for key in [2, sent] {
+            db.schedule(key, 100, 85).unwrap();
+        }
+        drop(db);
+        let mut db = Store::open(dir.path()).unwrap();
+        assert!(db.claim_reminders(110).unwrap().is_empty());
+        for key in [2, sent] {
+            db.schedule(key, 200, 110).unwrap();
+        }
+        assert_eq!(db.claim_reminders(200).unwrap().len(), 2);
+        assert!(db.claim_reminders(210).unwrap().is_empty());
+
+        // Cancellation ends this reminder's lifetime. A new one is independent.
+        for key in [2, sent] {
+            db.finish_reminder(key, false).unwrap();
+            db.schedule(key, 300, 80).unwrap();
+            db.schedule(key, 100, 85).unwrap();
+        }
+        assert_eq!(db.claim_reminders(110).unwrap().len(), 2);
+    }
+
     #[test]
     fn due_once_after_archive_restore_restart_and_reassignment() {
         let dir = tempfile::tempdir().unwrap();

@@ -45,6 +45,12 @@ pub fn schema(db: &Connection) -> Result<()> {
         due INTEGER NOT NULL,done INTEGER DEFAULT 0,notified INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS reminders(message INTEGER PRIMARY KEY REFERENCES messages(key) ON DELETE CASCADE,
         due INTEGER,done INTEGER DEFAULT 0,notified INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS reminder_deliveries(
+        message INTEGER NOT NULL REFERENCES reminders(message) ON UPDATE CASCADE ON DELETE CASCADE,
+        due INTEGER NOT NULL, PRIMARY KEY(message,due)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS sent_reminder_deliveries(
+        target INTEGER NOT NULL REFERENCES sent_reminders(target) ON DELETE CASCADE,
+        due INTEGER NOT NULL, PRIMARY KEY(target,due)) WITHOUT ROWID;
     ")?;
     Ok(())
 }
