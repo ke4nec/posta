@@ -1,4 +1,4 @@
-use super::{Artwork, Palette, action, proxy::ProxyEditor, rule, send_buffer::SendBuffer};
+use super::{Artwork, Palette, proxy::ProxyEditor, rule, send_buffer::SendBuffer, window_controls};
 use crate::{
     account::{Account, Endpoint, MailPreset, MailSocket},
     diagnostics::{self, Phase},
@@ -950,18 +950,14 @@ impl Wizard {
             ui.row()
                 .w_fill()
                 .h(42)
-                .px(10)
+                .px(12)
+                .gap(5)
                 .drag_window()
                 .items_center()
                 .children(|ui| {
                     ui.spacer();
                     quick.title_bar(ui, settings);
-                    if action(ui, IconName::Minus, crate::i18n::label!("min")) {
-                        ui.minimize_window();
-                    }
-                    if action(ui, IconName::Close, crate::i18n::label!("close")) {
-                        ui.request_close();
-                    }
+                    window_controls(ui);
                 });
             ui.column().fill().pb(28).center().children(|ui| {
                 ui.column()

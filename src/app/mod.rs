@@ -46,7 +46,10 @@ pub fn options() -> Options {
         .size(1280, 800)
         .min_size(480, 600)
         .centered()
-        .integrated_title_bar(true)
+        // On Windows, CPUI's integrated_title_bar keeps the native title bar;
+        // decorations(false) uses our custom title bar while keeping the
+        // system sizing frame, shadow, rounded corners, and Snap Layouts.
+        .decorations(false)
         .icon(platform::logo())
         .app_id("Posta.Desktop")
         .font(FontSpec::Name("Segoe UI".into()))
@@ -801,8 +804,23 @@ impl Posta {
                 self.settings.collapsed = self.collapsed;
             }
         } else {
-            ui.column().fill().center().children(|ui| {
-                ui.text(crate::i18n::label!("opening"));
+            ui.column().fill().children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .h(42)
+                    .px(12)
+                    .gap(5)
+                    .items_center()
+                    .drag_window()
+                    .children(|ui| {
+                        ui.image(&self.art.logo).size(20, 20);
+                        ui.text(zh::APP).font_semibold();
+                        ui.spacer();
+                        crate::components::window_controls(ui);
+                    });
+                ui.column().fill().center().children(|ui| {
+                    ui.text(crate::i18n::label!("opening"));
+                });
             });
         }
         if self.live.as_ref().is_some_and(|live| live.exit.is_some()) {

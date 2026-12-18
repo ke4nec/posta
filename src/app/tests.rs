@@ -185,6 +185,91 @@ fn title_and_panes_follow_the_window() {
     assert_eq!(h.get(Role::Button, zh::REPLY).rect().x, reply);
 }
 
+#[test]
+fn custom_title_bar_disables_system_decorations_and_covers_all_views() {
+    let base = options();
+    assert!(!base.decorations);
+    assert!(!base.integrated_title_bar);
+    let restored = crate::settings::Settings::default().window(options());
+    assert!(!restored.decorations);
+
+    let assert_controls = |h: &Harness<Posta>, width: f32, with_quick: bool| {
+        let min = h.get(Role::Button, crate::i18n::label!("min")).rect();
+        let max = h
+            .ctx
+            .maximize_button()
+            .expect("custom title bar exposes maximize button");
+        let close = h.get(Role::Button, crate::i18n::label!("close")).rect();
+        assert!(min.w > 0. && min.right() <= max.x);
+        assert!(max.w > 0. && max.right() <= close.x);
+        assert!(close.w > 0. && close.right() <= width + 1.);
+        if with_quick {
+            let theme = h
+                .get(Role::Button, crate::i18n::label!("switch-theme"))
+                .rect();
+            let language = h
+                .get(Role::Button, crate::i18n::label!("switch-language"))
+                .rect();
+            assert!(theme.w > 0. && theme.right() <= language.x && language.right() < min.x);
+        }
+    };
+
+    // Loading state before inbox finishes opening.
+    let (_tx, rx) = mpsc::channel();
+    let mut loading = Harness::with(
+        Setup::new()
+            .size(1280, 800)
+            .fonts(options().fonts)
+            .theme(Palette::theme(false)),
+        Posta {
+            samples: Some(rx),
+            ..Posta::default()
+        },
+    );
+    for width in [1280, 480] {
+        loading.resize(width, 600);
+        loading.frame();
+        assert_controls(&loading, width as f32, false);
+    }
+
+    // Account setup wizard (welcome screen) at wide and narrow widths.
+    let dir = tempfile::tempdir().unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    for width in [1280, 480] {
+        h.resize(width, 600);
+        h.settle();
+        assert_controls(&h, width as f32, true);
+    }
+    h.click(Role::Button, crate::i18n::label!("expand"));
+    assert_eq!(h.output().window_maximized, Some(true));
+    h.ctx.set_window_maximized(true);
+    h.settle();
+    h.click(Role::Button, crate::i18n::label!("expand"));
+    assert_eq!(h.output().window_maximized, Some(false));
+    h.ctx.set_window_maximized(false);
+    h.settle();
+
+    // Settings view at wide and narrow widths.
+    h.app.live.as_mut().unwrap().wizard = None;
+    h.app.preferences.enter(0);
+    for width in [1280, 480] {
+        h.resize(width, 600);
+        h.settle();
+        assert_controls(&h, width as f32, true);
+    }
+
+    // Main workspace at wide and narrow widths.
+    h.app.preferences.open = false;
+    for width in [1280, 480] {
+        h.resize(width, 600);
+        h.settle();
+        assert_controls(&h, width as f32, true);
+    }
+}
+
 fn window(width: u32) -> Harness<Posta> {
     let setup = Setup::new()
         .size(width, 800)

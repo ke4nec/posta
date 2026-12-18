@@ -338,6 +338,31 @@ pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
         .clicked()
 }
 
+pub fn window_controls(ui: &mut Ui<'_>) {
+    if action(ui, IconName::Minus, crate::i18n::label!("min")) {
+        ui.minimize_window();
+    }
+    let maximized = ui.window_maximized();
+    if ui
+        .button(crate::i18n::label!("expand"))
+        .icon(if maximized {
+            IconName::WindowRestore
+        } else {
+            IconName::WindowMaximize
+        })
+        .icon_only()
+        .tooltip(crate::i18n::label!("expand"))
+        .ghost()
+        .maximize_button()
+        .clicked()
+    {
+        ui.set_window_maximized(!maximized);
+    }
+    if action(ui, IconName::Close, crate::i18n::label!("close")) {
+        ui.request_close();
+    }
+}
+
 pub fn sync_progress(ui: &mut Ui<'_>, progress: &crate::sync::SyncProgress) {
     let palette = Palette::for_theme(ui.theme());
     let folder = if progress.folder == "INBOX" {

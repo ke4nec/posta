@@ -14,36 +14,11 @@ use crate::{
         mail_actions::{MailAction, MailActions},
         reader::{Command, Reader},
         row::{MailRow, RowAction},
-        rule,
+        rule, window_controls,
     },
     platform, zh,
 };
 use cpui::{FileDialog, IconName as I, Key, Side, Ui};
-
-fn window_controls(ui: &mut Ui<'_>) {
-    if action(ui, I::Minus, crate::i18n::label!("min")) {
-        ui.minimize_window();
-    }
-    let maximized = ui.window_maximized();
-    if ui
-        .button(crate::i18n::label!("expand"))
-        .icon(if maximized {
-            I::WindowRestore
-        } else {
-            I::WindowMaximize
-        })
-        .icon_only()
-        .tooltip(crate::i18n::label!("expand"))
-        .ghost()
-        .maximize_button()
-        .clicked()
-    {
-        ui.set_window_maximized(!maximized);
-    }
-    if action(ui, I::Close, crate::i18n::label!("close")) {
-        ui.request_close();
-    }
-}
 
 // CPUI 0.3 includes a five-pixel handle in each horizontal split.
 const DIVIDER: f32 = 5.0;
@@ -61,6 +36,7 @@ impl Posta {
                     .items_center()
                     .drag_window()
                     .children(|ui| {
+                        ui.image(&self.art.logo).size(20, 20);
                         ui.text(zh::APP).font_semibold();
                         ui.spacer();
                         self.preferences.quick.title_bar(ui, &self.settings);
