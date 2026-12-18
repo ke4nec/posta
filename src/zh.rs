@@ -233,7 +233,9 @@ mod expectations {
     pub const INCOMING_PASSWORD: &str = "收信密码或授权码";
     pub const NO_PRESET: &str = "未匹配到服务商，请手动配置收发服务器。";
     pub const RECEIVE_PROTOCOL: &str = "收信协议";
-    pub const ACCOUNT_EMAIL: &str = "邮箱地址";
+    pub const ACCOUNT_USERNAME: &str = "邮箱用户名";
+    pub const ACCOUNT_DOMAIN: &str = "邮箱域名";
+    pub const CHOOSE_DOMAIN: &str = "选择或输入域名";
     pub const ACCOUNT_LABEL: &str = "账户短名";
     pub const MANUAL_SETUP: &str = "手动配置";
     pub const SMTP_PASSWORD: &str = "发信密码或授权码";

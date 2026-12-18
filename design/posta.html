@@ -1260,7 +1260,7 @@ function filesPage() {
 }
 
 
-const providers=['QQ 邮箱','网易 163','网易 126','网易 yeah','阿里邮箱','腾讯企业邮','iCloud','Fastmail','Gmail'];
+const providers=['QQ 邮箱','网易 163','网易 126','网易 yeah','阿里邮箱','iCloud','Fastmail','Gmail'];
 let provider=0, protocol='IMAP';
 function serverForm() {
   const pop=protocol==='POP3';
@@ -1279,8 +1279,8 @@ function setup(id) {
   const send=row('发信 · SMTP','身份验证与能力探测通过','<b class="good">已连接</b>',icon('send'));
   switch(id) {
     case 'welcome':return wizard('添加邮箱','<p class="muted">选择你的邮箱服务商，或直接输入邮箱地址。</p>'+section('邮箱地址')+field('','', 'email','placeholder="name@example.com" id="email"')+
-      `<div class="providers">${providers.map((item,i)=>`<button class="outline" data-act="!provider:${i}"><b style="color:${['#1964a7','#b82d36','#b63d34','#b7333e','#a34f0b','#246696','#1d6998','#196893','#b6392d'][i]}">${['Q','163','126','Y','A','企','☁','F','G'][i]}</b>${item}</button>`).join('')}</div>`,link('打开本地邮件','chooseFile')+'<span class="grow"></span>'+outline('IMAP / POP3','manual')+primary('继续','!match'));
-    case 'preset':return wizard('连接'+providers[provider],group(field('邮箱地址','muyan@'+['qq.com','163.com','126.com','yeah.net','aliyun.com','exmail.example','icloud.com','fastmail.com','gmail.com'][provider])+field('账户短名','生活'))+field('授权码或应用专用密码','','password','placeholder="请输入服务商生成的授权码"')+banner('请先在邮箱网页端开启 IMAP 和 SMTP 服务，再生成授权码或应用专用密码。')+row('IMAP + SMTP','使用服务商推荐的加密配置',link('手动配置','manual'))+hint('保存后由 Windows 凭据管理器保管。'),setupActions,'1 / 2');
+      `<div class="providers">${providers.map((item,i)=>`<button class="outline" data-act="!provider:${i}"><b style="color:${['#1964a7','#b82d36','#b63d34','#b7333e','#a34f0b','#1d6998','#196893','#b6392d'][i]}">${['Q','163','126','Y','A','☁','F','G'][i]}</b>${item}</button>`).join('')}</div>`,link('打开本地邮件','chooseFile')+'<span class="grow"></span>'+outline('IMAP / POP3','manual')+primary('继续','!match'));
+    case 'preset':return wizard('连接'+providers[provider],group(field('邮箱地址','muyan@'+['qq.com','163.com','126.com','yeah.net','aliyun.com','icloud.com','fastmail.com','gmail.com'][provider])+field('账户短名','生活'))+field('授权码或应用专用密码','','password','placeholder="请输入服务商生成的授权码"')+banner('请先在邮箱网页端开启 IMAP 和 SMTP 服务，再生成授权码或应用专用密码。')+row('IMAP + SMTP','使用服务商推荐的加密配置',link('手动配置','manual'))+hint('保存后由 Windows 凭据管理器保管。'),setupActions,'1 / 2');
     case 'manual':return wizard('手动配置',serverForm(),setupActions,'1 / 2');
     case 'test':return wizard('正在测试连接',receive+row('发信 · SMTP','正在验证发信身份…',icon('refresh'))+progress(64)+hint('仅验证连接与认证，不发送邮件。'),cancel('manual','取消测试')+primary('查看测试结果',protocol==='POP3'?'pop':'success'),'2 / 2');
     case 'success':return wizard('邮箱已就绪',receive+send+group(choice('同步范围','近 30 天|近 90 天|近 1 年|全部',1)+choice('自动收取','即时（IDLE）|每 5 分钟|仅手动'))+check('设为默认发件账户',true),cancel('manual','返回修改')+primary('保存并同步','firstSync'),'2 / 2');
@@ -1817,8 +1817,6 @@ const english={
   "网易 126": "NetEase 126",
   "网易 yeah": "NetEase Yeah",
   "阿里邮箱": "Aliyun Mail",
-  "企": "T",
-  "腾讯企业邮": "Tencent Business",
   "继续": "Continue",
   "连接QQ 邮箱": "Connect QQ Mail",
   "账户短名": "Account label",
@@ -2809,7 +2807,7 @@ function activate(action,btn) {
     case 'provider':provider=index;navigate('preset');break;
     case 'match': {
       const domain=$('#email').value.split('@')[1]?.toLowerCase();
-      provider=['qq.com','163.com','126.com','yeah.net','aliyun.com','exmail.qq.com','icloud.com','fastmail.com','gmail.com'].indexOf(domain);
+      provider=['qq.com','163.com','126.com','yeah.net','aliyun.com','icloud.com','fastmail.com','gmail.com'].indexOf(domain);
       if(provider<0) { provider=0;navigate(domain==='outlook.com'?'oauthOnly':'manual') }
       else navigate('preset');
       break;

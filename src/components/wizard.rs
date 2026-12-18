@@ -16,13 +16,12 @@ use std::{
     time::Duration,
 };
 
-const PROVIDERS: [(&str, &str); 9] = [
+const PROVIDERS: [(&str, &str); 8] = [
     ("QQ 邮箱", "qq.com"),
     ("网易 163", "163.com"),
     ("网易 126", "126.com"),
     ("网易 yeah", "yeah.net"),
     ("阿里邮箱", "aliyun.com"),
-    ("腾讯企业邮", ""),
     ("iCloud", "icloud.com"),
     ("Fastmail", "fastmail.com"),
     ("Gmail", "gmail.com"),
@@ -126,6 +125,9 @@ enum Origin {
 
 pub struct Wizard {
     profile: Account,
+    username: String,
+    domain: String,
+    domains: Vec<String>,
     passwords: vault::Passwords,
     remember: bool,
     origin: Origin,
@@ -137,7 +139,6 @@ pub struct Wizard {
     custom_auto_sent: bool,
     order: String,
     manual: bool,
-    enterprise: bool,
     proxy: ProxyEditor,
     results: Option<Report>,
     testing: Option<ConnectionTest>,
@@ -294,65 +295,93 @@ fn connection_row(
     });
 }
 
-fn provider(ui: &mut Ui<'_>, name: &str, index: usize) -> bool {
-    use cpui::{Color, Key, Sizing, accesskit::Role};
-    let theme = ui.theme();
-    let initials = ["Q", "163", "126", "Y", "A", "企", "☁", "F", "G"];
-    let colors = [
-        0x1964a7, 0xb82d36, 0xb63d34, 0xb7333e, 0xa34f0b, 0x246696, 0x1d6998, 0x196893, 0xb6392d,
-    ];
-    let palette = Palette::for_theme(theme);
-    ui.stack().w_fill().h(62).children(|ui| {
-        let hit = ui
-            .canvas(Sizing::Grow(1.), Sizing::Grow(1.))
-            .aria_role(Role::Button)
-            .aria_label(name)
-            .keys(&[Key::Enter, Key::Space])
-            .paint(|_| {});
-        let progress = ui.animate_with(
-            "hover",
-            if hit.hovered() { 1. } else { 0. },
-            super::transition(),
-        );
-        let color = if theme.is_dark() {
-            palette.accent
-        } else {
-            Color::hex(colors[index])
-        };
-        ui.column()
-            .fill()
-            .rounded(9)
-            .border(
-                1,
-                if hit.focused() {
-                    palette.accent
-                } else {
-                    theme.border
-                },
-            )
-            .bg(theme.surface.mix(palette.tint, progress))
-            .center()
-            .gap(3)
+fn normalize_domain(value: &str) -> String {
+    value
+        .trim()
+        .trim_start_matches('@')
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
+fn split_email(email: &str) -> (String, String) {
+    match email.trim().rsplit_once('@') {
+        Some((username, domain)) => (username.to_owned(), normalize_domain(domain)),
+        None => (email.trim().to_owned(), String::new()),
+    }
+}
+
+fn compose_address(username: &str, domain: &str) -> String {
+    let username = username.trim();
+    let domain = normalize_domain(domain);
+    if domain.is_empty() {
+        username.to_owned()
+    } else {
+        format!("{username}@{domain}")
+    }
+}
+
+fn domain_field(ui: &mut Ui<'_>, domain: &mut String, domains: &[String]) -> (bool, bool) {
+    let mut changed = false;
+    let mut submitted = false;
+    let mut chosen = None;
+    ui.row().w(196.).gap(0).items_center().children(|ui| {
+        let input = ui
+            .text_input(domain)
+            .aria_label(crate::i18n::label!("account-domain"))
+            .placeholder(crate::i18n::label!("choose-domain"))
+            .w_fill()
+            .response();
+        changed = input.changed();
+        submitted = input.submitted();
+        if input.pasted() || input.lost_focus() || submitted {
+            *domain = normalize_domain(domain);
+        }
+        let trigger = ui
+            .button(crate::i18n::label!("choose-domain"))
+            .ghost()
+            .icon(IconName::ChevronDown)
+            .icon_only()
+            .tooltip(crate::i18n::label!("choose-domain"))
+            .response();
+        ui.dropdown_menu(&trigger)
+            .align(cpui::Align::End)
             .children(|ui| {
-                ui.text(initials[index])
-                    .text_size(17)
-                    .font_bold()
-                    .text_color(color);
-                ui.text(name).text_size(13.5);
+                for option in domains {
+                    if ui.menu_item(option).clicked() {
+                        chosen = Some(option.clone());
+                    }
+                }
             });
-        hit.clicked() || ui.key_pressed_on(&hit, Key::Enter) || ui.key_pressed_on(&hit, Key::Space)
-    })
+    });
+    if let Some(choice) = chosen
+        && *domain != choice
+    {
+        *domain = choice;
+        changed = true;
+    }
+    (changed, submitted)
 }
 
 impl Wizard {
     pub fn new(existing: Option<&Account>) -> Self {
         let profile = existing.cloned().unwrap_or_else(|| Account::preset(""));
+        let (username, domain) = split_email(&profile.email);
+        let mut domains: Vec<String> = PROVIDERS
+            .iter()
+            .map(|&(_, domain)| domain.to_owned())
+            .collect();
+        if !domain.is_empty() && !domains.iter().any(|d| d.eq_ignore_ascii_case(&domain)) {
+            domains.push(domain.clone());
+        }
         let passwords = profile
             .vault
             .as_deref()
             .and_then(vault::read)
             .unwrap_or_default();
         Self {
+            username,
+            domain,
+            domains,
             passwords,
             origin: if existing.is_some() {
                 Origin::Existing
@@ -375,7 +404,6 @@ impl Wizard {
             ],
             buffer: SendBuffer::new(profile.undo),
             manual: existing.is_some(),
-            enterprise: false,
             proxy: ProxyEditor::new(&profile.incoming.proxy),
             profile,
             testing: None,
@@ -427,20 +455,77 @@ impl Wizard {
         .unwrap_or_default();
     }
 
-    fn configure(&mut self, manual: bool) {
-        let email = self.profile.email.trim();
-        if email.parse::<lettre::Address>().is_err() && !manual {
+    fn remember_domain(&mut self, domain: &str) {
+        if !domain.is_empty() && !self.domains.iter().any(|d| d.eq_ignore_ascii_case(domain)) {
+            self.domains.push(domain.to_owned());
+        }
+    }
+
+    fn sync_address_parts(&mut self) {
+        let (username, domain) = split_email(&self.profile.email);
+        self.username = username;
+        self.domain = domain.clone();
+        if self.profile.email.parse::<lettre::Address>().is_ok() {
+            self.remember_domain(&domain);
+        }
+    }
+
+    fn address_inputs(&mut self, ui: &mut Ui<'_>) -> (bool, bool) {
+        let mut changed = false;
+        let mut submitted = false;
+        ui.row().w_fill().items_center().gap(6).children(|ui| {
+            let username = ui
+                .text_input(&mut self.username)
+                .aria_label(crate::i18n::label!("account-username"))
+                .placeholder("name")
+                .w_fill()
+                .response();
+            changed = username.changed();
+            // Wait for a complete edit so typing the first domain character
+            // doesn't move the rest of the address into the local part.
+            if (username.pasted() || username.lost_focus() || username.submitted())
+                && self.username.trim().parse::<lettre::Address>().is_ok()
+            {
+                (self.username, self.domain) = split_email(&self.username);
+                changed = true;
+            }
+            ui.text("@").muted().font_semibold();
+            let (domain_changed, domain_submitted) =
+                domain_field(ui, &mut self.domain, &self.domains);
+            changed |= domain_changed;
+            submitted = (username.submitted() || domain_submitted) && ui.input().preedit.is_empty();
+        });
+        (changed, submitted)
+    }
+
+    fn welcome(&mut self, ui: &mut Ui<'_>) {
+        ui.text(crate::i18n::label!("add-mailbox"))
+            .text_size(24)
+            .font_semibold();
+        ui.text(crate::i18n::label!("choose-a-provider-or-enter"))
+            .muted();
+        ui.text(crate::i18n::label!("account-email"))
+            .font_semibold();
+        let (changed, submitted) = self.address_inputs(ui);
+        if changed {
+            self.error = None;
+        }
+        if submitted {
+            self.welcome_continue(false);
+        }
+    }
+
+    fn welcome_continue(&mut self, manual: bool) {
+        let email = compose_address(&self.username, &self.domain);
+        if !manual && email.parse::<lettre::Address>().is_err() {
             self.error = Some(Error::Invalid);
             return;
         }
-        self.profile = Account::preset(email);
+        self.profile = Account::preset(&email);
+        self.sync_address_parts();
         self.custom_login = [false; 2];
         self.custom_label = false;
         self.custom_auto_sent = false;
-        if self.enterprise {
-            self.profile.incoming.host = "imap.exmail.qq.com".into();
-            self.profile.outgoing.host = "smtp.exmail.qq.com".into();
-        }
         self.error = address_hint(&self.profile.email);
         self.ports = [
             self.profile.incoming.port.to_string(),
@@ -494,17 +579,21 @@ impl Wizard {
     }
 
     fn address_field(&mut self, ui: &mut Ui<'_>) {
-        if field(
-            ui,
-            crate::i18n::label!("account-email"),
-            &mut self.profile.email,
-        ) {
+        let mut changed = false;
+        ui.column().w_fill().gap(4).children(|ui| {
+            ui.text(crate::i18n::label!("account-email"))
+                .muted()
+                .text_sm();
+            (changed, _) = self.address_inputs(ui);
+        });
+        if changed {
             self.address_changed();
         }
     }
 
     fn address_changed(&mut self) {
         let profile = &mut self.profile;
+        profile.email = compose_address(&self.username, &self.domain);
         self.error = address_hint(&profile.email);
         if self.manual {
             for (endpoint, custom) in [&mut profile.incoming, &mut profile.outgoing]
@@ -572,23 +661,21 @@ impl Wizard {
         }
         if self.manual {
             if self.origin == Origin::New {
-                ui.row().w_fill().gap(10).children(|ui| {
-                    ui.column().w(126).gap(4).children(|ui| {
-                        ui.text(crate::i18n::label!("receive-protocol"))
-                            .muted()
-                            .text_sm();
-                        let mut pop = self.profile.pop;
-                        if ui
-                            .select(&mut pop, &[(false, "IMAP"), (true, "POP3")])
-                            .aria_label(crate::i18n::label!("receive-protocol"))
-                            .w_fill()
-                            .changed()
-                        {
-                            self.set_protocol(pop);
-                        }
-                    });
-                    self.address_field(ui);
+                ui.column().w(126).gap(4).children(|ui| {
+                    ui.text(crate::i18n::label!("receive-protocol"))
+                        .muted()
+                        .text_sm();
+                    let mut pop = self.profile.pop;
+                    if ui
+                        .select(&mut pop, &[(false, "IMAP"), (true, "POP3")])
+                        .aria_label(crate::i18n::label!("receive-protocol"))
+                        .w_fill()
+                        .changed()
+                    {
+                        self.set_protocol(pop);
+                    }
                 });
+                self.address_field(ui);
             } else {
                 ui.text(&self.profile.email).font_semibold();
             }
@@ -614,14 +701,8 @@ impl Wizard {
                 &mut self.custom_login[1],
                 (465, 587),
             );
-        } else if ui.window_size().0 <= 450. {
-            self.preset_fields(ui);
         } else {
-            let gap = if ui.window_size().0 < 760. { 10 } else { 14 };
-            ui.row()
-                .w_fill()
-                .gap(gap)
-                .children(|ui| self.preset_fields(ui));
+            self.preset_fields(ui);
         }
         let password_label = if self.manual {
             crate::i18n::label!("incoming-password")
@@ -938,8 +1019,7 @@ impl Wizard {
         let theme = ui.theme();
         let palette = Palette::for_theme(theme);
         let height = match self.stage {
-            Stage::Welcome if narrow => 626.,
-            Stage::Welcome => 482.,
+            Stage::Welcome => 330.,
             Stage::Setup => 710.,
             Stage::Testing => 376.,
             Stage::Results if self.details || matches!(self.results, Some((Ok(_), Err(_)))) => 606.,
@@ -996,52 +1076,7 @@ impl Wizard {
                                 .pb(14)
                                 .gap(10)
                                 .children(|ui| match self.stage {
-                                    Stage::Welcome => {
-                                        ui.text(crate::i18n::label!("add-mailbox"))
-                                            .text_size(24)
-                                            .font_semibold();
-                                        ui.text(crate::i18n::label!("choose-a-provider-or-enter"))
-                                            .muted();
-                                        ui.text(crate::i18n::label!("account-email"))
-                                            .font_semibold();
-                                        ui.text_input(&mut self.profile.email)
-                                            .aria_label(crate::i18n::label!("account-email"))
-                                            .placeholder("name@example.com")
-                                            .w_fill();
-                                        let columns = if narrow { 2 } else { 3 };
-                                        for (row_index, row) in
-                                            PROVIDERS.chunks(columns).enumerate()
-                                        {
-                                            ui.row().w_fill().gap(8).children(|ui| {
-                                                for (col, &(name, domain)) in row.iter().enumerate()
-                                                {
-                                                    let index = row_index * columns + col;
-                                                    if ui.key(index, |ui| provider(ui, name, index))
-                                                    {
-                                                        self.enterprise = domain.is_empty();
-                                                        let input = &self.profile.email;
-                                                        let local = input
-                                                            .split('@')
-                                                            .next()
-                                                            .unwrap_or_default()
-                                                            .to_owned();
-                                                        if self.enterprise {
-                                                            self.configure(true);
-                                                        } else {
-                                                            self.profile.email =
-                                                                format!("{local}@{domain}");
-                                                            if !local.is_empty() {
-                                                                self.configure(false);
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                if row.len() < columns {
-                                                    ui.row().w_fill();
-                                                }
-                                            });
-                                        }
-                                    }
+                                    Stage::Welcome => self.welcome(ui),
                                     Stage::Setup => self.setup(ui),
                                     Stage::Testing | Stage::Results => {
                                         self.connection_results(ui, first_account)
@@ -1076,14 +1111,14 @@ impl Wizard {
                                     }
                                     ui.spacer();
                                     if ui.button(zh::MANUAL_PROTOCOLS).outline().clicked() {
-                                        self.configure(true);
+                                        self.welcome_continue(true);
                                     }
                                     if ui
                                         .button(crate::i18n::label!("continue"))
                                         .primary()
                                         .clicked()
                                     {
-                                        self.configure(false);
+                                        self.welcome_continue(false);
                                     }
                                 }
                                 Stage::Setup => {
@@ -1102,7 +1137,7 @@ impl Wizard {
                                             self.stage = Stage::Welcome;
                                             self.passwords = vault::Passwords::default();
                                             self.error = None;
-                                            self.enterprise = false;
+                                            self.sync_address_parts();
                                         }
                                     }
                                     if ui
@@ -1215,16 +1250,19 @@ mod tests {
     #[test]
     fn preset_changes_drop_credentials_before_switching_servers() {
         let mut wizard = Wizard::new(None);
-        wizard.profile.email = "me@qq.com".into();
-        wizard.configure(false);
+        wizard.username = "me".into();
+        wizard.domain = "qq.com".into();
+        wizard.welcome_continue(false);
         let id = wizard.profile.id.clone();
         wizard.passwords = vault::Passwords::from("synthetic");
-        wizard.profile.email = "new@QQ.com".into();
+        wizard.username = "new".into();
+        wizard.domain = "@QQ.COM.".into();
         wizard.address_changed();
         assert!(wizard.passwords.valid());
-        assert_eq!(wizard.profile.outgoing.user, "new@QQ.com");
+        assert_eq!(wizard.profile.email, "new@qq.com");
+        assert_eq!(wizard.profile.outgoing.user, "new@qq.com");
 
-        wizard.profile.email = "new@icloud.com".into();
+        wizard.domain = "icloud.com".into();
         wizard.address_changed();
         assert!(!wizard.passwords.valid());
         assert_eq!(wizard.profile.label, "icloud.com");
@@ -1232,7 +1270,7 @@ mod tests {
         assert!(!wizard.profile.auto_sent);
         assert_eq!(wizard.profile.id, id);
 
-        wizard.profile.email = "new@Outlook.com".into();
+        wizard.domain = "Outlook.com".into();
         wizard.address_changed();
         assert!(wizard.profile.incoming.host.is_empty());
         assert!(wizard.profile.outgoing.host.is_empty());
@@ -1326,8 +1364,9 @@ mod tests {
         assert_eq!(store.ready(&accounts[1].id, i64::MAX).unwrap(), None);
 
         let mut first = Wizard::new(None);
-        first.profile.email = "me@163.com".into();
-        first.configure(true);
+        first.username = "me".into();
+        first.domain = "163.com".into();
+        first.welcome_continue(true);
         let original = first.profile.id.clone();
         first.set_protocol(true);
         assert_eq!(first.profile.incoming.host, "pop.163.com");

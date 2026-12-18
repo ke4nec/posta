@@ -2102,6 +2102,57 @@ fn wizard_saves_only_receiving_then_repairs_smtp_for_the_same_account() {
     assert_eq!(saved[0].size, Some(900000));
 }
 
+fn type_welcome_email(h: &mut Harness<Posta>, username: &str, domain: &str) {
+    h.click(Role::TextInput, zh::ACCOUNT_USERNAME);
+    h.type_text(username);
+    h.click(Role::TextInput, zh::ACCOUNT_DOMAIN);
+    h.type_text(domain);
+    h.settle();
+}
+
+#[test]
+fn wizard_splits_pasted_addresses_before_submission_and_domain_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::TextInput, zh::ACCOUNT_USERNAME);
+    h.ctx.input.text.push_str("Reader@QQ.COM");
+    h.shortcut(Shortcut::command('v'));
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_USERNAME).node.value(),
+        Some("Reader")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_DOMAIN).node.value(),
+        Some("qq.com")
+    );
+    h.key(Key::Enter);
+    h.settle();
+    assert!(h.find(Role::Label, "连接QQ 邮箱").is_some());
+    h.click(Role::TextInput, zh::ACCOUNT_USERNAME);
+    h.shortcut(Shortcut::command('a'));
+    h.ctx.input.text.push_str("next@icloud.com");
+    h.shortcut(Shortcut::command('v'));
+    h.settle();
+    assert!(h.find(Role::Label, "连接iCloud").is_some());
+    h.click(Role::Button, zh::CHOOSE_DOMAIN);
+    h.settle();
+    h.click(Role::MenuItem, "qq.com");
+    h.settle();
+    h.click(Role::Button, zh::MANUAL_SETUP);
+    h.settle();
+    for label in ["收信 · IMAP · 登录用户名", "发信 · SMTP · 登录用户名"] {
+        assert_eq!(
+            h.get(Role::TextInput, label).node.value(),
+            Some("next@qq.com")
+        );
+    }
+}
+
 #[test]
 fn wizard_tracks_the_new_address_only_for_automatic_logins() {
     let dir = tempfile::tempdir().unwrap();
@@ -2110,8 +2161,7 @@ fn wizard_tracks_the_new_address_only_for_automatic_logins() {
     h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
     h.app.live = Some(live);
     h.settle();
-    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
-    h.type_text("first@qq.com");
+    type_welcome_email(&mut h, "first", "qq.com");
     h.click(Role::Button, "继续");
     h.settle();
     h.click(Role::Button, zh::MANUAL_SETUP);
@@ -2122,13 +2172,17 @@ fn wizard_tracks_the_new_address_only_for_automatic_logins() {
     h.key(Key::Home);
     h.type_text("custom-");
     h.settle();
-    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
+    h.click(Role::TextInput, zh::ACCOUNT_USERNAME);
     h.key(Key::Home);
     h.type_text("new-");
     h.settle();
     assert_eq!(
-        h.get(Role::TextInput, zh::ACCOUNT_EMAIL).node.value(),
-        Some("new-first@qq.com")
+        h.get(Role::TextInput, zh::ACCOUNT_USERNAME).node.value(),
+        Some("new-first")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_DOMAIN).node.value(),
+        Some("qq.com")
     );
     assert_eq!(
         h.get(Role::TextInput, receive).node.value(),
@@ -2145,11 +2199,14 @@ fn wizard_tracks_the_new_address_only_for_automatic_logins() {
     h.click(Role::TextInput, receive);
     h.shortcut(Shortcut::command('a'));
     h.key(Key::Backspace);
-    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
+    h.click(Role::TextInput, zh::ACCOUNT_USERNAME);
     h.shortcut(Shortcut::command('a'));
     h.key(Key::Backspace);
     h.type_text("next");
-    h.type_text("@example.org");
+    h.click(Role::TextInput, zh::ACCOUNT_DOMAIN);
+    h.shortcut(Shortcut::command('a'));
+    h.key(Key::Backspace);
+    h.type_text("@Example.ORG.");
     h.settle();
     assert_eq!(
         h.get(Role::TextInput, receive).node.value(),
@@ -2169,17 +2226,22 @@ fn wizard_rematches_servers_on_the_preset_page() {
     h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
     h.app.live = Some(live);
     h.settle();
-    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
-    h.type_text("mail@qq.com");
+    type_welcome_email(&mut h, "mail", "qq.com");
     h.click(Role::Button, "继续");
     h.settle();
     assert!(h.find(Role::Label, "连接QQ 邮箱").is_some());
+    h.click(Role::TextInput, zh::ACCOUNT_DOMAIN);
+    h.shortcut(Shortcut::command('a'));
+    h.ctx.input.text.push_str("@QQ.COM.");
+    h.shortcut(Shortcut::command('v'));
+    h.settle();
+    assert!(!h.get(Role::Button, "测试连接").node.is_disabled());
     h.click(Role::TextInput, zh::ACCOUNT_LABEL);
     h.shortcut(Shortcut::command('a'));
     h.type_text("生活");
-    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
+    h.click(Role::TextInput, zh::ACCOUNT_DOMAIN);
     h.shortcut(Shortcut::command('a'));
-    h.type_text("mail@example.org");
+    h.type_text("example.org");
     h.settle();
     assert!(h.get(Role::Button, "测试连接").node.is_disabled());
     assert!(
@@ -2187,8 +2249,9 @@ fn wizard_rematches_servers_on_the_preset_page() {
             .iter()
             .any(|alert| alert.node.value() == Some(zh::NO_PRESET))
     );
+    h.click(Role::TextInput, zh::ACCOUNT_DOMAIN);
     h.shortcut(Shortcut::command('a'));
-    h.type_text("mail@icloud.com");
+    h.type_text("icloud.com");
     h.settle();
     assert!(h.find(Role::Label, "连接iCloud").is_some());
     assert!(!h.get(Role::Button, "测试连接").node.is_disabled());
@@ -2199,15 +2262,18 @@ fn wizard_rematches_servers_on_the_preset_page() {
     h.resize(480, 800);
     h.settle();
     capture(&h, "wizard-preset-narrow");
-    let email = h.get(Role::TextInput, zh::ACCOUNT_EMAIL).rect();
+    let username = h.get(Role::TextInput, zh::ACCOUNT_USERNAME).rect();
+    let domain = h.get(Role::TextInput, zh::ACCOUNT_DOMAIN).rect();
     let label = h.get(Role::TextInput, zh::ACCOUNT_LABEL).rect();
-    assert!(email.x + email.w <= label.x);
+    assert!(domain.x > username.x && domain.right() <= 480.);
+    assert!(domain.y + domain.h <= label.y);
     h.resize(420, 800);
     h.ctx.set_themes(Palette::theme(true), Palette::theme(true));
     h.settle();
-    let email = h.get(Role::TextInput, zh::ACCOUNT_EMAIL).rect();
+    let domain = h.get(Role::TextInput, zh::ACCOUNT_DOMAIN).rect();
     let label = h.get(Role::TextInput, zh::ACCOUNT_LABEL).rect();
-    assert!(email.y + email.h <= label.y);
+    assert!(domain.right() <= 420.);
+    assert!(domain.y + domain.h <= label.y);
     capture(&h, "wizard-preset-dark");
     h.click(Role::Button, zh::MANUAL_SETUP);
     h.settle();
@@ -2220,6 +2286,135 @@ fn wizard_rematches_servers_on_the_preset_page() {
     ] {
         assert_eq!(h.get(Role::TextInput, label).node.value(), Some(expected));
     }
+}
+
+#[test]
+fn welcome_accepts_custom_domain_and_remembers_it_when_returning() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
+    h.app.live = Some(live);
+    h.settle();
+    assert!(h.find(Role::Button, "Gmail").is_none());
+    type_welcome_email(&mut h, "mail", "@Corp.Example.");
+    h.click(Role::Button, "继续");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_USERNAME).node.value(),
+        Some("mail")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_DOMAIN).node.value(),
+        Some("corp.example")
+    );
+    assert!(h.find(Role::TextInput, "收信 · IMAP · 服务器").is_some());
+    h.click(Role::Button, "上一步");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_USERNAME).node.value(),
+        Some("mail")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_DOMAIN).node.value(),
+        Some("corp.example")
+    );
+    h.click(Role::Button, zh::CHOOSE_DOMAIN);
+    h.settle();
+    assert!(h.find(Role::MenuItem, "corp.example").is_some());
+}
+
+#[test]
+fn welcome_domain_menu_offers_presets() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Button, zh::CHOOSE_DOMAIN);
+    h.settle();
+    for domain in [
+        "qq.com",
+        "163.com",
+        "126.com",
+        "yeah.net",
+        "aliyun.com",
+        "icloud.com",
+        "fastmail.com",
+        "gmail.com",
+    ] {
+        assert!(h.find(Role::MenuItem, domain).is_some(), "{domain}");
+    }
+}
+
+#[test]
+fn manual_setup_accepts_tencent_exmail_servers() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
+    h.app.live = Some(live);
+    h.settle();
+    type_welcome_email(&mut h, "mail", "corp.example");
+    h.click(Role::Button, "继续");
+    h.settle();
+    assert!(h.find(Role::Label, zh::MANUAL_SETUP).is_some());
+    assert_eq!(
+        h.get(Role::TextInput, "收信 · IMAP · 服务器").node.value(),
+        Some("")
+    );
+    h.click(Role::TextInput, "收信 · IMAP · 服务器");
+    h.type_text("imap.exmail.qq.com");
+    h.click(Role::TextInput, "发信 · SMTP · 服务器");
+    h.type_text("smtp.exmail.qq.com");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, "收信 · IMAP · 服务器").node.value(),
+        Some("imap.exmail.qq.com")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, "发信 · SMTP · 服务器").node.value(),
+        Some("smtp.exmail.qq.com")
+    );
+}
+
+#[test]
+fn welcome_domain_menu_selects_a_preset_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Button, zh::CHOOSE_DOMAIN);
+    h.settle();
+    h.click(Role::MenuItem, "qq.com");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_DOMAIN).node.value(),
+        Some("qq.com")
+    );
+    h.click(Role::Button, zh::CHOOSE_DOMAIN);
+    h.settle();
+    assert!(h.find(Role::MenuItem, "gmail.com").is_some());
+}
+
+#[test]
+fn welcome_does_not_remember_invalid_domains() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(Inbox::live(&[], vec![], vec![]));
+    h.app.live = Some(live);
+    h.settle();
+    type_welcome_email(&mut h, "mail", "bad domain");
+    h.click(Role::Button, "继续");
+    h.settle();
+    assert!(h.find(Role::TextInput, zh::ACCOUNT_USERNAME).is_some());
+    h.click(Role::Button, zh::CHOOSE_DOMAIN);
+    h.settle();
+    assert!(h.find(Role::MenuItem, "bad domain").is_none());
 }
 
 #[test]
@@ -2236,15 +2431,14 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     narrow.app.inbox = h.app.inbox.take();
     narrow.settle();
     capture(&narrow, "welcome-narrow");
-    let first = narrow.get(Role::Button, "QQ 邮箱").rect();
-    let last = narrow.get(Role::Button, "Gmail").rect();
-    assert!((last.w - first.w).abs() < 1.);
-    assert!(last.y > first.y);
+    let username = narrow.get(Role::TextInput, zh::ACCOUNT_USERNAME).rect();
+    let domain = narrow.get(Role::TextInput, zh::ACCOUNT_DOMAIN).rect();
+    assert!(domain.x > username.x && domain.right() <= 640.);
+    assert!(narrow.find(Role::Button, "QQ 邮箱").is_none());
     h.app.live = narrow.app.live.take();
     h.app.inbox = narrow.app.inbox.take();
     h.settle();
-    h.click(Role::TextInput, zh::ACCOUNT_EMAIL);
-    h.type_text("mail@qq.com");
+    type_welcome_email(&mut h, "mail", "qq.com");
     h.click(Role::Button, "继续");
     h.settle();
     assert!(h.find(Role::Label, "连接QQ 邮箱").is_some());
@@ -4640,18 +4834,26 @@ fn ac29_wizard_and_settings_apply_only_the_selected_field() {
     assert_eq!(Settings::load_from(dir.path()).unwrap().mode, Mode::Dark);
     h.click(Role::Button, "IMAP / POP3");
     h.settle();
-    h.click(Role::TextInput, "Email address");
-    h.type_text("reader@example.org");
+    h.click(Role::TextInput, "Email username");
+    h.type_text("reader");
+    h.click(Role::TextInput, "Email domain");
+    h.type_text("example.org");
     h.settle();
     h.click(Role::Button, "Switch language");
     h.settle();
     h.click(Role::MenuItemCheckBox, "简体中文");
     h.settle();
     assert_eq!(
-        h.get(Role::TextInput, crate::i18n::label!("account-email"))
+        h.get(Role::TextInput, crate::i18n::label!("account-username"))
             .node
             .value(),
-        Some("reader@example.org")
+        Some("reader")
+    );
+    assert_eq!(
+        h.get(Role::TextInput, crate::i18n::label!("account-domain"))
+            .node
+            .value(),
+        Some("example.org")
     );
     h.app.live.as_mut().unwrap().wizard = None;
     h.app.preferences.enter(0);
