@@ -486,18 +486,16 @@ impl Organizer {
                     .truncate();
                     match task.state.as_str() {
                         "preview" => {
-                            let suffix = if task.operation == "remove" {
-                                crate::i18n::label!("and-remove-folder")
+                            // The question is asked in the row and again in its dialog.
+                            let id = if task.operation == "remove" {
+                                "delete-count-remove-folder"
                             } else {
-                                ""
+                                "delete-count"
                             };
-                            ui.text(
-                                crate::i18n::message("delete-count")
-                                    .arg("count", task.count)
-                                    .arg("suffix", suffix)
-                                    .to_string(),
-                            )
-                            .text_sm();
+                            let question = crate::i18n::message(id)
+                                .arg("count", task.count)
+                                .to_string();
+                            ui.text(question.clone()).text_sm();
                             if ui.button(crate::i18n::label!("cancel")).small().clicked() {
                                 confirmation = Some(false);
                             }
@@ -510,13 +508,7 @@ impl Organizer {
                                 ui.open_dialog("clear-folder");
                             }
                             if ui
-                                .alert_dialog(
-                                    "clear-folder",
-                                    crate::i18n::message("delete-count")
-                                        .arg("count", task.count)
-                                        .arg("suffix", suffix)
-                                        .to_string(),
-                                )
+                                .alert_dialog("clear-folder", question)
                                 .description(format!(
                                     "{} · {}",
                                     profile.short_name(&profiles),
@@ -1059,13 +1051,14 @@ impl std::fmt::Display for Summary {
                 "server-cannot-selectively-expunge-messages"
             )),
             Self::Results { missing, results } => {
+                let mut separator = "";
                 if *missing {
                     f.write_str(crate::i18n::label!("assign-special-folder-first"))?;
+                    separator = " · ";
                 }
-                for (index, (name, accepted, failed)) in results.iter().enumerate() {
-                    if index > 0 {
-                        f.write_str(" · ")?;
-                    }
+                for (name, accepted, failed) in results {
+                    f.write_str(separator)?;
+                    separator = " · ";
                     write!(
                         f,
                         "{}",
@@ -1078,5 +1071,27 @@ impl std::fmt::Display for Summary {
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_names_the_missing_special_folder_before_the_results() {
+        let summary = Summary::Results {
+            missing: true,
+            results: vec![("归档".to_owned(), 3, 0), ("已发送".to_owned(), 1, 1)],
+        };
+        assert_eq!(
+            summary.to_string(),
+            "请先指定特殊文件夹 · 归档 已受理 3 封，失败 0 封 · 已发送 已受理 1 封，失败 1 封"
+        );
+        let summary = Summary::Results {
+            missing: true,
+            results: Vec::new(),
+        };
+        assert_eq!(summary.to_string(), "请先指定特殊文件夹");
     }
 }

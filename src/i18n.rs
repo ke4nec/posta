@@ -318,4 +318,31 @@ mod tests {
         assert_ne!(rounds[0], rounds[1]);
         init(Language::Chinese);
     }
+
+    #[test]
+    #[ignore = "AC-29 changes process-wide CPUI language. Run in an isolated test process."]
+    fn ac29_english_names_a_single_item_in_the_singular() {
+        init(Language::English);
+        for (id, one, two) in [
+            (
+                "delete-count",
+                "Permanently delete 1 message?",
+                "Permanently delete 2 messages?",
+            ),
+            (
+                "delete-count-remove-folder",
+                "Permanently delete 1 message and remove the folder?",
+                "Permanently delete 2 messages and remove the folder?",
+            ),
+            (
+                "unlink-tag-count",
+                "Remove the tag link from 1 message and keep the message.",
+                "Remove tag links from 2 messages and keep the messages.",
+            ),
+        ] {
+            assert_eq!(message(id).arg("count", 1).to_string(), one, "{id}");
+            assert_eq!(message(id).arg("count", 2).to_string(), two, "{id}");
+        }
+        init(Language::Chinese);
+    }
 }

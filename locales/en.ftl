@@ -525,7 +525,6 @@ select-multiple = Select multiple
 read = Read
 move-to-trash = Move to trash
 move-to-inbox = Move to Inbox
-and-remove-folder = { " and remove folder" }
 review-and-delete = Review and delete
 operation-interrupted-sync-and-check = Operation interrupted. Sync and check the result.
 got-it = Got it
@@ -553,7 +552,7 @@ mark-as-read-automatically = Mark as read automatically
 label-2-seconds = 2 seconds
 server-cannot-selectively-expunge-messages = Server cannot selectively expunge messages
 permanently-delete-selected-messages = Permanently delete selected messages?
-assign-special-folder-first = { "Assign special folder first · " }
+assign-special-folder-first = Assign special folder first
 organize = Organize
 message-actions = Message actions
 mark-as-read = Mark as read
@@ -732,7 +731,14 @@ preview-for = Notification preview for { $email }
 remove-account-label = Remove account { $label }
 exported-to = Exported to { $path }
 move-to-folder = Move to { $folder }
-delete-count = Permanently delete { $count } messages{ $suffix }?
+delete-count = Permanently delete { $count ->
+    [one] 1 message
+   *[other] { $count } messages
+    }?
+delete-count-remove-folder = Permanently delete { $count ->
+    [one] 1 message
+   *[other] { $count } messages
+    } and remove the folder?
 assign-role = Set as { $label }
 sync-conflicts = Sync conflicts: { $count }
 account-count = { $account } · { $count }
@@ -745,7 +751,10 @@ filter-account = Account: { $name }
 library-selected = { $count } selected
 tagged-count = { $state } · { $n }/{ $total }
 delete-tag-confirm = Delete tag “{ $name }”?
-unlink-tag-count = Remove tag links from { $count } messages and keep the messages.
+unlink-tag-count = { $count ->
+    [one] Remove the tag link from 1 message and keep the message.
+   *[other] Remove tag links from { $count } messages and keep the messages.
+    }
 files-pending = { $account } · { $subject } · Download attachment details
 switch-sender-confirm = Send from { $email } and replace the signature?
 attachment-total = Total { $size }
