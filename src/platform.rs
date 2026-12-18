@@ -28,20 +28,24 @@ pub mod startup;
 pub mod transport;
 pub mod uninstall;
 pub mod vault;
-use crate::{components::tray::TrayStatus, zh};
+use crate::{
+    components::tray::TrayStatus,
+    settings::{Language, Settings},
+    zh,
+};
 use cpui::{AppControl, Bitmap, Waker, Window};
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent};
 use cpui_notify::{Notification, Notifications};
 use std::ffi::OsString;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use url::Url;
 
 const ID: &str = "Posta.Desktop";
 
 /// Detects the active Windows display language for first-launch defaults:
 /// Simplified Chinese maps to Chinese, all other display languages map to English.
-pub fn system_language() -> crate::settings::Language {
+pub fn system_language() -> Language {
     use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
     let mut count = 0u32;
     let mut len = 0u32;
@@ -54,18 +58,18 @@ pub fn system_language() -> crate::settings::Language {
         )
     };
     if ok == 0 || len == 0 {
-        return crate::settings::Language::English;
+        return Language::English;
     }
     let mut buf = vec![0u16; len as usize];
     let ok = unsafe {
         GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buf.as_mut_ptr(), &mut len)
     };
     if ok == 0 {
-        return crate::settings::Language::English;
+        return Language::English;
     }
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     let primary = String::from_utf16_lossy(&buf[..end]);
-    crate::settings::Language::from_system_tag(&primary)
+    Language::from_system_tag(&primary)
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -243,8 +247,15 @@ fn reserve_session(id: &str) -> std::io::Result<Option<OwnedHandle>> {
     }
 }
 
+fn setup_notice_language(root: Option<&Path>, system: Language) -> Language {
+    root.and_then(|root| Settings::load_from_with(root, system).ok())
+        .map_or(system, |settings| settings.language)
+}
+
 fn show_setup_notice() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
+    let language = setup_notice_language(data_root().as_deref(), system_language());
+    crate::i18n::init(language);
     let title: Vec<_> = zh::APP.encode_utf16().chain([0]).collect();
     let message: Vec<_> = crate::i18n::label!("setup-busy")
         .encode_utf16()
@@ -511,6 +522,29 @@ fn open_with_shell(wide: &[u16]) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_notice_follows_the_saved_language_until_settings_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let language = |system| setup_notice_language(Some(root), system);
+        assert_eq!(language(Language::English), Language::English);
+
+        let settings = Settings {
+            language: Language::English,
+            ..Settings::default()
+        };
+        settings.save(root).unwrap();
+        assert_eq!(language(Language::Chinese), Language::English);
+
+        let config = root.join("config/window.json");
+        std::fs::write(&config, b"{}").unwrap();
+        assert_eq!(language(Language::English), Language::Chinese);
+        std::fs::write(&config, b"{").unwrap();
+        assert_eq!(language(Language::English), Language::English);
+        std::fs::remove_file(config).unwrap();
+        assert_eq!(language(Language::Chinese), Language::Chinese);
+    }
 
     #[test]
     fn setup_blocks_launches_while_desktop_handles_allow_forwarding() {
