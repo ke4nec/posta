@@ -242,6 +242,10 @@ button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-o
 .win { gap:1px }
 .win .ic { width:34px; color:var(--muted) }
 .win .ic:hover { color:var(--ink) }
+.chrome { height:42px; flex:none; padding:0 10px 0 14px; gap:5px; position:relative; z-index:4 }
+.chrome.bordered { background:var(--surface); border-bottom:1px solid var(--line) }
+.chrome .logo { font-size:15px; gap:8px }
+.chrome .logo svg { width:20px; height:20px; border-radius:5px }
 .hamburger,.back { display:none }
 .sync { margin-left:auto; gap:3px; color:var(--muted) }
 .sync .btn { padding-inline:7px; gap:6px; font-size:12.5px; color:var(--muted) }
@@ -416,7 +420,8 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
 .panel textarea { min-height:152px; flex:1; resize:none; border:none; padding:14px 0 6px; font-size:14.5px; line-height:1.78 }
 .panel footer { justify-content:start; background:var(--surface) }
 .minDraft { bottom:0; height:auto; max-width:348px; border-radius:10px 10px 0 0 }
-.settings { grid-row:1/-1; grid-column:1/-1; display:grid; grid-template-columns:216px minmax(0,1fr); height:100%; background:var(--page) }
+.settings { grid-row:1/-1; grid-column:1/-1; height:100%; overflow:hidden; background:var(--page) }
+.settingsBody { display:grid; grid-template-columns:216px minmax(0,1fr); grid-template-rows:minmax(0,1fr); min-height:0; overflow:hidden }
 .settings aside { padding:16px 12px; border-right:1px solid var(--line); background:var(--side) }
 .settings aside h2 { margin:14px 10px 12px; font-size:18px }
 .settings .navitem { margin:2px 0; min-height:34px }
@@ -430,8 +435,9 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
 .box { padding:4px 18px; margin-top:10px; background:var(--surface); border:1px solid var(--line); border-radius:11px }
 .page { padding:24px 3.2cqw 40px; max-width:1040px; height:100%; overflow:auto }
 .page .tabs,.settings .tabs { margin:14px 0 10px }
-.gateway { grid-column:1/-1; grid-row:1/-1; display:grid; place-items:center; overflow:auto; background:var(--page); padding:20px }
-.wizard { width:min(100%,600px); margin:auto; overflow:hidden }
+.gateway { grid-column:1/-1; grid-row:1/-1; overflow:hidden; background:var(--page) }
+.gatewayBody { display:flex; flex-direction:column; padding:8px 20px 28px }
+.wizard { width:min(100%,600px); margin:auto; overflow:hidden; flex:none }
 .wizard>header { padding:18px 26px 0 }
 .wizard>section { padding:16px 26px 22px }
 .wizard h1 { margin-bottom:8px }
@@ -458,28 +464,28 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
   .toolbar .btn span { display:none }
   .toolbar .btn { width:32px }
   .search kbd { display:none }
-  .settings { grid-template-columns:192px minmax(0,1fr) }
+  .settingsBody { grid-template-columns:192px minmax(0,1fr) }
 }
 @container window (max-width:759.98px) {
   #frame #app { --pad:18px; grid-template-rows:52px minmax(0,1fr) }
   #app .work { grid-template-columns:minmax(0,1fr) }
   .work:not(.open)>.reader,.work.open>.list { display:none }
   .back { display:flex }
-  .win,.top .sep,.sync .btn span,.search .extra,.sync>.ic,.accountInfo { display:none!important }
+  .sync .btn:not(.warn),.sync .btn span,.search .sep,.search .extra,.accountInfo { display:none!important }
   #app .toolbar { position:static; flex-direction:row; width:100%; padding:0 8px; border-radius:0; min-height:45px }
   #app .toolbar .grow { display:flex }
   #app .headline { padding-top:15px }
   #app .headline h1 { font-size:20px }
   #app .readScroll { padding-inline:var(--pad) }
-  .settings { display:flex; flex-direction:column }
-  #app .settings aside { display:flex; padding:6px; flex:none; white-space:nowrap; overflow:auto }
+  .settingsBody { display:flex; flex-direction:column }
+  #app .settings aside { display:flex; padding:6px; flex:none; white-space:nowrap; overflow:auto; border-right:0; border-bottom:1px solid var(--line) }
   .settings aside :is(h2,.navitem svg) { display:none }
   #app .settings aside .navitem { flex:none; width:auto; min-height:33px }
   .settings article,.page { padding:18px 14px }
   #app .panel:not(.minDraft) { inset:0; height:100%; width:100%; max-height:100%; border:0; border-radius:0 }
   .form { gap:10px }
   .providers { grid-template-columns:repeat(2,minmax(0,1fr)) }
-  .gateway { padding:12px; display:flex; align-items:flex-start }
+  .gatewayBody { padding:6px 12px 16px }
   #app .wizard>section { padding:16px }
   .sheet .content,.panel .content { padding-inline:16px }
   .sheet footer,.panel footer,.wizard footer { padding:10px; gap:5px }
@@ -490,8 +496,11 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
   .shade.drawer { padding:0 }
   .bar { flex-wrap:wrap }
   .mail .line1 { flex-wrap:wrap }
-  .top { gap:3px; padding-right:5px }
-  .quickTools .ic { width:30px }
+  .top { gap:2px; padding:0 6px 0 8px }
+  .top>.ic,.top .sync .ic,.top .sync .btn,.top .quickTools .ic,.top .win .ic,.chrome .quickTools .ic,.chrome .win .ic { width:28px; height:28px; padding:0 }
+  .top>.sep,.chrome>.sep { margin:0 2px }
+  .top .search { padding:0 4px 0 8px; gap:4px }
+  .chrome { padding:0 6px 0 10px; gap:3px }
   #app .settings aside .navitem span { white-space:nowrap }
   #app .settings aside .btn { flex:none }
   .panel .account { display:none }
@@ -572,7 +581,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
           <div>邮件列表<strong>约 358 px</strong></div>
           <div>阅读区<strong>约 706 px</strong></div>
         </div>
-        <small>尺寸为逻辑像素。顶部搜索与同步栏高 52 px，阅读工具栏高 46 px，正文、信头与附件统一居中对齐于 620 px 视觉轴线。</small>
+        <small>尺寸为逻辑像素。应用采用无系统标题栏的单层自绘标题栏：主窗口顶部集成搜索、同步、快捷设置与最小化/最大化/关闭按钮（高 52 px），添加邮箱向导与设置页复用统一的自绘标题栏（高 42 px），窄至 480 px 仍保留拖动区与窗口控制按钮。阅读工具栏高 46 px，正文、信头与附件统一居中对齐于 620 px 视觉轴线。</small>
       </div>
       <div>
         <h3>窗口变窄时</h3>
@@ -653,7 +662,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <h3>状态反馈与可访问性</h3>
       <div id="feedbackSamples"></div>
       <p>提示同时给出图标、原因和下一步操作。普通文字的对比度目标为 4.5∶1，大号文字和关键图标为 3∶1。高对比度模式下，选中项增加系统色描边。</p>
-      <p>在标题栏右侧或“设置 → 常规与外观”中选择主题和界面语言。两处即时同步，主题可跟随 Windows。切换简体中文与 English 时保留邮件原文、草稿和阅读位置。</p>
+      <p>在主窗口、添加邮箱向导与设置页的自绘标题栏右侧，或“设置 → 常规与外观”中选择主题和界面语言。各入口即时同步，主题可跟随 Windows。切换简体中文与 English 时保留邮件原文、草稿和阅读位置。</p>
     </section>
   </div>
   <div class="between bar"><small>Posta · Windows v1.0　／　需求基线 2026-12-16　／　交互设计稿，数据与系统操作均为模拟</small>
@@ -992,6 +1001,10 @@ function sidebar(drawer=false) {
     <div class="navFoot between">${button('设置','general','gear')+ic('plus','create','新建文件夹、标签或智能文件夹')}</div>
   </aside>`;
 }
+function winControls(main=true) {
+  const close=main?(current==='buffer'?'exitBuffer':'exit'):'!done';
+  return `<div class="win flex">${ic('minus',main?'tray':'!done','最小化','',16)+ic('max','!focus','最大化','',16)+ic('x',close,'关闭 Posta','',17)}</div>`;
+}
 function topBar() {
   const offline=['offline','missing','queued'].includes(current);
   const syncState=offline?'离线':current==='auth'?'认证失效':current==='firstSync'?'同步中 42%':'已同步';
@@ -1002,7 +1015,7 @@ function topBar() {
     ${searching?ic('x','inbox','清空搜索'):'<kbd>Ctrl K</kbd>'}<i class="sep"></i>${ic('filter','advanced','高级搜索')}</div>
     <div class="sync flex">${button(syncState,'sync',offline?'alert':'cloud','btn '+(offline?'warn':''))+ic('refresh','firstSync','立即同步 · F5')}</div>
     ${quickTools()}
-    <i class="sep"></i><div class="win flex">${ic('minus','tray','最小化到托盘','',16)+ic('max','!focus','最大化','',16)+ic('x',current==='buffer'?'exitBuffer':'exit','关闭 Posta','',17)}</div>
+    <i class="sep"></i>${winControls()}
   </header>`;
 }
 let tagIndex=0, dateFilter=false, attachmentFilter=false;
@@ -1255,8 +1268,9 @@ function serverForm() {
   return group(choice('收信协议','IMAP|POP3',+pop,'id="protocol"')+field('邮箱地址',emails[0]))+
     fields('收信 · '+protocol,(pop?'pop':'imap')+'.home.example',pop?995:993,pop?110:143)+fields('发信 · SMTP','smtp.home.example',465,587)+group(field('收信密码或授权码','','password','placeholder="已保存凭据"')+field('发信密码或授权码','','password','placeholder="同收信账户"'));
 }
-function wizard(title,body,buttons,step='') {
-  return `<div class="gateway"><div class="wizard"><header class="between">${logo}<span>${step}</span></header><section><h1>${title}</h1>${body}</section><footer class="flex">${buttons}</footer></div></div>`;
+function wizard(title,body,buttons,step='',client=true) {
+  const bar=client?`<header class="chrome flex"><span class="grow"></span>${quickTools()}<i class="sep"></i>${winControls(false)}</header>`:'';
+  return `<div class="gateway stack">${bar}<div class="gatewayBody grow scroll"><div class="wizard"><header class="between">${logo}<span>${step}</span></header><section><h1>${title}</h1>${body}</section><footer class="flex">${buttons}</footer></div></div></div>`;
 }
 function setup(id) {
   const setupActions=cancel('welcome','上一步')+primary('测试连接','test','next');
@@ -1277,9 +1291,9 @@ function setup(id) {
     case 'pop':return wizard('首次收取 POP3 邮件',row('服务器待取','含附件，预计占用 1.8 GB','<h2>1,286 封</h2>')+check('保留服务器副本',true)+banner('POP3 将完整下载邮件。已读、整理和删除仅在本机生效。'),cancel('manual')+outline('改用 IMAP','!imap')+primary('开始收取','firstSync'));
     case 'uidl':return wizard('无法自动增量收取',banner('该 POP3 服务器缺少 UIDL，无法可靠区分已下载的邮件。','warn'),cancel('manual')+primary('改用 IMAP','!imap'));
     case 'vault':return wizard('凭据库不可用',banner('Windows 凭据管理器暂时不可用。凭据仅在本次运行期间保存在内存中，下次启动需要重新输入。','warn'),cancel('manual')+primary('仅本次使用','firstSync'));
-    case 'install':return wizard('安装 Posta',hint('Windows 10 / 11 x64 · 仅为当前 Windows 用户安装')+section('安装位置')+field('','%LOCALAPPDATA%\\Programs\\Posta')+check('创建桌面快捷方式',true)+check('登录 Windows 时启动'),cancel('inbox')+primary('安装','installed'));
-    case 'installed':return wizard('安装完成',progress(100)+row('Posta 已安装','可以在 Windows 默认应用中设置邮件链接和 .eml 关联。',link('设置关联','associations')),primary('打开 Posta','welcome'));
-    case 'uninstall':return wizard('卸载 Posta',row('将移除应用、快捷方式、默认关联及自启项。','本机数据约 3.8 GB')+check('保留本机邮件、草稿与设置',true)+check('保留 Windows 凭据管理器中的账户凭据',true)+banner('取消保留数据将永久清除本地副本。','warn'),cancel('inbox')+danger('卸载','!done'));
+    case 'install':return wizard('安装 Posta',hint('Windows 10 / 11 x64 · 仅为当前 Windows 用户安装')+section('安装位置')+field('','%LOCALAPPDATA%\\Programs\\Posta')+check('创建桌面快捷方式',true)+check('登录 Windows 时启动'),cancel('inbox')+primary('安装','installed'),'',false);
+    case 'installed':return wizard('安装完成',progress(100)+row('Posta 已安装','可以在 Windows 默认应用中设置邮件链接和 .eml 关联。',link('设置关联','associations')),primary('打开 Posta','welcome'),'',false);
+    case 'uninstall':return wizard('卸载 Posta',row('将移除应用、快捷方式、默认关联及自启项。','本机数据约 3.8 GB')+check('保留本机邮件、草稿与设置',true)+check('保留 Windows 凭据管理器中的账户凭据',true)+banner('取消保留数据将永久清除本地副本。','warn'),cancel('inbox')+danger('卸载','!done'),'',false);
   }
 }
 const settingNav=[
@@ -1319,7 +1333,7 @@ function settings(id) {
   const parent=accountNav.some(([,route])=>route===id)||id==='pausedAccount'?'accounts':({proxy:'network',storage:'network',tags:'sorting',seconds:'writing'})[id]||id;
   const nav=settingNav.map(([label,route,graphic])=>navItem(label,route,graphic,'',route===parent?'active':'')).join('');
   const actions=parent==='accounts'&&['accounts','pausedAccount'].includes(id)?primary('添加邮箱','welcome','plus'):id==='tags'?outline('新建分组','group')+primary('新建标签','newTag','plus'):primary('保存设置','!settings');
-  return `<div class="settings"><aside class="scroll">${button('返回邮箱','inbox','back')}<h2>设置</h2>${nav}</aside><main class="scroll"><article><div class="between bar"><h1>${screens[id]}</h1><div class="btns">${actions}</div></div>${settingPanel(id)}</article></main></div>`;
+  return `<div class="settings stack"><header class="chrome bordered flex">${logo}<span class="grow"></span>${quickTools()}<i class="sep"></i>${winControls()}</header><div class="settingsBody grow"><aside class="scroll">${button('返回邮箱','inbox','back')}<h2>设置</h2>${nav}</aside><main class="scroll grow"><article><div class="between bar"><h1>${screens[id]}</h1><div class="btns">${actions}</div></div>${settingPanel(id)}</article></main></div></div>`;
 }
 
 
@@ -1633,6 +1647,7 @@ const english={
   "搜索邮件": "Search mail",
   "高级搜索": "Advanced search",
   "立即同步 · F5": "Sync now · F5",
+  "最小化": "Minimize",
   "最小化到托盘": "Minimize to tray",
   "最大化": "Maximize",
   "关闭 Posta": "Close Posta",
@@ -2589,7 +2604,7 @@ function render(keepScroll=false) {
     for(const el of app.children) {
       if(el===overlay) continue;
       if(composing&&el.matches('.top')) {
-        for(const control of el.children) control.inert=!control.matches('.quickTools');
+        for(const control of el.children) control.inert=!control.matches('.quickTools,.win');
       } else {
         el.inert=true;
       }
@@ -2832,7 +2847,11 @@ function activate(action,btn) {
       break;
     }
     case 'back':navigate(previous===current?'inbox':previous);break;
-    case 'saved':case 'copy':case 'done':flash(language==='en'?'Previewed: '+btn.textContent.trim():'已预览「'+btn.textContent.trim()+'」操作');break;
+    case 'saved':case 'copy':case 'done': {
+      const label=btn.textContent.trim()||btn.title;
+      flash(language==='en'?'Previewed: '+label:'已预览「'+label+'」操作');
+      break;
+    }
   }
 }
 document.addEventListener('click',e=>{
