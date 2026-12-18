@@ -1462,6 +1462,47 @@ fn narrow_batch_keeps_only_checked_messages_after_returning_from_the_panel() {
 }
 
 #[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_pop_folders_translate_without_renaming_imap_or_move_targets() {
+    use crate::settings::Language;
+    crate::i18n::init(Language::Chinese);
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute_batch("
+        INSERT INTO folders VALUES ('home','归档',0),('home','回收站',0),('home','垃圾邮件',0),('work','归档',1);
+    ").unwrap();
+    db.pin("home", "归档", true).unwrap();
+    db.pin("work", "归档", true).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.get(Role::Link, "home@example.org · 归档");
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    h.get(Role::Link, "work@example.org · 归档");
+    h.get(Role::Link, "home@example.org · Archive");
+    let actions = &mut h.app.live.as_mut().unwrap().actions;
+    actions.selecting = true;
+    actions.keys.insert(2);
+    h.settle();
+    h.click(Role::Button, "Move to folder");
+    h.settle();
+    h.get(Role::MenuItem, "Move to Trash");
+    h.get(Role::MenuItem, "Move to Junk");
+    h.click(Role::MenuItem, "Move to Archive");
+    h.settle();
+    assert_eq!(db.locate(2).unwrap().folder, "归档");
+    h.click(Role::Link, "home@example.org · Archive");
+    h.settle();
+    h.get(Role::Label, "Archive");
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    crate::i18n::init(Language::Chinese);
+}
+
+#[test]
 fn batch_move_uses_the_checked_mailbox_even_with_another_preview() {
     let (dir, db) = mixed_mailbox_copies();
     db.0.execute_batch(
@@ -2437,5 +2478,148 @@ fn scrolling_with_incremental_delivery() {
             writer.join().unwrap();
             assert!(h.app.inbox.as_ref().unwrap().records.len() > 100000);
         }
+    }
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_reminders_keep_due_time_delivery_and_target() {
+    use crate::settings::Language;
+    crate::i18n::init(Language::Chinese);
+    let (dir, mut h, token) = due_trip(1280);
+    let mut db = Store::open(dir.path()).unwrap();
+    h.settle();
+    let due = db.reminders().unwrap();
+    let deadline = due[0].due();
+    let (label, before) =
+        super::system::reminder_text(&h.app.live.as_ref().unwrap().accounts, &due);
+    assert_eq!(label, "example.org");
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    let accounts = &mut h.app.live.as_mut().unwrap().accounts;
+    assert_ne!(before, "1 message reminder due");
+    assert_eq!(
+        super::system::reminder_text(accounts, &due),
+        ("example.org", "1 message reminder due".into())
+    );
+    accounts
+        .iter_mut()
+        .find(|a| a.id == "home")
+        .unwrap()
+        .preview = true;
+    assert_eq!(super::system::reminder_text(accounts, &due).1, "发票副本");
+    assert!(
+        h.app
+            .center
+            .poll_due(&mut db, crate::outbox::now(), true, None)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(db.reminders().unwrap()[0].due(), deadline);
+    h.app.center.open = true;
+    h.settle();
+    h.click(Role::Button, "Snooze");
+    h.settle();
+    h.get(Role::Button, "Tomorrow at 09:00");
+    assert_eq!(h.ctx.locale().next_month, "Next month");
+    let picker = h.all(Role::ComboBox);
+    assert_eq!(picker.len(), 1);
+    let date = picker[0].center();
+    h.click_at(date);
+    h.settle();
+    h.get(Role::Button, "Next month");
+    h.get(Role::Button, "Previous month");
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, "Snooze");
+    h.settle();
+    assert!(
+        h.all(Role::Alert)
+            .iter()
+            .any(|alert| alert.node.value() == Some("Choose a time in the future"))
+    );
+    h.click(Role::Button, "Cancel");
+    h.settle();
+    h.app.activate_reminder(&token);
+    wait_until(&mut h, |app| {
+        let live = app.live.as_ref().unwrap();
+        live.loaded == Some(2) && live.body.is_some()
+    });
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    h.get(Role::Label, "冬日徒步活动报名成功");
+    crate::i18n::init(Language::Chinese);
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_legacy_index_and_user_labels_survive_language_change_and_reopen() {
+    use crate::settings::Language;
+    crate::i18n::init(Language::Chinese);
+    let (dir, mut db) = mixed_mailbox_copies();
+    let tag = db.tag(None, "设置", 0, 0).unwrap();
+    db.apply_tag(&[1], tag, true).unwrap();
+    db.0.execute(
+        "UPDATE messages SET subject='无主题', attachment=1 WHERE key=1",
+        [],
+    )
+    .unwrap();
+    // Pre-localization indexes have no flag recording where the file name came from.
+    let files = r#"[{"name":"附件","bytes":5}]"#;
+    db.0.execute(
+        "INSERT INTO search_content(message,files) VALUES(1,?1)",
+        [files],
+    )
+    .unwrap();
+    let filter = Criteria {
+        subject: "无主题".into(),
+        filename: "附件".into(),
+        ..Default::default()
+    };
+    db.save_search(None, "归档", &filter).unwrap();
+    drop(db);
+
+    for language in [Language::Chinese, Language::English] {
+        let live = live::Live::open(dir.path().to_owned()).unwrap();
+        let mut h = window(1280);
+        h.app.inbox = Some(live.inbox().unwrap());
+        h.app.live = Some(live);
+        h.app.settings.language = language;
+        h.settle();
+        let check = |h: &Harness<Posta>| {
+            let inbox = h.app.inbox.as_ref().unwrap();
+            let hits = inbox
+                .records
+                .iter()
+                .filter(|row| filter.matching(row, "", &Default::default()))
+                .collect::<Vec<_>>();
+            assert_eq!(hits.len(), 1);
+            let row = hits[0];
+            assert_eq!(row.key, 1);
+            assert_eq!(row.subject, "无主题");
+            assert_eq!(row.files[0].name, "附件");
+            assert!(!row.files[0].original_name);
+            assert!(row.tags.contains(&tag));
+            let catalog = h.app.live.as_ref().unwrap().store.catalog().unwrap();
+            assert!(catalog.tags.iter().any(|t| t.id == tag && t.name == "设置"));
+            assert!(catalog.searches.iter().any(|(_, name, _)| name == "归档"));
+            assert!(h.all(Role::ListBoxOption).iter().any(|r| {
+                r.name()
+                    .is_some_and(|s| s.contains("设置") && s.contains("无主题"))
+            }));
+        };
+        check(&h);
+        let (button, name) = if language == Language::Chinese {
+            ("切换语言", "English")
+        } else {
+            ("Switch language", "简体中文")
+        };
+        h.click(Role::Button, button);
+        h.settle();
+        h.click(Role::MenuItemCheckBox, name);
+        h.settle();
+        check(&h);
     }
 }

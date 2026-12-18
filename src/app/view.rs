@@ -63,6 +63,7 @@ impl Posta {
                     .children(|ui| {
                         ui.text(zh::APP).font_semibold();
                         ui.spacer();
+                        self.preferences.quick.title_bar(ui, &self.settings);
                         window_controls(ui);
                     });
                 rule(ui);
@@ -573,6 +574,7 @@ impl Posta {
                     if action(ui, icon, label) {
                         self.toggle_sync(ui);
                     }
+                    self.preferences.quick.title_bar(ui, &self.settings);
                     window_controls(ui);
                 });
             rule(ui);

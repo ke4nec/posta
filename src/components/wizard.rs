@@ -916,6 +916,8 @@ impl Wizard {
         art: &Artwork,
         store: &Store,
         accounts: &[Account],
+        quick: &mut super::quick::QuickSettings,
+        settings: &crate::settings::Settings,
     ) -> Option<Outcome> {
         let first_account = accounts.is_empty();
         if let Some(test) = &self.testing {
@@ -953,7 +955,8 @@ impl Wizard {
                 .items_center()
                 .children(|ui| {
                     ui.spacer();
-                    if action(ui, IconName::Minus, "最小化") {
+                    quick.title_bar(ui, settings);
+                    if action(ui, IconName::Minus, crate::i18n::label!("min")) {
                         ui.minimize_window();
                     }
                     if action(ui, IconName::Close, crate::i18n::label!("close")) {

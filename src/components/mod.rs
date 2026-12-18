@@ -299,12 +299,16 @@ impl MailLayout {
     pub const PADDING: f32 = 12.0;
     pub const GAP: f32 = 5.0;
     const BUTTON: f32 = 32.0;
-    pub const RIGHT_CONTROLS: f32 = Self::PADDING + 4.0 * Self::BUTTON + 3.0 * Self::GAP;
+    pub const RIGHT_CONTROLS: f32 = Self::PADDING + 6.0 * Self::BUTTON + 6.0 * Self::GAP + 1.0;
+    const LEFT_CONTROLS: f32 = Self::PADDING + 2.0 * (Self::BUTTON + Self::GAP);
+    const DRAG_WIDTH: f32 = 32.0;
 
     pub fn new(width: f32, collapsed: bool) -> Self {
         Self {
             sidebar: width >= Self::SIDEBAR_WIDTH && !collapsed,
-            search_width: (width * 0.38).clamp(360.0, 620.0).min(width - 268.0),
+            search_width: (width * 0.38)
+                .clamp(360.0, 620.0)
+                .min(width - Self::RIGHT_CONTROLS - Self::LEFT_CONTROLS - Self::DRAG_WIDTH),
         }
     }
 
@@ -320,7 +324,7 @@ impl MailLayout {
         if self.sidebar {
             0.0
         } else {
-            Self::PADDING + 2.0 * (Self::BUTTON + Self::GAP) + self.search_width
+            Self::LEFT_CONTROLS + self.search_width
         }
     }
 }

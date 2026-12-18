@@ -4424,3 +4424,779 @@ fn replies_lock_to_the_owner_and_keep_body_on_confirmed_switch() {
         a.id
     );
 }
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language. Run in an isolated test process."]
+fn ac29_switch_language_theme_and_preserve_mail() {
+    use crate::settings::Language;
+    crate::i18n::init(Language::Chinese);
+    let mut h = window(1280);
+    h.settle();
+    capture(&h, "ac29-zh");
+    let before = h.app.inbox.as_ref().unwrap().selected;
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("简体中文"));
+    h.key(Key::End);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("English"));
+    h.key(Key::Enter);
+    h.settle();
+    assert_eq!(h.app.settings.language, Language::English);
+    assert!(
+        !h.app.preferences.quick.active(),
+        "menu still open after Enter"
+    );
+    assert_eq!(h.focused().unwrap().name(), Some("Switch language"));
+    assert_eq!(h.app.inbox.as_ref().unwrap().selected, before);
+    assert_eq!(crate::zh::subject(""), "(No subject)");
+    assert_eq!(crate::zh::subject("无主题"), "无主题");
+    assert_eq!(crate::zh::attachment_name("附件"), "附件");
+    assert_eq!(crate::zh::attachment_name(""), "Attachment");
+    let status = crate::components::tray::TrayStatus::default();
+    assert_eq!(status.tooltip(), "Posta · 0 unread · 0 due");
+    for (count, expected) in [
+        (0, "0 new messages"),
+        (1, "1 new message"),
+        (2, "2 new messages"),
+    ] {
+        assert_eq!(
+            cpui::i18n::Message::new("new-message-count")
+                .arg("count", count)
+                .to_string(),
+            expected
+        );
+    }
+    for language in [Language::Chinese, Language::English] {
+        crate::i18n::init(language);
+        for (header, original) in [
+            ("", ""),
+            ("Subject:\r\n", ""),
+            ("Subject: 无主题\r\n", "无主题"),
+            ("Subject: 设置\r\n", "设置"),
+        ] {
+            let raw = format!("From: sender@example.org\r\n{header}To: me@example.org\r\n\r\n归档");
+            let mail = crate::mail::parse(raw.as_bytes()).unwrap();
+            assert_eq!(mail.subject, original);
+            for reply in [false, true] {
+                let mut editor =
+                    crate::components::editor::Editor::reply(&mail, None, reply, false);
+                let prefix = if reply { "回复：" } else { "转发：" };
+                let expected = format!("{prefix}{original}");
+                assert_eq!(editor.subject, expected);
+                editor.draft.content.account = "test".into();
+                editor.from = "me@example.org".into();
+                editor.to = "sender@example.org".into();
+                let (_, wire) = editor.draft.prepare().unwrap();
+                assert_eq!(crate::mail::parse(&wire).unwrap().subject, expected);
+            }
+        }
+    }
+    capture(&h, "ac29-en");
+    h.click(Role::Button, "Switch theme");
+    h.settle();
+    h.key(Key::End);
+    h.key(Key::Enter);
+    h.settle();
+    assert!(h.ctx.theme().is_dark());
+    for width in [480, 759, 760, 1079, 1080, 1280] {
+        h.resize(width, 600);
+        h.settle();
+        let theme = h.get(Role::Button, "Switch theme").rect();
+        let language = h.get(Role::Button, "Switch language").rect();
+        assert!(
+            theme.right() <= language.x && language.right() <= h.ctx.maximize_button().unwrap().x
+        );
+        h.click(Role::Button, "Switch language");
+        h.settle();
+        let option = h.get(Role::MenuItemCheckBox, "English").rect();
+        assert!(option.x >= 0. && option.right() <= width as f32 && option.bottom() <= 600.);
+        if width == 480 {
+            capture(&h, "ac29-en-narrow");
+        }
+        h.key(Key::Escape);
+        h.settle();
+        assert_eq!(h.focused().unwrap().name(), Some("Switch language"));
+    }
+    h.click(Role::Button, "Switch language");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "简体中文");
+    h.settle();
+    assert_eq!(h.app.settings.language, Language::Chinese);
+    assert_eq!(status.tooltip(), "Posta · 0 封未读 · 0 项到期");
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language. Run in an isolated test process."]
+fn ac29_wizard_and_settings_apply_only_the_selected_field() {
+    use crate::settings::{Language, Mode, Settings};
+    crate::i18n::init(Language::Chinese);
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(480);
+    h.resize(480, 600);
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.app.save_settings = true;
+    h.settle();
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    assert_eq!(
+        Settings::load_from(dir.path()).unwrap().language,
+        Language::English
+    );
+    capture(&h, "ac29-wizard-en");
+    h.click(Role::Button, "Switch theme");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "Dark");
+    h.settle();
+    assert_eq!(Settings::load_from(dir.path()).unwrap().mode, Mode::Dark);
+    h.click(Role::Button, "IMAP / POP3");
+    h.settle();
+    h.click(Role::TextInput, "Email address");
+    h.type_text("reader@example.org");
+    h.settle();
+    h.click(Role::Button, "Switch language");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "简体中文");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, crate::i18n::label!("account-email"))
+            .node
+            .value(),
+        Some("reader@example.org")
+    );
+    h.app.live.as_mut().unwrap().wizard = None;
+    h.app.preferences.enter(0);
+    h.app.settings.compact = true;
+    h.app.settings.zoom = 1;
+    h.settle();
+    h.click(Role::Button, "界面语言 · 简体中文");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    assert!(h.app.settings.compact);
+    assert_eq!(h.app.settings.zoom, 1);
+    let disk = Settings::load_from(dir.path()).unwrap();
+    assert_eq!(disk.language, Language::English);
+    assert!(!disk.compact);
+    assert_eq!(disk.zoom, 0);
+    capture(&h, "ac29-settings-en");
+    h.click(Role::Button, "Theme · Dark");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "System default");
+    h.settle();
+    assert_eq!(Settings::load_from(dir.path()).unwrap().mode, Mode::System);
+    h.click(Role::Button, "Save settings");
+    h.settle();
+    let saved = Settings::load_from(dir.path()).unwrap();
+    assert_eq!(saved.zoom, 1);
+    assert!(saved.compact);
+    assert_eq!(saved.language, Language::English);
+    assert_eq!(saved.mode, Mode::System);
+    crate::i18n::init(Language::Chinese);
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language. Run in an isolated test process."]
+fn ac29_expanded_editor_keeps_selection_and_menu_keys() {
+    use crate::settings::Language;
+    for width in [480, 1280] {
+        crate::i18n::init(Language::Chinese);
+        let mut h = window(width);
+        h.resize(width, if width == 480 { 600 } else { 800 });
+        h.settle();
+        h.click(Role::Button, zh::NEW);
+        h.settle();
+        let editor = h.app.editor.as_mut().unwrap();
+        editor.body = "abcde".into();
+        editor.subject = "设置".into();
+        editor.signature = "归档".into();
+        editor.to = "mail@example.org".into();
+        editor
+            .draft
+            .files
+            .push(crate::mail::attachment::Attachment::new("附件", vec![42u8]));
+        editor.selection = Some(1..4);
+        editor.restore = true;
+        h.settle();
+        h.click(Role::Button, "切换语言");
+        h.settle();
+        h.click(Role::MenuItemCheckBox, "English");
+        h.settle();
+        h.click(Role::Button, "Switch theme");
+        h.settle();
+        h.key(Key::End);
+        h.key(Key::Enter);
+        h.settle();
+        h.click(Role::Button, "Switch language");
+        h.settle();
+        capture(&h, &format!("ac29-compose-{width}"));
+        h.key(Key::Escape);
+        h.settle();
+        assert_eq!(h.focused().unwrap().name(), Some("Switch language"));
+        let editor = h.app.editor.as_ref().unwrap();
+        assert!(!editor.collapsed);
+        assert_eq!(editor.subject, "设置");
+        assert_eq!(editor.to, "mail@example.org");
+        assert_eq!(editor.signature, "归档");
+        assert_eq!(&*editor.draft.files[0].data, &[42u8]);
+        assert_eq!(editor.selection, Some(1..4));
+        h.key(Key::Tab);
+        h.settle();
+        assert_eq!(h.focused().unwrap().name(), Some("Message body"));
+        h.type_text("甲");
+        assert_eq!(h.app.editor.as_ref().unwrap().body, "a甲e");
+        h.click(Role::Button, "Minimize composer");
+        h.settle();
+        h.click(Role::Button, "Switch language");
+        h.settle();
+        h.click(Role::MenuItemCheckBox, "简体中文");
+        h.settle();
+        h.click(Role::Button, zh::RESUME);
+        h.settle();
+        h.type_text("乙");
+        assert_eq!(h.app.editor.as_ref().unwrap().body, "a甲乙e");
+        h.app.editor.as_mut().unwrap().request_discard();
+        h.settle();
+        assert!(h.get(Role::Button, "切换语言").node.is_disabled());
+        h.key(Key::Escape);
+        h.settle();
+        assert!(!h.get(Role::Button, "切换语言").node.is_disabled());
+        assert!(!h.app.editor.as_ref().unwrap().collapsed);
+    }
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language. Run in an isolated test process."]
+fn ac29_title_bar_at_all_breakpoints_and_scales() {
+    use crate::platform::{ContrastColors, VisualPreferences};
+    use crate::settings::Language;
+    use cpui::Color;
+    for language in [Language::Chinese, Language::English] {
+        crate::i18n::init(language);
+        let english = language == Language::English;
+        let (theme, lang) = if english {
+            ("Switch theme", "Switch language")
+        } else {
+            ("切换主题", "切换语言")
+        };
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut h = Harness::with(
+                Setup::new()
+                    .size(480, 600)
+                    .scale(scale)
+                    .fonts(options().fonts)
+                    .theme(Palette::theme(false)),
+                Posta {
+                    inbox: Some(Inbox::sample()),
+                    ..Posta::default()
+                },
+            );
+            h.app.settings.language = language;
+            let contrast = ContrastColors {
+                background: Color::hex(0x000000),
+                text: Color::hex(0xffffff),
+                highlight: Color::hex(0x00ffff),
+                highlighted_text: Color::hex(0x000000),
+            };
+            let (light, high) = Palette::themes(VisualPreferences {
+                reduce_motion: true,
+                contrast: Some(contrast),
+            });
+            for width in [480, 759, 760, 1079, 1080, 1280] {
+                h.resize(width, 600);
+                for style in [Palette::theme(false), Palette::theme(true), light, high] {
+                    h.ctx.set_themes(style, style);
+                    h.settle();
+                    let search = h.get(Role::TextInput, crate::i18n::label!("search")).rect();
+                    let sync = h.get(Role::Button, crate::i18n::label!("sync")).rect();
+                    let a = h.get(Role::Button, theme).rect();
+                    let b = h.get(Role::Button, lang).rect();
+                    let max = h.ctx.maximize_button().unwrap();
+                    let close = h.get(Role::Button, crate::i18n::label!("close")).rect();
+                    assert!(search.w > 0. && search.right() < sync.x && sync.right() <= a.x);
+                    assert!(a.w >= 28. && a.right() <= b.x && b.right() < max.x);
+                    assert!(max.right() <= close.x && close.right() <= width as f32 + 1.);
+                    assert!(
+                        crate::components::MailLayout::new(width as f32, false).drag_start()
+                            + crate::components::MailLayout::RIGHT_CONTROLS
+                            + 30.
+                            <= width as f32
+                    );
+                }
+                h.click(Role::Button, theme);
+                h.settle();
+                let rect = h
+                    .get(
+                        Role::MenuItemCheckBox,
+                        if english {
+                            "System default"
+                        } else {
+                            "跟随系统"
+                        },
+                    )
+                    .rect();
+                assert!(rect.x >= 0. && rect.right() <= width as f32 + 1. && rect.bottom() < 600.);
+                if width == 480 && scale == 2. && english {
+                    capture(&h, "ac29-contrast");
+                }
+                h.key(Key::Escape);
+                h.settle();
+                assert_eq!(h.focused().unwrap().name(), Some(theme));
+            }
+        }
+    }
+    crate::i18n::init(Language::Chinese);
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language. Run in an isolated test process."]
+fn ac29_menu_navigation_and_preedit_preserve_search() {
+    use crate::settings::Language;
+    crate::i18n::init(Language::Chinese);
+    let mut h = window(1280);
+    h.settle();
+    h.click(Role::TextInput, zh::SEARCH);
+    h.type_text("设置");
+    h.settle();
+    h.click(Role::Button, "切换主题");
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("跟随系统"));
+    h.key(Key::Up);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("黑暗"));
+    h.key(Key::Down);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("跟随系统"));
+    h.key(Key::End);
+    h.key(Key::Home);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("跟随系统"));
+    h.key(Key::Tab);
+    h.settle();
+    assert!(!h.app.preferences.quick.active());
+    assert_eq!(h.focused().unwrap().name(), Some("切换语言"));
+    h.key(Key::Space);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("简体中文"));
+    h.key(Key::Down);
+    h.key(Key::Space);
+    h.settle();
+    assert_eq!(h.app.settings.language, Language::English);
+    h.click(Role::TextInput, "Search mail");
+    h.ctx.input.preedit = "gui".into();
+    for key in [Key::Up, Key::Down, Key::Enter, Key::Escape] {
+        h.ctx.input.preedit = "gui".into();
+        h.ctx.input.push_key(key);
+        h.frame();
+        assert!(!h.app.preferences.quick.active());
+        assert_eq!(h.app.inbox.as_ref().unwrap().query, "设置");
+    }
+    h.ctx.input.preedit.clear();
+    h.click(Role::Button, "Switch language");
+    h.settle();
+    h.shortcut(Shortcut::new(Key::Tab).shift());
+    h.settle();
+    assert!(!h.app.preferences.quick.active());
+    assert_eq!(h.focused().unwrap().name(), Some("Switch theme"));
+    h.click(Role::Button, "Switch language");
+    h.settle();
+    h.click(Role::Button, "Switch theme");
+    h.settle();
+    assert!(h.find(Role::MenuItemCheckBox, "English").is_none());
+    assert!(h.find(Role::MenuItemCheckBox, "Light").is_some());
+    h.click(Role::Button, "Switch theme");
+    h.settle();
+    assert!(!h.app.preferences.quick.active());
+    crate::i18n::init(Language::Chinese);
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_filtered_reader_preserves_list_and_expanded_quote() {
+    use crate::settings::Language;
+    let paragraphs = (0..80)
+        .map(|i| format!("<p>归档 · 段落 {i}</p>"))
+        .collect::<String>();
+    let raw = format!(
+        "From: Lin <lin@example.org>\r\nSubject: 设置\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>原文</p><blockquote>{paragraphs}</blockquote>"
+    );
+    for width in [480, 1280] {
+        crate::i18n::init(Language::Chinese);
+        let mut h = window(width);
+        h.resize(width, if width == 480 { 600 } else { 800 });
+        let inbox = h.app.inbox.as_mut().unwrap();
+        inbox.samples[0] = mail::parse(raw.as_bytes()).unwrap();
+        inbox.filter = inbox::Filter::Unread;
+        inbox.query = "设置".into();
+        inbox.refresh();
+        h.settle();
+        h.scroll_at((330., 397.), 0., 728.);
+        h.settle();
+        let top = h.app.top;
+        assert!(top.0 > 0);
+        h.click_at((330., 397.));
+        h.settle();
+        let selected = h.app.inbox.as_ref().unwrap().selected.unwrap();
+        h.click(Role::Button, zh::QUOTE);
+        h.settle();
+        h.scroll_at((width as f32 - 150., 425.), 0., 960.);
+        h.settle();
+        let paragraph = |h: &Harness<Posta>| {
+            h.all(Role::Label)
+                .into_iter()
+                .find(|e| {
+                    e.name().is_some_and(|s| s.starts_with("归档 · 段落 "))
+                        && (250.0..430.0).contains(&e.rect().y)
+                })
+                .map(|e| e.name().unwrap().to_owned())
+        };
+        let visible = paragraph(&h).expect("reading quoted text");
+        assert_ne!(visible, "归档 · 段落 0");
+        h.click(Role::Button, zh::NEW);
+        h.settle();
+        let editor = h.app.editor.as_mut().unwrap();
+        editor.body = "abcdef".into();
+        editor.subject = "设置".into();
+        editor.selection = Some(1..3);
+        editor.restore = true;
+        h.settle();
+        h.click(Role::Button, "收起编辑器");
+        h.settle();
+        for (button, item) in [
+            ("切换语言", "English"),
+            ("Switch theme", "Dark"),
+            ("Switch language", "简体中文"),
+        ] {
+            h.click(Role::Button, button);
+            h.settle();
+            h.click(Role::MenuItemCheckBox, item);
+            h.settle();
+            let inbox = h.app.inbox.as_ref().unwrap();
+            assert_eq!(inbox.selected, Some(selected));
+            assert_eq!(inbox.query, "设置");
+            assert!(inbox.filter == inbox::Filter::Unread);
+            assert_eq!(inbox.current().unwrap().subject, "设置");
+            let rect = h.get(Role::Label, &visible).rect();
+            assert!((140.0..520.0).contains(&rect.y), "{width} {item} {rect:?}");
+            assert_eq!(h.app.top.0, top.0);
+            assert!((h.app.top.1 - top.1).abs() < 1.);
+        }
+        h.click(Role::Button, zh::RESUME);
+        h.settle();
+        h.type_text("甲");
+        assert_eq!(h.app.editor.as_ref().unwrap().body, "a甲def");
+    }
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_switch_during_send_buffer_keeps_deadline_and_draft() {
+    use crate::settings::Language;
+    crate::i18n::init(Language::Chinese);
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("sender@example.org");
+    account.can_send = true;
+    account.undo = 60;
+    account.save(&store, None).unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.app.compose(Editor::mailto(
+        "to@example.org".into(),
+        "设置".into(),
+        "归档".into(),
+    ));
+    h.settle();
+    h.click(Role::Button, zh::SEND);
+    h.settle();
+    let pending = store.holds().unwrap();
+    assert_eq!(pending.len(), 1);
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    assert!(
+        h.all(Role::Label)
+            .iter()
+            .any(|l| l.name().is_some_and(|s| s.starts_with("Sending in ")))
+    );
+    assert_eq!(store.holds().unwrap(), pending);
+    h.click(Role::Button, "Undo send");
+    h.settle();
+    assert!(store.holds().unwrap().is_empty());
+    let editor = h.app.editor.as_ref().unwrap();
+    assert_eq!(editor.subject, "设置");
+    assert_eq!(editor.body, "归档");
+    h.app.editor.as_mut().unwrap().subject.clear();
+    h.settle();
+    h.click(Role::Button, "Send");
+    h.settle();
+    assert!(h.get(Role::Button, "Switch theme").node.is_disabled());
+    assert!(h.get(Role::Button, "Switch language").node.is_disabled());
+    assert!(store.holds().unwrap().is_empty());
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, "Switch language");
+    h.settle();
+    h.get(Role::MenuItemCheckBox, "English");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!h.app.editor.as_ref().unwrap().collapsed);
+    crate::i18n::init(Language::Chinese);
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_wizard_relocalizes_the_completed_connection_failure() {
+    crate::i18n::init(crate::settings::Language::Chinese);
+    use crate::{
+        account::{
+            Account,
+            loopback::{probe_smtp, reject_uidl},
+        },
+        components::wizard::Wizard,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut account = Account::preset("pop@example.org");
+    account.pop = true;
+    account.paused = true;
+    account.save(&live.store, None).unwrap();
+    let (incoming, receive) = reject_uidl();
+    let (outgoing, send) = probe_smtp(true, "synthetic");
+    account.incoming = incoming;
+    account.outgoing = outgoing;
+    live.wizard = Some(Wizard::new(Some(&account)));
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::PasswordInput, zh::INCOMING_PASSWORD);
+    h.type_text("synthetic");
+    h.click(Role::Button, "测试连接");
+    wait_for_wizard_action(&mut h, zh::SWITCH_IMAP);
+    receive.join().unwrap();
+    send.join().unwrap();
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    h.get(Role::Label, crate::i18n::label!("uidl-missing"));
+    h.get(Role::Button, crate::i18n::label!("switch-imap"));
+    h.click(Role::Button, "Switch language");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "简体中文");
+    h.settle();
+    h.get(Role::Label, crate::i18n::label!("uidl-missing"));
+    h.get(Role::Button, zh::SWITCH_IMAP);
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_progress_and_errors_follow_language_without_restarting_sync() {
+    crate::i18n::init(crate::settings::Language::Chinese);
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("reader@example.org");
+    profile.label = "工作".into();
+    profile.interval = u32::MAX;
+    profile.save(&db, None).unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let worker = live.workers.get_mut(&profile.id).unwrap();
+    worker.passwords = Some("test".into());
+    worker.status = crate::i18n::Notice::Syncing;
+    worker.last_success = Some("12-16 09:25".into());
+    worker.progress = Some(crate::sync::SyncProgress {
+        folder: "INBOX".into(),
+        processed: 50,
+        total: Some(120),
+    });
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.get(Role::Label, "42%");
+    let statuses = |h: &Harness<Posta>, label: &str| {
+        h.all(Role::Label)
+            .into_iter()
+            .filter(|e| e.name() == Some(label))
+            .count()
+    };
+    assert_eq!(statuses(&h, "正在同步…"), 2);
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    h.get(Role::Label, "42%");
+    assert_eq!(statuses(&h, "Syncing…"), 2);
+    let worker = h
+        .app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&profile.id)
+        .unwrap();
+    let progress = worker.progress.take().unwrap();
+    assert_eq!((progress.processed, progress.total), (50, Some(120)));
+    let reason = crate::outbox::Error::Auth;
+    worker.status = crate::i18n::Notice::Error(reason);
+    h.settle();
+    let english = reason.message();
+    assert_eq!(statuses(&h, english), 2);
+    h.click(Role::Button, "Switch language");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "简体中文");
+    h.settle();
+    assert_ne!(reason.message(), english);
+    assert_eq!(statuses(&h, reason.message()), 2);
+    assert!(h.find(Role::Label, english).is_none());
+}
+
+#[test]
+fn ac29_persistent_save_failure_allows_a_second_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = Posta {
+        live: Some(live::Live::open(dir.path().to_owned()).unwrap()),
+        save_settings: true,
+        ..Posta::default()
+    };
+    std::fs::write(dir.path().join("config"), []).unwrap();
+    assert!(!app.close_requested(Window::MAIN));
+    assert!(app.close_requested(Window::MAIN));
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_save_error_restarts_with_last_successful_choice() {
+    use crate::settings::{Language, Mode, Settings};
+    crate::i18n::init(Language::Chinese);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut h = window(480);
+    h.app.live = Some(live::Live::open(root.to_owned()).unwrap());
+    h.app.save_settings = true;
+    h.settle();
+    let config = root.join("config");
+    let backup = root.join("backup");
+    Settings::default().save(root).unwrap();
+    std::fs::rename(&config, &backup).unwrap();
+    std::fs::write(&config, []).unwrap();
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    h.get(
+        Role::Label,
+        "Could not save settings. This change applies only to this session.",
+    );
+    assert_eq!(h.app.settings.language, Language::English);
+    assert!(!h.app.close_requested(Window::MAIN));
+    std::fs::remove_file(&config).unwrap();
+    std::fs::rename(&backup, &config).unwrap();
+    h.click(Role::Button, "Switch theme");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "Dark");
+    h.settle();
+    let disk = Settings::load_from(root).unwrap();
+    assert_eq!(disk.language, Language::Chinese);
+    assert_eq!(disk.mode, Mode::Dark);
+    h.click(Role::Button, "Switch language");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    assert_eq!(
+        Settings::load_from(root).unwrap().language,
+        Language::English
+    );
+    assert!(!h.app.preferences.quick.failed);
+    assert!(h.app.close_requested(Window::MAIN));
+    assert_eq!(
+        Settings::load_from(root).unwrap().language,
+        Language::English
+    );
+    crate::i18n::init(Language::Chinese);
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_english_reply_keeps_preedit_keys_in_the_editor() {
+    crate::i18n::init(crate::settings::Language::Chinese);
+    let mut h = window(1280);
+    h.settle();
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    h.click(Role::Button, "Reply");
+    h.settle();
+    let before = h.app.editor.as_ref().unwrap().body.clone();
+    let selected = h.app.inbox.as_ref().unwrap().selected;
+    h.click_at((790.0, 380.0));
+    h.compose("pin");
+    for key in [Key::Up, Key::Down, Key::Enter, Key::Escape] {
+        h.key(key);
+        let editor = h.app.editor.as_ref().unwrap();
+        assert_eq!(editor.body, before);
+        assert!(!editor.collapsed);
+        assert_eq!(h.app.inbox.as_ref().unwrap().selected, selected);
+    }
+    h.compose("");
+    h.settle();
+    h.type_text("拼");
+    assert!(h.app.editor.as_ref().unwrap().body.contains('拼'));
+    crate::i18n::init(crate::settings::Language::Chinese);
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_theme_follows_system_only_in_automatic_mode() {
+    use crate::settings::{Language, Mode};
+    crate::i18n::init(Language::Chinese);
+    let mut h = window(480);
+    h.resize(480, 600);
+    h.ctx.set_system_dark(false);
+    h.settle();
+    assert_eq!(h.app.settings.mode, Mode::System);
+    assert!(!h.ctx.theme().is_dark());
+    h.ctx.set_system_dark(true);
+    h.settle();
+    assert!(h.ctx.theme().is_dark());
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    for (item, mode) in [
+        ("Light", Mode::Light),
+        ("Dark", Mode::Dark),
+        ("System default", Mode::System),
+    ] {
+        h.click(Role::Button, "Switch theme");
+        h.settle();
+        h.click(Role::MenuItemCheckBox, item);
+        h.settle();
+        for dark in [false, true, false] {
+            h.ctx.set_system_dark(dark);
+            h.settle();
+            let expected = match mode {
+                Mode::Light => false,
+                Mode::Dark => true,
+                Mode::System => dark,
+            };
+            assert_eq!(
+                h.ctx.theme().is_dark(),
+                expected,
+                "{mode:?} system dark={dark}"
+            );
+            assert_eq!(h.app.settings.mode, mode);
+            assert_eq!(h.app.settings.language, Language::English);
+        }
+    }
+    crate::i18n::init(Language::Chinese);
+}

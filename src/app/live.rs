@@ -502,7 +502,14 @@ impl Posta {
             && self.local.is_none()
             && self.loading.is_none()
         {
-            match wizard.show(ui, &self.art, &live.store, &live.accounts) {
+            match wizard.show(
+                ui,
+                &self.art,
+                &live.store,
+                &live.accounts,
+                &mut self.preferences.quick,
+                &self.settings,
+            ) {
                 Some(Outcome::Close) => live.wizard = None,
                 Some(Outcome::Ready(id, passwords)) => match Account::load(&live.store) {
                     Ok(accounts) => {

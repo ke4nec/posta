@@ -273,7 +273,7 @@ fn visible_bounds(
     screens: impl Iterator<Item = (cpui::Rect, bool)>,
 ) -> cpui::Rect {
     // A collapsed sidebar puts the navigation buttons and search field at the
-    // leading edge. At minimum width only 27 logical pixels remain for dragging.
+    // leading edge. Use exactly the same control widths as the rendered bar.
     let bar = MailLayout::new(window.w, collapsed);
     let drag_left = window.x + bar.drag_start();
     let drag_right = window.right() - MailLayout::RIGHT_CONTROLS;
@@ -391,12 +391,12 @@ mod tests {
             visible_bounds(wide, true, [primary].into_iter()),
             Rect::new(320., 116., 1280., 800.)
         );
-        let narrow = Rect::new(1660., 100., 480., 600.);
+        let narrow = Rect::new(1710., 100., 480., 600.);
         assert_eq!(
             visible_bounds(narrow, false, [primary].into_iter()),
             Rect::new(720., 216., 480., 600.)
         );
-        let across = Rect::new(1608., 100., 480., 600.);
+        let across = Rect::new(1691., 100., 480., 600.);
         for screens in [[primary, right], [right, primary]] {
             assert_eq!(visible_bounds(across, false, screens.into_iter()), across);
         }
