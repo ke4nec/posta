@@ -35,25 +35,29 @@ impl RemoteImages {
         self.receiving.is_some()
     }
 
-    fn unloaded<'a>(&'a self, doc: &'a Document, quoted: bool) -> impl Iterator<Item = &'a Url> {
+    fn unloaded<'a>(
+        &'a self,
+        doc: &'a Document,
+        expanded: &'a HashSet<usize>,
+    ) -> impl Iterator<Item = &'a Url> {
         doc.0.iter().filter_map(move |p| match &p.block {
             Block::Picture {
                 source: Image::Remote(url),
                 ..
-            } if (quoted || p.quote == 0) && !self.loaded.contains_key(url) => Some(url),
+            } if p.visible(expanded) && !self.loaded.contains_key(url) => Some(url),
             _ => None,
         })
     }
 
-    pub fn has_unloaded(&self, doc: &Document, quoted: bool) -> bool {
-        self.unloaded(doc, quoted).next().is_some()
+    pub fn has_unloaded(&self, doc: &Document, expanded: &HashSet<usize>) -> bool {
+        self.unloaded(doc, expanded).next().is_some()
     }
 
-    pub fn allow(&mut self, doc: &Document) {
+    pub fn allow(&mut self, doc: &Document, expanded: &HashSet<usize>) {
         if self.pending() {
             return;
         }
-        let urls: HashSet<_> = self.unloaded(doc, true).cloned().collect();
+        let urls: HashSet<_> = self.unloaded(doc, expanded).cloned().collect();
         if urls.is_empty() {
             return;
         }

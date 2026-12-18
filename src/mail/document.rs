@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ego_tree::iter::Edge;
@@ -45,8 +46,14 @@ pub enum Block {
 
 #[derive(Debug)]
 pub struct Paragraph {
-    pub quote: usize,
+    pub quotes: Box<[usize]>,
     pub block: Block,
+}
+
+impl Paragraph {
+    pub fn visible(&self, expanded: &HashSet<usize>) -> bool {
+        self.quotes.iter().all(|id| expanded.contains(id))
+    }
 }
 
 #[derive(Default, Debug)]
@@ -64,13 +71,28 @@ pub fn web_url(value: &str) -> Option<Url> {
 #[derive(Default)]
 struct Builder {
     doc: Document,
-    quote: usize,
+    quotes: Vec<usize>,
+    next_quote: usize,
     heading: u8,
     runs: Vec<Run>,
     space: bool,
 }
 
 impl Builder {
+    fn open_quote(&mut self) {
+        self.quotes.push(self.next_quote);
+        self.next_quote += 1;
+    }
+
+    fn append(&mut self, block: Block) {
+        // Limit indentation and UI recursion for deeply nested mail. The full
+        // text of deeper replies stays inside the fourth disclosure.
+        self.doc.0.push(Paragraph {
+            quotes: self.quotes[..self.quotes.len().min(4)].into(),
+            block,
+        });
+    }
+
     fn push(&mut self, text: &str, style: &Style) {
         if text.is_empty() {
             return;
@@ -100,12 +122,10 @@ impl Builder {
 
     fn finish(&mut self) {
         if !self.runs.is_empty() {
-            self.doc.0.push(Paragraph {
-                quote: self.quote,
-                block: Block::Text {
-                    heading: self.heading,
-                    runs: std::mem::take(&mut self.runs),
-                },
+            let runs = std::mem::take(&mut self.runs);
+            self.append(Block::Text {
+                heading: self.heading,
+                runs,
             });
         }
         self.space = false;
@@ -121,12 +141,9 @@ impl Builder {
             return;
         };
         self.finish();
-        self.doc.0.push(Paragraph {
-            quote: self.quote,
-            block: Block::Picture {
-                source,
-                alt: alt.to_owned(),
-            },
+        self.append(Block::Picture {
+            source,
+            alt: alt.to_owned(),
         });
     }
 }
@@ -210,7 +227,11 @@ impl Document {
         let mut builder = Builder::default();
         for line in value.lines() {
             let content = line.trim_start_matches('>');
-            builder.quote = line.len() - content.len();
+            let depth = (line.len() - content.len()).min(4);
+            builder.quotes.truncate(depth);
+            while builder.quotes.len() < depth {
+                builder.open_quote();
+            }
             builder.push(
                 if content.is_empty() { " " } else { content },
                 &Style::default(),
@@ -296,7 +317,7 @@ impl Document {
             }
             if !opening {
                 if name == "blockquote" {
-                    builder.quote -= 1;
+                    builder.quotes.pop();
                 }
                 if let Some((prior, heading)) = parents.pop() {
                     style = prior;
@@ -307,17 +328,14 @@ impl Document {
             if name == "table"
                 && let Some(table) = ElementRef::wrap(node).and_then(grid)
             {
-                builder.doc.0.push(Paragraph {
-                    quote: builder.quote,
-                    block: Block::Table(table),
-                });
+                builder.append(Block::Table(table));
                 hidden = 1;
                 continue;
             }
             parents.push((style.clone(), builder.heading));
             inline_style(&mut style, element);
             match name {
-                "blockquote" => builder.quote += 1,
+                "blockquote" => builder.open_quote(),
                 "strong" | "b" => style.bold = true,
                 "i" | "em" => style.italic = true,
                 "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
@@ -344,10 +362,10 @@ impl Document {
         builder.doc
     }
 
-    pub fn text(&self, include_quotes: bool) -> String {
+    pub fn text(&self, include: impl Fn(&Paragraph) -> bool) -> String {
         self.0
             .iter()
-            .filter(|p| include_quotes || p.quote == 0)
+            .filter(|p| include(p))
             .map(|p| match &p.block {
                 Block::Text { runs, .. } => runs.iter().map(|r| r.text.as_str()).collect(),
                 Block::Picture { alt, .. } => alt.clone(),

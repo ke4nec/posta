@@ -179,10 +179,10 @@ fn parse_owned(raw: Arc<[u8]>) -> Result<Letter, &'static str> {
             .map(|date| date.to_rfc822())
             .unwrap_or_default(),
         subject: message.subject().unwrap_or(zh::UNTITLED).into(),
-        html_text: document.text(true),
+        html_text: document.text(|_| true),
         plain: plain
             .map(str::to_owned)
-            .unwrap_or_else(|| document.text(true)),
+            .unwrap_or_else(|| document.text(|_| true)),
         document,
         images,
         attachments,
@@ -231,7 +231,12 @@ mod tests {
         assert!(code.plain.contains("083421"));
         let quote = parse(include_bytes!("../../assets/mail/quote.eml")).unwrap();
         assert!(quote.plain.contains("评审记录 45"));
-        assert!(!quote.document.text(false).contains("评审记录"));
+        assert!(
+            !quote
+                .document
+                .text(|p| p.quotes.is_empty())
+                .contains("评审记录")
+        );
     }
 
     #[test]
@@ -241,7 +246,7 @@ mod tests {
         <p><a href="file:///tmp/x">local</a><a href="https://example.org/path">open</a></p>
         <img src="https://example.org/pixel" alt="image">"#,
         );
-        assert_eq!(doc.text(true), "localopen\nimage");
+        assert_eq!(doc.text(|_| true), "localopen\nimage");
         let Block::Text { runs, .. } = &doc.0[0].block else {
             panic!()
         };

@@ -1034,6 +1034,78 @@ fn allow_cover_and_wait(h: &mut Harness<Posta>, listener: &std::net::TcpListener
 }
 
 #[test]
+fn loading_visible_images_leaves_collapsed_quotes_offline() {
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let raw = format!(
+        "Subject: Pictures\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+         <img src='http://{addr}/cover.png' alt='cover'>\
+         <blockquote><img src='http://{addr}/previous.png' alt='previous'></blockquote>"
+    );
+    let mut h = window(480);
+    h.app.local = Some(LocalMail::file(mail::parse(raw.as_bytes()).unwrap()));
+    h.app.reading = true;
+    h.settle();
+    allow_cover_and_wait(&mut h, &listener);
+    h.click(Role::Button, zh::QUOTE);
+    h.settle();
+    assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_some());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn nested_quotes_copy_only_expanded_replies_and_reach_the_last_record() {
+    let mut h = window(480);
+    h.app
+        .load(std::path::PathBuf::from("assets/mail/quote.eml"));
+    acceptance::wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    let copy = |h: &mut Harness<Posta>| {
+        h.click(Role::Button, zh::MORE);
+        h.settle();
+        let text = h.click(Role::MenuItem, zh::COPY).clipboard.unwrap();
+        h.settle();
+        text
+    };
+    let original = copy(&mut h);
+    assert!(original.contains("三楼星河会议室"));
+    assert!(!original.contains("沐言写道"));
+    h.click(Role::Button, zh::QUOTE);
+    h.settle();
+    let first = copy(&mut h);
+    assert!(first.contains("沐言写道"));
+    assert!(!first.contains("评审记录"));
+    h.click(Role::Button, zh::QUOTE);
+    h.settle();
+    capture(&h, "quote-nested");
+    assert!(copy(&mut h).contains("评审记录 45"));
+    h.scroll_at((235., 500.), 0., 10000.);
+    h.settle();
+    capture(&h, "quote-last");
+    let last = h
+        .get(Role::Label, "评审记录 45　请核对交互流程和视觉规范。")
+        .rect();
+    assert!(last.y > 0. && last.bottom() <= 800., "{last:?}");
+    h.scroll_at((235., 500.), 0., -10000.);
+    h.settle();
+    let outer = h
+        .all(Role::Button)
+        .into_iter()
+        .find(|b| b.name() == Some(zh::UNQUOTE))
+        .unwrap()
+        .center();
+    h.click_at(outer);
+    h.settle();
+    assert_eq!(copy(&mut h), original);
+}
+
+#[test]
 fn remote_content_needs_a_new_click_each_time() {
     use std::io::{Read, Write};
     use std::net::TcpListener;

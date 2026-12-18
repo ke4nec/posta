@@ -9,6 +9,7 @@ use crate::{
     zh,
 };
 use cpui::{IconName, Key, Response, Ui};
+use std::collections::HashSet;
 use url::Url;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -33,7 +34,7 @@ pub struct Reader {
     remote: RemoteImages,
     junk: bool,
     block_remote: bool,
-    quoted: bool,
+    expanded_quotes: HashSet<usize>,
     plain: bool,
     destination: Option<Url>,
 }
@@ -171,12 +172,14 @@ impl Reader {
             || self.raw
             || (self.find_visible && !self.query.is_empty())
             || mail.missing == Some(crate::cache::Missing::Body)
-            || !self.remote.has_unloaded(&mail.document, self.quoted)
+            || !self
+                .remote
+                .has_unloaded(&mail.document, &self.expanded_quotes)
         {
             return;
         }
         if !self.block_remote && !self.remote.failed && !self.remote.pending() {
-            self.remote.allow(&mail.document);
+            self.remote.allow(&mail.document, &self.expanded_quotes);
             ui.request_repaint();
         }
         if self.remote.pending() {
@@ -189,7 +192,7 @@ impl Reader {
             (Banner::Info, zh::REMOTE)
         };
         if tone.show(ui, status, Some(zh::LOAD_IMAGES)) {
-            self.remote.allow(&mail.document);
+            self.remote.allow(&mail.document, &self.expanded_quotes);
             ui.request_repaint();
         }
     }
@@ -432,7 +435,7 @@ impl Reader {
                         if self.plain {
                             ui.copy_text(&mail.plain);
                         } else {
-                            ui.copy_text(mail.document.text(self.quoted));
+                            ui.copy_text(mail.document.text(|p| p.visible(&self.expanded_quotes)));
                         }
                     }
                     if ui
@@ -693,24 +696,12 @@ impl Reader {
                                 .selectable();
                             return;
                         }
-                        let mut seen_quote = false;
-                        for paragraph in &mail.document.0 {
-                            if paragraph.quote > 0 {
-                                if !seen_quote
-                                    && ui
-                                        .button(if self.quoted { zh::UNQUOTE } else { zh::QUOTE })
-                                        .ghost()
-                                        .icon(IconName::Quote)
-                                        .clicked()
-                                {
-                                    self.quoted = !self.quoted;
-                                }
-                                seen_quote = true;
-                                if !self.quoted {
-                                    continue;
-                                }
-                            }
-                            match &paragraph.block {
+                        super::quotes::show(
+                            ui,
+                            &mail.document.0,
+                            &mut self.expanded_quotes,
+                            0,
+                            &mut |ui, paragraph| match &paragraph.block {
                                 Block::Table(table) => super::mail_table::show(ui, table, scale),
                                 Block::Text { heading, runs } => {
                                     let size = match heading {
@@ -719,57 +710,54 @@ impl Reader {
                                         2 => 20,
                                         _ => 18,
                                     };
-                                    ui.column()
-                                        .w_fill()
-                                        .pl(paragraph.quote.min(4) as f32 * 14.0)
-                                        .children(|ui| {
-                                            let (clicked, response) = ui
-                                                .rich_text(|rich| {
-                                                    for (i, run) in runs.iter().enumerate() {
-                                                        let mut span = if run.style.link.is_some() {
-                                                            rich.link(&run.text, i)
-                                                                .text_color(palette.accent)
-                                                                .underline()
-                                                        } else {
-                                                            rich.text(&run.text)
-                                                        };
-                                                        if run.style.link.is_none()
-                                                            && let Some(rgb) = run.style.color
-                                                        {
-                                                            span = span
-                                                                .text_color(readable(rgb, theme));
-                                                        }
-                                                        if run.style.bold {
-                                                            span = span.font_bold();
-                                                        }
-                                                        if run.style.italic {
-                                                            span = span.italic();
-                                                        }
-                                                        if paragraph.quote > 0 {
-                                                            span.muted();
-                                                        }
+                                    ui.column().w_fill().children(|ui| {
+                                        let (clicked, response) = ui
+                                            .rich_text(|rich| {
+                                                for (i, run) in runs.iter().enumerate() {
+                                                    let mut span = if run.style.link.is_some() {
+                                                        rich.link(&run.text, i)
+                                                            .text_color(palette.accent)
+                                                            .underline()
+                                                    } else {
+                                                        rich.text(&run.text)
+                                                    };
+                                                    if run.style.link.is_none()
+                                                        && let Some(rgb) = run.style.color
+                                                    {
+                                                        span =
+                                                            span.text_color(readable(rgb, theme));
                                                     }
-                                                })
-                                                .text_size(size as f32 * scale)
-                                                .line_height(29.12 * scale)
-                                                .w_fill()
-                                                .selectable()
-                                                .key_with_response();
-                                            if let Some(i) = clicked {
-                                                self.destination = runs[i].style.link.clone();
-                                            }
-                                            if response.hovered() {
-                                                let urls: Vec<_> = runs
-                                                    .iter()
-                                                    .filter_map(|r| {
-                                                        r.style.link.as_ref().map(Url::as_str)
-                                                    })
-                                                    .collect();
-                                                if !urls.is_empty() {
-                                                    ui.tooltip(&response, urls.join("\n"));
+                                                    if run.style.bold {
+                                                        span = span.font_bold();
+                                                    }
+                                                    if run.style.italic {
+                                                        span = span.italic();
+                                                    }
+                                                    if !paragraph.quotes.is_empty() {
+                                                        span.muted();
+                                                    }
                                                 }
+                                            })
+                                            .text_size(size as f32 * scale)
+                                            .line_height(29.12 * scale)
+                                            .w_fill()
+                                            .selectable()
+                                            .key_with_response();
+                                        if let Some(i) = clicked {
+                                            self.destination = runs[i].style.link.clone();
+                                        }
+                                        if response.hovered() {
+                                            let urls: Vec<_> = runs
+                                                .iter()
+                                                .filter_map(|r| {
+                                                    r.style.link.as_ref().map(Url::as_str)
+                                                })
+                                                .collect();
+                                            if !urls.is_empty() {
+                                                ui.tooltip(&response, urls.join("\n"));
                                             }
-                                        });
+                                        }
+                                    });
                                 }
                                 Block::Picture { source, alt } => match source {
                                     Image::Embedded(id) => {
@@ -790,15 +778,13 @@ impl Reader {
                                             ui.image(bitmap)
                                                 .size(display, display * h as f32 / w as f32)
                                                 .alt(alt);
-                                            continue;
-                                        }
-                                        if !alt.is_empty() {
+                                        } else if !alt.is_empty() {
                                             ui.text(alt).muted().w_fill().tooltip(url.as_str());
                                         }
                                     }
                                 },
-                            }
-                        }
+                            },
+                        );
                     });
                     if !mail.attachments.is_empty() {
                         ui.column().w_fill().pt(22).gap(12).children(|ui| {

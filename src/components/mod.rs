@@ -8,6 +8,7 @@ pub mod organizer;
 pub mod preferences;
 mod proxy;
 pub mod queue;
+mod quotes;
 pub mod reader;
 mod recipients;
 pub mod reminders;
