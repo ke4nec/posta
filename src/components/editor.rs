@@ -577,7 +577,7 @@ impl Editor {
                     if let Some(p) = profile
                         && (p.paused || !p.can_send)
                     {
-                        ui.text(crate::i18n::label!("account-paused-or-outgoing-mail"))
+                        ui.text(crate::i18n::label!("sender-unavailable-note"))
                             .text_sm();
                     }
                     if matches!(self.confirmation, Some(Confirmation::EmptySubject)) {
@@ -756,7 +756,7 @@ impl Editor {
                             }
                             if ui
                                 .button(if self.saved {
-                                    crate::i18n::label!("ui-saved")
+                                    crate::i18n::label!("draft-saved")
                                 } else {
                                     crate::i18n::label!("save-draft")
                                 })

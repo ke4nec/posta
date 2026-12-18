@@ -367,7 +367,7 @@ pub fn window_controls(ui: &mut Ui<'_>) {
 pub fn sync_progress(ui: &mut Ui<'_>, progress: &crate::sync::SyncProgress) {
     let palette = Palette::for_theme(ui.theme());
     let folder = if progress.folder == "INBOX" {
-        crate::i18n::label!("ui-inbox").to_owned()
+        crate::i18n::label!("folder-inbox").to_owned()
     } else {
         crate::sync::decode_folder(&progress.folder)
     };

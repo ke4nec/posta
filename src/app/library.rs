@@ -214,14 +214,14 @@ impl Posta {
                             .clicked();
                     }
                     if lib.invalid {
-                        ui.text(crate::i18n::label!("invalid-filters-edit-the-scope"))
+                        ui.text(crate::i18n::label!("search-filters-invalid"))
                             .text_sm();
                     } else {
                         let cached = inbox.records.iter().filter(|r| r.cached).count();
                         let incomplete = cached < inbox.records.len()
                             || live.accounts.iter().any(|a| !a.pop && a.days != 0);
                         if incomplete && inbox.visible.is_empty() {
-                            ui.text(crate::i18n::label!("no-local-matches-message-bodies"))
+                            ui.text(crate::i18n::label!("search-incomplete-empty"))
                                 .muted()
                                 .text_sm();
                         }
@@ -398,7 +398,7 @@ impl Posta {
         let next = std::mem::take(&mut inbox.library.next_unread);
         let wrap = ui
             .alert_dialog("wrap", crate::i18n::label!("end-of-list"))
-            .description(crate::i18n::label!("find-unread-messages-from-the"))
+            .description(crate::i18n::label!("end-of-list-description"))
             .cancel(crate::i18n::label!("cancel"))
             .confirm(crate::i18n::label!("start-over"))
             .confirmed();

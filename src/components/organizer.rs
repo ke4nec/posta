@@ -523,8 +523,7 @@ impl Organizer {
                             }
                         }
                         "failed" => {
-                            ui.text(crate::i18n::label!("operation-interrupted-sync-and-check"))
-                                .text_sm();
+                            ui.text(crate::i18n::label!("operation-failed")).text_sm();
                             if ui.button(crate::i18n::label!("got-it")).small().clicked() {
                                 confirmation = Some(false);
                             }
@@ -542,7 +541,7 @@ impl Organizer {
         }
         ui.scroll().w_fill().max_h(86).px(12).children(|ui| {
             if ui
-                .button(crate::i18n::label!("ui-inbox"))
+                .button(crate::i18n::label!("folder-inbox"))
                 .small()
                 .ghost()
                 .clicked()
@@ -641,7 +640,7 @@ impl Organizer {
                 }
                 if clearable
                     && ui
-                        .button(crate::i18n::label!("ui-clear"))
+                        .button(crate::i18n::label!("empty-folder"))
                         .small()
                         .disabled(!precise)
                         .clicked()
@@ -650,7 +649,7 @@ impl Organizer {
                 }
             });
         if !precise {
-            ui.text(crate::i18n::label!("permanent-deletion-and-emptying-are"))
+            ui.text(crate::i18n::label!("delete-and-empty-unavailable"))
                 .text_sm()
                 .muted();
         }
@@ -797,7 +796,7 @@ impl Organizer {
                             }
                             "unmapped" => crate::i18n::label!("moved-check-destination"),
                             "copied" => crate::i18n::label!("copied-original-pending"),
-                            _ => crate::i18n::label!("check-the-original-or-operation"),
+                            _ => crate::i18n::label!("outcome-unknown"),
                         })
                         .text_sm();
                         if phase == "copy_only"

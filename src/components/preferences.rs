@@ -198,7 +198,7 @@ fn privacy(
     });
     section(ui, crate::i18n::label!("local-privacy"));
     group(ui, |ui| {
-        ui.text(crate::i18n::label!("saved-credentials-are-stored-in"));
+        ui.text(crate::i18n::label!("local-privacy-help"));
         rule(ui);
         diagnostic.row(ui, busy, true);
     });
@@ -640,7 +640,7 @@ impl Preferences {
                 });
             }
         });
-        ui.text(crate::i18n::label!("order-applies-to-the-sidebar"))
+        ui.text(crate::i18n::label!("account-order-help"))
             .text_sm()
             .muted();
         action
@@ -913,7 +913,7 @@ impl Preferences {
                                     &mut settings.due_notify,
                                     crate::i18n::label!("due-notify"),
                                 );
-                                ui.text(crate::i18n::label!("missed-reminders-appear-once-at"))
+                                ui.text(crate::i18n::label!("due-notify-help"))
                                     .muted()
                                     .text_sm();
                                 rule(ui);
@@ -930,9 +930,9 @@ impl Preferences {
                             Page::Writing => {
                                 section(ui, crate::i18n::label!("local-drafts"));
                                 group(ui, |ui| {
-                                    ui.text(crate::i18n::label!("drafts-save-after-two-seconds"));
+                                    ui.text(crate::i18n::label!("draft-autosave-help"));
                                 });
-                                section(ui, crate::i18n::label!("ui-undo-send"));
+                                section(ui, crate::i18n::label!("undo-send-settings"));
                                 group(ui, |ui| {
                                     self.select_account(ui, accounts, db);
                                     if let Some(account) =

@@ -259,7 +259,7 @@ impl MailActions<'_> {
                 if r.unread {
                     crate::i18n::label!("mark-as-read")
                 } else {
-                    crate::i18n::label!("ui-mark-unread")
+                    crate::i18n::label!("mark-as-unread")
                 },
                 Read(r.unread),
             );

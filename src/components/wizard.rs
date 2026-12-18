@@ -502,8 +502,7 @@ impl Wizard {
         ui.text(crate::i18n::label!("add-mailbox"))
             .text_size(24)
             .font_semibold();
-        ui.text(crate::i18n::label!("choose-a-provider-or-enter"))
-            .muted();
+        ui.text(crate::i18n::label!("welcome-hint")).muted();
         ui.text(crate::i18n::label!("account-email"))
             .font_semibold();
         let (changed, submitted) = self.address_inputs(ui);
@@ -802,7 +801,7 @@ impl Wizard {
         );
         ui.checkbox(
             &mut profile.sign_reply,
-            crate::i18n::label!("add-signature-to-replies-and"),
+            crate::i18n::label!("add-signature-to-replies-and-forwards"),
         );
         ui.checkbox(
             &mut profile.notify,
@@ -811,7 +810,7 @@ impl Wizard {
         if profile.notify {
             ui.checkbox(
                 &mut profile.preview,
-                crate::i18n::label!("preview-sender-and-subject-in"),
+                crate::i18n::label!("notification-content"),
             );
         }
         if ui

@@ -153,6 +153,8 @@ pub enum Notice {
     TagName,
 }
 
+// A text shown only through `Notice` is named `notice-<state>` after its variant. A label
+// shared with the rest of the interface, such as `saved`, keeps that label's name.
 impl Notice {
     pub fn text(self) -> &'static str {
         match self {
@@ -160,8 +162,8 @@ impl Notice {
             Self::LocalMail => label!("local-mail"),
             Self::Synced => label!("synced"),
             Self::Paused => label!("paused"),
-            Self::UpdateCredentials => label!("update-your-authorization-code"),
-            Self::Syncing => label!("ui-syncing"),
+            Self::UpdateCredentials => label!("notice-update-credentials"),
+            Self::Syncing => label!("notice-syncing"),
             Self::NotifyFailed => label!("notify-failed"),
             Self::SettingsFailed => label!("settings-failed"),
             Self::ReadFailed => label!("read-failed"),
@@ -176,28 +178,28 @@ impl Notice {
             Self::BadLink => label!("bad-link"),
             Self::StarLocked => label!("star-locked"),
             Self::NeedComplete => label!("need-complete"),
-            Self::NoSender => label!("original-sender-unavailable-check-account"),
+            Self::NoSender => label!("notice-no-sender"),
             Self::MissingMail => label!("missing-mail"),
-            Self::ReminderFailed => label!("system-notifications-unavailable-check-reminders"),
-            Self::NoUnread => label!("no-unread-messages-in-this"),
-            Self::AttachmentRead => label!("could-not-read-attachment-choose"),
-            Self::ExportedDraft => label!("draft-and-attachments-saved"),
-            Self::DraftSaveFailed => label!("save-failed-check-disk-space"),
+            Self::ReminderFailed => label!("notice-reminder-failed"),
+            Self::NoUnread => label!("notice-no-unread"),
+            Self::AttachmentRead => label!("notice-attachment-unreadable"),
+            Self::ExportedDraft => label!("notice-exported-draft"),
+            Self::DraftSaveFailed => label!("notice-draft-save-failed"),
             Self::StartupReadFailed => label!("startup-read-failed"),
             Self::StartupWriteFailed => label!("startup-write-failed"),
             Self::StartupConflict => label!("startup-conflict"),
             Self::TrayFailed => label!("tray-failed"),
-            Self::CloseEditor => label!("close-the-editor-and-wait"),
+            Self::CloseEditor => label!("notice-close-editor"),
             Self::PickFailed => label!("pick-failed"),
-            Self::Interrupted => label!("operation-interrupted-check-local-data"),
+            Self::Interrupted => label!("notice-interrupted"),
             Self::Completed => label!("completed"),
-            Self::ParseFailed => label!("could-not-parse-message"),
-            Self::AttachmentsChanged => label!("attachments-changed-select-again"),
-            Self::LocalFailed => label!("could-not-read-local-mail"),
-            Self::Offline => label!("go-online-to-download-and"),
-            Self::InvalidDates => label!("check-date-and-size-ranges"),
-            Self::UniqueName => label!("enter-a-unique-folder-name"),
-            Self::TagName => label!("check-for-an-empty-name"),
+            Self::ParseFailed => label!("notice-parse-failed"),
+            Self::AttachmentsChanged => label!("notice-attachments-changed"),
+            Self::LocalFailed => label!("notice-local-failed"),
+            Self::Offline => label!("notice-offline"),
+            Self::InvalidDates => label!("notice-invalid-dates"),
+            Self::UniqueName => label!("notice-unique-name"),
+            Self::TagName => label!("notice-tag-name-invalid"),
         }
     }
 }

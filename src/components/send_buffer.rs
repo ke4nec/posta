@@ -40,13 +40,11 @@ impl SendBuffer {
         });
         if self.value().is_none() {
             let danger = ui.theme().danger;
-            ui.text(crate::i18n::label!("enter-a-whole-number-from"))
+            ui.text(crate::i18n::label!("delay-invalid"))
                 .text_sm()
                 .text_color(danger);
         } else {
-            ui.text(crate::i18n::label!("label-1-60-seconds-messages-are"))
-                .text_sm()
-                .muted();
+            ui.text(crate::i18n::label!("delay-help")).text_sm().muted();
         }
     }
 }
@@ -117,8 +115,7 @@ impl ExitPrompt {
                         )
                         .w_fill();
                     } else {
-                        ui.text(crate::i18n::label!("the-outbox-will-resume-processing"))
-                            .w_fill();
+                        ui.text(crate::i18n::label!("keep-queue-help")).w_fill();
                     }
                     if let Some(message) = error {
                         ui.alert(message).danger();
@@ -126,7 +123,7 @@ impl ExitPrompt {
                     ui.row().w_fill().gap(8).items_center().children(|ui| {
                         ui.spacer();
                         if ui
-                            .button(crate::i18n::label!("ui-cancel"))
+                            .button(crate::i18n::label!("cancel-quit"))
                             .ghost()
                             .clicked()
                         {

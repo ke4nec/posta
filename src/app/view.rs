@@ -250,8 +250,11 @@ impl Posta {
                                 ) {
                                     self.message = Some(crate::i18n::Notice::Error(error));
                                 }
-                                edit_account =
-                                    action(ui, I::Edit, crate::i18n::label!("ui-account-settings"));
+                                edit_account = action(
+                                    ui,
+                                    I::Edit,
+                                    crate::i18n::label!("edit-account-settings"),
+                                );
                             });
                             let worker = live.workers.get(&profile.id);
                             let mut switch = false;

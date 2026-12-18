@@ -34,24 +34,26 @@ pub enum Error {
     Conflict,
 }
 
+// A text shown only through `Error` is named `error-<cause>` after its variant. `uidl-short`
+// is also a label of the wizard, so it keeps that name.
 impl Error {
     pub fn message(self) -> &'static str {
         match self {
             Self::Uidl => crate::i18n::label!("uidl-short"),
-            Self::Paused => crate::i18n::label!("message-not-cached-resume-account"),
-            Self::LowSpace => crate::i18n::label!("free-up-disk-space-and"),
-            Self::SignIn => crate::i18n::label!("message-not-cached-sign-in"),
-            Self::Auth => crate::i18n::label!("authentication-failed-check-your-username"),
-            Self::Tls => crate::i18n::label!("could-not-establish-a-secure"),
-            Self::Network => crate::i18n::label!("could-not-connect-check-the"),
-            Self::Proxy => crate::i18n::label!("proxy-connection-failed-check-the"),
-            Self::OAuth => crate::i18n::label!("oauth-2-0-is-unavailable"),
-            Self::Vault => crate::i18n::label!("windows-credential-manager-is-unavailable"),
-            Self::Rejected => crate::i18n::label!("server-rejected-the-operation-check"),
-            Self::Storage => crate::i18n::label!("local-read-or-write-failed"),
-            Self::Invalid => crate::i18n::label!("check-the-email-address-required"),
-            Self::TooLarge => crate::i18n::label!("message-exceeds-the-server-size"),
-            Self::Conflict => crate::i18n::label!("the-message-changed-review-it"),
+            Self::Paused => crate::i18n::label!("error-paused"),
+            Self::LowSpace => crate::i18n::label!("error-low-space"),
+            Self::SignIn => crate::i18n::label!("error-sign-in"),
+            Self::Auth => crate::i18n::label!("error-auth"),
+            Self::Tls => crate::i18n::label!("error-tls"),
+            Self::Network => crate::i18n::label!("error-network"),
+            Self::Proxy => crate::i18n::label!("error-proxy"),
+            Self::OAuth => crate::i18n::label!("error-oauth"),
+            Self::Vault => crate::i18n::label!("error-vault"),
+            Self::Rejected => crate::i18n::label!("error-rejected"),
+            Self::Storage => crate::i18n::label!("error-storage"),
+            Self::Invalid => crate::i18n::label!("error-invalid"),
+            Self::TooLarge => crate::i18n::label!("error-too-large"),
+            Self::Conflict => crate::i18n::label!("error-conflict"),
         }
     }
 }

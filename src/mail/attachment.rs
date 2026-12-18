@@ -76,7 +76,7 @@ fn split_name(name: &str) -> (&str, &str) {
 
 pub fn name_warning(name: &str) -> Option<&'static str> {
     if name.chars().any(directional) {
-        Some(crate::i18n::label!("removed-text-direction-controls-from"))
+        Some(crate::i18n::label!("file-name-direction-controls-removed"))
     } else if !supported_document(name) {
         Some(crate::i18n::label!("risk"))
     } else {

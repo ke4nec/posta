@@ -60,7 +60,7 @@ impl Prompt {
                 crate::i18n::label!("discard"),
             ),
             Confirmation::Resend(address) => (
-                crate::i18n::label!("this-recipient-may-get-a"),
+                crate::i18n::label!("resend-title"),
                 crate::i18n::message("resend-confirm")
                     .arg("address", address)
                     .to_string(),
@@ -75,7 +75,7 @@ impl Prompt {
             ),
             Confirmation::Cancel(None) => (
                 crate::i18n::label!("cancel-unsent-tasks"),
-                crate::i18n::label!("only-confirmed-unsent-addresses-will").to_owned(),
+                crate::i18n::label!("cancel-unsent-help").to_owned(),
                 crate::i18n::label!("confirm-cancellation"),
             ),
         };
@@ -85,7 +85,7 @@ impl Prompt {
         let confirmed = ui
             .alert_dialog(KEY, title)
             .description(detail)
-            .cancel(crate::i18n::label!("ui-back"))
+            .cancel(crate::i18n::label!("dialog-back"))
             .confirm(button)
             .danger()
             .confirmed();
@@ -141,7 +141,7 @@ fn summary(entry: &Entry, now: i64) -> String {
 
 fn reason(recipient: &Recipient) -> Option<String> {
     if recipient.state == "unknown" {
-        return Some(crate::i18n::label!("final-response-lost-check-delivery").into());
+        return Some(crate::i18n::label!("delivery-unknown-reason").into());
     }
     if recipient.state == "queued" && recipient.attempts > 0 {
         let seconds = recipient.due.saturating_sub(outbox::now());
@@ -168,7 +168,7 @@ fn reason(recipient: &Recipient) -> Option<String> {
     let message = match code {
         400..=499 => crate::i18n::label!("automatic-retries-exhausted"),
         552 => crate::i18n::label!("storage-or-message-size-limit"),
-        550..=553 => crate::i18n::label!("check-the-recipient-address-or"),
+        550..=553 => crate::i18n::label!("recipient-rejected"),
         _ => crate::i18n::label!("server-rejected-submission"),
     };
     Some(format!("{code} · {message}"))
@@ -393,13 +393,12 @@ impl Queue {
                     }
                     ui.text(summary(entry, now)).w_fill().muted();
                     if recovering && folder == Folder::Outbox {
-                        ui.alert(crate::i18n::label!("countdown-interrupted-send-now-or"))
+                        ui.alert(crate::i18n::label!("countdown-interrupted"))
                             .warning();
                     }
                     match entry.copy.as_str() {
                         "pending" if entry.retry_copy > 0 => {
-                            ui.alert(crate::i18n::label!("submitted-but-the-sent-copy"))
-                                .warning();
+                            ui.alert(crate::i18n::label!("sent-copy-failed")).warning();
                             if ui
                                 .button(crate::i18n::label!("retry-saving"))
                                 .small()
@@ -409,11 +408,10 @@ impl Queue {
                             }
                         }
                         "pending" | "appending" => {
-                            ui.text(crate::i18n::label!("local-copy-saved-waiting-to"))
-                                .muted();
+                            ui.text(crate::i18n::label!("sent-copy-pending")).muted();
                         }
                         "uncertain" => {
-                            ui.alert(crate::i18n::label!("check-the-sent-folder-for"))
+                            ui.alert(crate::i18n::label!("sent-copy-uncertain"))
                                 .warning();
                         }
                         _ => {}

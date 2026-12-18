@@ -17,7 +17,7 @@ pub fn attachment_name(raw: &str) -> &str {
 /// Local POP folders have fixed storage keys. IMAP names belong to the server.
 pub fn folder_name(name: &str, pop: bool) -> &str {
     match name {
-        "INBOX" => crate::i18n::label!("ui-inbox"),
+        "INBOX" => crate::i18n::label!("folder-inbox"),
         "归档" if pop => crate::i18n::label!("archive"),
         "回收站" if pop => crate::i18n::label!("trash-folder"),
         "垃圾邮件" if pop => crate::i18n::label!("junk"),

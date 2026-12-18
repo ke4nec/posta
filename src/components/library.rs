@@ -285,8 +285,8 @@ impl Library {
                     c.month = false;
                 }
                 for (label, field) in [
-                    (crate::i18n::label!("ui-from"), &mut c.from),
-                    (crate::i18n::label!("ui-to"), &mut c.through),
+                    (crate::i18n::label!("date-start"), &mut c.from),
+                    (crate::i18n::label!("date-end"), &mut c.through),
                     (crate::i18n::label!("from"), &mut c.sender),
                     (crate::i18n::label!("to"), &mut c.to),
                     (crate::i18n::label!("cc"), &mut c.cc),
@@ -476,7 +476,7 @@ impl Library {
                         };
                         let name = match target {
                             Folder::Server(i) => zh::folder_name(&folders[i].1, account.pop),
-                            _ => crate::i18n::label!("ui-inbox"),
+                            _ => crate::i18n::label!("folder-inbox"),
                         };
                         let label = account.short_name(accounts);
                         ui.key((id, folder), |ui| {
@@ -767,7 +767,7 @@ impl Library {
                     }
                     if !self.create_search
                         && ui
-                            .button(crate::i18n::label!("ui-search"))
+                            .button(crate::i18n::label!("run-search"))
                             .primary()
                             .clicked()
                     {
@@ -894,7 +894,7 @@ impl Library {
                                 changed = true;
                             }
                             if ui
-                                .button(crate::i18n::label!("ui-remove"))
+                                .button(crate::i18n::label!("remove-tag"))
                                 .small()
                                 .disabled(n == 0)
                                 .clicked()
