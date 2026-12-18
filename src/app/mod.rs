@@ -24,7 +24,7 @@ use crate::{
     platform::{self, Activation, Desktop},
     zh,
 };
-use cpui::{App, AppControl, FontSpec, Key, Options, Shortcut, Ui, Window};
+use cpui::{App, AppControl, Key, Options, Shortcut, Ui, Window};
 use inbox::{Header, Inbox};
 
 const MAIL_PANELS: &[&str] = &[
@@ -41,8 +41,8 @@ const MAIL_PANELS: &[&str] = &[
     "wrap",
 ];
 
-pub fn options() -> Options {
-    let mut options = Options::new(zh::APP)
+pub(crate) fn base_options() -> Options {
+    Options::new(zh::APP)
         .size(1280, 800)
         .min_size(480, 600)
         .centered()
@@ -52,15 +52,13 @@ pub fn options() -> Options {
         .decorations(false)
         .icon(platform::logo())
         .app_id("Posta.Desktop")
-        .font(FontSpec::Name("Segoe UI".into()))
-        .mono_font(FontSpec::Name("Consolas".into()))
-        .themes(Palette::theme(false), Palette::theme(true));
-    options
-        .fonts
-        .ui
-        .push(FontSpec::Name("Microsoft YaHei UI".into()));
-    options.fonts.cjk_language = Some("zh-CN".into());
-    options
+        .themes(Palette::theme(false), Palette::theme(true))
+}
+
+#[cfg(test)]
+pub fn options() -> Options {
+    base_options()
+        .fonts(crate::fonts::resolve_current(&crate::settings::FontChoice::Recommended).font_set())
 }
 
 struct LocalMail {
@@ -162,9 +160,15 @@ impl Default for Posta {
 }
 
 impl Posta {
-    pub fn new(desktop: Desktop, settings: std::io::Result<crate::settings::Settings>) -> Self {
+    pub fn new(
+        desktop: Desktop,
+        settings: std::io::Result<crate::settings::Settings>,
+        active_fonts: crate::fonts::ResolvedFonts,
+    ) -> Self {
         let available = settings.is_ok();
         let settings = settings.unwrap_or_default();
+        let mut preferences = crate::components::preferences::Preferences::default();
+        preferences.font = crate::components::font_picker::FontPicker::new(active_fonts);
         let mut app = Self {
             desktop: Some(desktop),
             nav: settings.nav,
@@ -175,6 +179,7 @@ impl Posta {
             settings,
             message: (!available).then_some(crate::i18n::Notice::SettingsFailed),
             save_settings: available,
+            preferences,
             ..Self::default()
         };
         app.setup();

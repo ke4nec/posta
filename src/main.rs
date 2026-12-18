@@ -7,6 +7,7 @@ mod catalog;
 mod components;
 mod diagnostics;
 mod folders;
+mod fonts;
 mod i18n;
 mod mail;
 mod organize;
@@ -35,12 +36,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = settings::Settings::load();
     i18n::init(settings.as_ref().map(|s| s.language).unwrap_or_default());
     desktop.start_tray();
+    let active_fonts = fonts::resolve_current(
+        settings
+            .as_ref()
+            .map(|s| &s.font)
+            .unwrap_or(&settings::FontChoice::Recommended),
+    );
     let options = settings
         .as_ref()
         .cloned()
         .unwrap_or_default()
-        .window(app::options())
+        .window_with(app::base_options(), &active_fonts)
         .visible(!(desktop.has_tray() && std::env::args_os().any(|arg| arg == "--tray")));
-    cpui::run(options, app::Posta::new(desktop, settings))?;
+    cpui::run(options, app::Posta::new(desktop, settings, active_fonts))?;
     Ok(())
 }

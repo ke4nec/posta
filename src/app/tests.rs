@@ -424,6 +424,17 @@ fn removal_checks_pending_mail_and_exports_only_selected_local_data() {
     assert!(!h.get(Role::Button, zh::REMOVE_ACCOUNT).node.is_disabled());
     click(&mut h, zh::CANCEL);
     assert_eq!(db.usage(&profile.id).unwrap().local, 1);
+    let families = crate::fonts::filter_families(["Segoe UI", "SimSun"]);
+    let startup = crate::fonts::resolve_with(
+        &crate::settings::FontChoice::Family("SimSun".into()),
+        &families,
+        crate::fonts::Platform::Windows,
+    );
+    h.app
+        .preferences
+        .font
+        .set_test_state(startup, Some(families));
+    h.app.settings.font = crate::settings::FontChoice::Recommended;
     click(&mut h, "移除账户订阅");
     click(&mut h, zh::REMOVE_ACCOUNT);
     let profiles = Account::load(&db).unwrap();
@@ -439,6 +450,9 @@ fn removal_checks_pending_mail_and_exports_only_selected_local_data() {
             .workers
             .contains_key(&profile.id)
     );
+    click(&mut h, zh::SETTINGS);
+    h.get(Role::Label, "当前生效：SimSun");
+    h.get(Role::Label, "下次启动将应用：推荐字体（默认）");
 }
 
 #[test]
@@ -5484,6 +5498,585 @@ fn ac29_theme_follows_system_only_in_automatic_mode() {
             assert_eq!(h.app.settings.mode, mode);
             assert_eq!(h.app.settings.language, Language::English);
         }
+    }
+    crate::i18n::init(Language::Chinese);
+}
+
+#[test]
+#[ignore = "AC-30 changes process-wide CPUI language. Run in an isolated test process."]
+fn ac30_failed_font_save_keeps_the_previous_setting_until_retry() {
+    use crate::settings::{FontChoice, Language, SavedSettings, Settings};
+
+    for (language, save, error) in [
+        (
+            Language::English,
+            "Save settings",
+            "Could not read or save settings. Check access permissions and try again.",
+        ),
+        (
+            Language::Chinese,
+            "保存设置",
+            "无法读取或保存设置。请检查访问权限后重试。",
+        ),
+    ] {
+        crate::i18n::init(language);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut h = window(1280);
+        let mut live = live::Live::open(root.to_owned()).unwrap();
+        live.wizard = None;
+        h.app.inbox = Some(live.inbox().unwrap());
+        h.app.live = Some(live);
+        h.app.save_settings = true;
+        h.app.settings.language = language;
+        h.app.saved = SavedSettings::new(&h.app.settings);
+        h.app.settings.save(root).unwrap();
+        h.app.preferences.enter(0);
+        h.app.settings.font = FontChoice::System;
+        h.settle();
+
+        let config = root.join("config");
+        let backup = root.join("backup");
+        std::fs::rename(&config, &backup).unwrap();
+        std::fs::write(&config, []).unwrap();
+        h.click(Role::Button, save);
+        h.settle();
+        h.get(Role::Label, error);
+        std::fs::remove_file(&config).unwrap();
+        std::fs::rename(&backup, &config).unwrap();
+        assert_eq!(
+            Settings::load_from(root).unwrap().font,
+            FontChoice::Recommended
+        );
+
+        h.app.preferences.enter(0);
+        h.settle();
+        h.click(Role::Button, save);
+        h.settle();
+        assert_eq!(Settings::load_from(root).unwrap().font, FontChoice::System);
+    }
+}
+
+#[test]
+fn ac30_keyboard_reaches_fonts_beyond_the_visible_rows() {
+    use crate::{components::font_picker::FontPicker, fonts, settings::FontChoice};
+    #[derive(Default)]
+    struct Form {
+        picker: FontPicker,
+        font: FontChoice,
+    }
+    impl App for Form {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.picker.show(ui, &mut self.font);
+        }
+    }
+    let list = (0..250).map(|i| format!("Family {i:03}")).collect();
+    let mut form = Form::default();
+    form.picker
+        .set_test_state(fonts::ResolvedFonts::default(), Some(list));
+    let mut h = Harness::with(Setup::new().size(480, 600).fonts(options().fonts), form);
+    h.settle();
+    h.click(Role::ComboBox, "字体");
+    h.settle();
+    for _ in 0..24 {
+        h.key(Key::Down);
+        h.settle();
+    }
+    assert_eq!(h.focused().unwrap().name(), Some("Family 021"));
+    h.key(Key::Enter);
+    h.settle();
+    assert_eq!(h.app.font, FontChoice::Family("Family 021".into()));
+    assert_eq!(h.focused().unwrap().name(), Some("字体"));
+    h.key(Key::Down);
+    h.settle();
+    assert_eq!(h.app.font, FontChoice::Family("Family 022".into()));
+}
+
+#[test]
+fn ac30_long_font_options_show_their_full_names_before_selection() {
+    use crate::fonts::{Platform, filter_families, resolve_with};
+    use crate::settings::FontChoice;
+
+    let mut h = window(480);
+    let dir = tempfile::tempdir().unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    live.wizard = None;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    let first = format!("{} Regular", "LongFamilyName".repeat(6));
+    let second = format!("{} Semibold", "LongFamilyName".repeat(6));
+    let families = filter_families([first.as_str(), second.as_str(), "Segoe UI"]);
+    let startup = resolve_with(&FontChoice::Recommended, &families, Platform::Windows);
+    h.app
+        .preferences
+        .font
+        .set_test_state(startup, Some(families));
+    h.app.preferences.enter(0);
+    h.settle();
+    h.click(Role::ComboBox, "字体");
+    h.settle();
+    for name in [&first, &second] {
+        h.hover(Role::ListBoxOption, name);
+        h.advance(std::time::Duration::from_secs(1));
+        h.settle();
+        let tooltip = h.only(Role::Tooltip).rect();
+        let full_name = h.get(Role::Label, name).rect();
+        assert!(full_name.right() <= tooltip.right() && tooltip.right() <= 480.);
+        assert!(full_name.h > 32., "the long family name should wrap");
+        assert_eq!(h.app.settings.font, FontChoice::Recommended);
+    }
+    capture(&h, "font-options-480");
+    h.click(Role::ListBoxOption, &second);
+    h.settle();
+    assert_eq!(
+        h.get(Role::ComboBox, "字体").node.value(),
+        Some(second.as_str())
+    );
+    assert_eq!(h.app.settings.font, FontChoice::Family(second));
+}
+
+#[test]
+fn ac30_font_settings_selection_reset_focus_and_quick_save_isolation() {
+    use crate::{
+        fonts::{Platform, filter_families, resolve_with},
+        settings::{FontChoice, Language, Mode, Settings},
+    };
+    crate::i18n::init(Language::Chinese);
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(1280);
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.app.save_settings = true;
+    h.app.live.as_mut().unwrap().wizard = None;
+
+    let long_family = "Super Extra Ultra Long Custom Family Name For Truncation Check 12345";
+    let families = filter_families([
+        "Noto Sans SC",
+        "Segoe UI",
+        "Microsoft YaHei UI",
+        "SimSun",
+        "Consolas",
+        long_family,
+    ]);
+    let startup = resolve_with(&FontChoice::Recommended, &families, Platform::Windows);
+    h.app
+        .preferences
+        .font
+        .set_test_state(startup, Some(families));
+    h.app.preferences.enter(0);
+    h.settle();
+
+    // Default state: Recommended selected, active preview shown, no reset button or pending line.
+    let select = h.get(Role::ComboBox, "字体");
+    assert_eq!(select.node.value(), Some("推荐字体（默认）"));
+    assert!(
+        h.find(Role::Label, "当前生效：Segoe UI · Noto Sans SC")
+            .is_some()
+    );
+    assert!(h.find(Role::Button, "恢复默认").is_none());
+
+    // Pressing Escape while the font dropdown is open closes only the dropdown, not Settings.
+    h.click(Role::ComboBox, "字体");
+    h.settle();
+    assert!(h.find(Role::ListBoxOption, "SimSun").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.preferences.open);
+    assert!(h.find(Role::ListBoxOption, "SimSun").is_none());
+    assert_eq!(h.focused().unwrap().name(), Some("字体"));
+
+    // Select System native font: reset appears, pending next-launch notice appears, active stays.
+    h.click(Role::ComboBox, "字体");
+    h.settle();
+    h.click(
+        Role::ListBoxOption,
+        "系统原生字体（Windows：Segoe UI · 微软雅黑）",
+    );
+    h.settle();
+    assert_eq!(h.app.settings.font, FontChoice::System);
+    assert!(h.find(Role::Button, "恢复默认").is_some());
+    assert!(
+        h.find(Role::Label, "当前生效：Segoe UI · Noto Sans SC")
+            .is_some()
+    );
+    assert!(
+        h.find(
+            Role::Label,
+            "下次启动将应用：系统原生字体（Windows：Segoe UI · 微软雅黑）"
+        )
+        .is_some()
+    );
+
+    // Quick-saving Theme before clicking "Save settings" must NOT prematurely write pending font.
+    h.click(Role::Button, "主题 · 跟随系统");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "黑暗");
+    h.settle();
+    let disk = Settings::load_from(dir.path()).unwrap();
+    assert_eq!(disk.mode, Mode::Dark);
+    assert_eq!(disk.font, FontChoice::Recommended);
+    assert_eq!(h.app.settings.font, FontChoice::System);
+
+    // Long family name renders cleanly and exposes full value to accessibility.
+    h.app.settings.font = FontChoice::Family(long_family.into());
+    h.settle();
+    assert_eq!(
+        h.get(Role::ComboBox, "字体").node.value(),
+        Some(long_family)
+    );
+
+    // Clicking "Reset to default" resets to Recommended, hides reset, shows feedback, and restores focus.
+    h.click(Role::Button, "恢复默认");
+    h.settle();
+    assert_eq!(h.app.settings.font, FontChoice::Recommended);
+    assert!(h.find(Role::Button, "恢复默认").is_none());
+    assert!(h.find(Role::Label, "已恢复推荐字体").is_some());
+    assert_eq!(h.focused().unwrap().name(), Some("字体"));
+
+    // Select custom font and save via "Save settings".
+    h.click(Role::ComboBox, "字体");
+    h.settle();
+    h.click(Role::ListBoxOption, "SimSun");
+    h.settle();
+    assert_eq!(h.app.settings.font, FontChoice::Family("SimSun".into()));
+    assert!(h.find(Role::Label, "下次启动将应用：SimSun").is_some());
+
+    h.click(Role::Button, "保存设置");
+    h.settle();
+    let saved = Settings::load_from(dir.path()).unwrap();
+    assert_eq!(saved.font, FontChoice::Family("SimSun".into()));
+    assert_eq!(saved.mode, Mode::Dark);
+}
+
+#[test]
+fn ac30_unavailable_saved_font_stays_visible_and_preserved_across_unrelated_saves() {
+    use crate::{
+        fonts::{Platform, filter_families, resolve_with},
+        settings::{FontChoice, Language, Settings},
+    };
+    crate::i18n::init(Language::Chinese);
+    let dir = tempfile::tempdir().unwrap();
+    let initial = Settings {
+        font: FontChoice::Family("MyDeletedFont".into()),
+        ..Settings::default()
+    };
+    initial.save(dir.path()).unwrap();
+
+    let mut h = window(1280);
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.app.settings = initial.clone();
+    h.app.saved = crate::settings::SavedSettings::new(&initial);
+    h.app.save_settings = true;
+    h.app.live.as_mut().unwrap().wizard = None;
+
+    let families = filter_families(["Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", "SimSun"]);
+    let startup = resolve_with(&initial.font, &families, Platform::Windows);
+    assert_eq!(startup.unavailable.as_deref(), Some("MyDeletedFont"));
+    assert_eq!(startup.active_summary(), "Segoe UI · Noto Sans SC");
+    h.app
+        .preferences
+        .font
+        .set_test_state(startup, Some(families));
+    h.app.preferences.enter(0);
+    h.settle();
+
+    // Dropdown shows unavailable entry (never blank), notice and reset button are visible.
+    assert_eq!(
+        h.get(Role::ComboBox, "字体").node.value(),
+        Some("MyDeletedFont（不可用）")
+    );
+    assert!(h.find(Role::Button, "恢复默认").is_some());
+    assert!(
+        h.find(
+            Role::Label,
+            "已保存字体“MyDeletedFont”当前不可用，已回落至推荐字体规则。可重新选择、恢复默认，或在重新安装该字体后重启。"
+        )
+        .is_some()
+    );
+
+    // Changing only zoom and saving preserves the saved unavailable family on disk.
+    h.app.settings.zoom = 2;
+    h.settle();
+    h.click(Role::Button, "保存设置");
+    h.settle();
+    let after_zoom = Settings::load_from(dir.path()).unwrap();
+    assert_eq!(after_zoom.zoom, 2);
+    assert_eq!(after_zoom.font, FontChoice::Family("MyDeletedFont".into()));
+
+    // Reopening and clicking "Reset to default" + Save replaces it with Recommended.
+    h.app.preferences.enter(0);
+    h.settle();
+    h.click(Role::Button, "恢复默认");
+    h.settle();
+    assert!(
+        h.find(Role::Label, "下次启动将应用：推荐字体（默认）")
+            .is_some()
+    );
+    h.click(Role::Button, "保存设置");
+    h.settle();
+    assert_eq!(
+        Settings::load_from(dir.path()).unwrap().font,
+        FontChoice::Recommended
+    );
+}
+
+#[test]
+fn ac30_font_picker_async_loading_responsive_widths_contrast_and_mixed_rendering() {
+    use crate::{
+        fonts::{Platform, filter_families, resolve_current, resolve_with},
+        settings::{FontChoice, Language, Settings},
+    };
+    crate::i18n::init(Language::Chinese);
+
+    // 1. Background loading state does not block UI, refreshes once families arrive,
+    // and never triggers Preferences maintenance completion (cleaning_account / live.reload).
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(480);
+    h.resize(480, 600);
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.app.live.as_mut().unwrap().wizard = None;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let max_family = "LongCustomFontFamilyName".repeat(5); // 120 chars
+    let startup_list = filter_families([
+        "Segoe UI",
+        "Microsoft YaHei UI",
+        "SimSun",
+        max_family.as_str(),
+    ]);
+    let startup = resolve_with(
+        &FontChoice::Family(max_family.clone()),
+        &startup_list,
+        Platform::Windows,
+    );
+    h.app.settings.font = FontChoice::Family(max_family.clone());
+    h.app.preferences.font.set_test_loading(startup, rx);
+    h.app.preferences.cleaning_account = Some("acc-1".into());
+    h.app.preferences.enter(0);
+    h.settle();
+    assert!(h.find(Role::Label, "正在读取系统已安装字体…").is_some());
+
+    tx.send(startup_list).unwrap();
+    assert!(!h.app.preferences.update());
+    assert_eq!(h.app.preferences.cleaning_account.as_deref(), Some("acc-1"));
+    h.settle();
+    assert!(h.find(Role::Label, "正在读取系统已安装字体…").is_none());
+    h.app.preferences.cleaning_account = None;
+
+    // 2. Narrow (480), threshold (560), medium (760), wide (1280) widths with a 120-char active
+    // custom font: select, reset button, and active preview text all stay within window bounds,
+    // and Tab order stays "Font select -> Reset to default" at both narrow and wide widths.
+    let active_label = format!("当前生效：{max_family}");
+    for (width, height) in [(480, 600), (560, 640), (760, 720), (1280, 800)] {
+        h.resize(width, height);
+        h.settle();
+        let select = h.get(Role::ComboBox, "字体").rect();
+        assert!(select.w > 80. && select.right() <= width as f32 + 1.0);
+        let reset = h.get(Role::Button, "恢复默认").rect();
+        assert!(reset.right() <= width as f32 + 1.0);
+        let active = h.get(Role::Label, &active_label).rect();
+        assert!(active.right() <= width as f32 + 1.0);
+        if width < 560 {
+            assert!(select.y < reset.y);
+        }
+    }
+    for (width, height) in [(480, 600), (1280, 800)] {
+        h.resize(width, height);
+        h.settle();
+        h.click(Role::ComboBox, "字体");
+        h.settle();
+        h.key(Key::Escape);
+        h.settle();
+        assert_eq!(h.focused().unwrap().name(), Some("字体"));
+        h.key(Key::Tab);
+        h.settle();
+        assert_eq!(h.focused().unwrap().name(), Some("恢复默认"));
+    }
+    let (hc_light, hc_dark) = Palette::themes(platform::VisualPreferences {
+        reduce_motion: true,
+        contrast: Some(platform::ContrastColors {
+            background: cpui::Color::hex(0x000000),
+            text: cpui::Color::hex(0xffffff),
+            highlight: cpui::Color::hex(0x1aebff),
+            highlighted_text: cpui::Color::hex(0x000000),
+        }),
+    });
+    h.ctx.set_themes(hc_light, hc_dark);
+    h.settle();
+    assert!(h.find(Role::ComboBox, "字体").is_some());
+
+    // 3. Real Windows font assembly via Settings::window + mixed CJK / Latin / Emoji / Mono mail.
+    let installed = crate::fonts::installed_families();
+    assert!(crate::fonts::find_exact(installed, "Segoe UI").is_some());
+    assert!(crate::fonts::find_exact(installed, "Consolas").is_some());
+    let body_text = "早上好，林夏 · Good morning 1234567890 😀🎉 𠀀";
+    let raw_mail = concat!(
+        "From: \"林夏\" <lin@example.com>\r\n",
+        "To: me@example.com\r\n",
+        "Subject: =?UTF-8?B?5a2X5L2T5rWL6K+V?=\r\n",
+        "Content-Type: text/html; charset=utf-8\r\n",
+        "\r\n",
+        "<html><head><link rel=\"stylesheet\" href=\"https://fonts.example.invalid/css2?family=Inter\"></head>",
+        "<body style=\"font-family:'EvilRemoteFont',serif\">",
+        "<p>早上好，林夏 · Good morning 1234567890 😀🎉 𠀀</p>",
+        "</body></html>"
+    )
+    .as_bytes();
+    let raw_text = String::from_utf8_lossy(raw_mail);
+    for (choice, scale) in [
+        (FontChoice::Recommended, 1.0_f32),
+        (FontChoice::System, 1.5),
+        (FontChoice::Family("SimSun".into()), 2.0),
+    ] {
+        let resolved = resolve_current(&choice);
+        let opts = Settings {
+            font: choice.clone(),
+            ..Settings::default()
+        }
+        .window(options());
+        assert_eq!(opts.fonts, resolved.font_set());
+        assert_eq!(opts.fonts.cjk_language.as_deref(), Some("zh-CN"));
+
+        let mut reader = Harness::with(
+            Setup::new()
+                .size(1080, 720)
+                .scale(scale)
+                .fonts(opts.fonts)
+                .theme(Palette::theme(false)),
+            Posta {
+                inbox: Some(Inbox::sample()),
+                local: Some(LocalMail::file(mail::parse(raw_mail).unwrap())),
+                reading: true,
+                ..Posta::default()
+            },
+        );
+        reader.ctx.set_locale(cpui::Locale::zh_cn());
+        reader.settle();
+        let body = reader.get(Role::Label, body_text).rect();
+        assert!(body.w > 0.0 && body.h > 0.0);
+        assert!(reader.find(Role::Label, raw_text.as_ref()).is_none());
+        // Switch to raw source view (monospaced) via the real More menu and verify rendered content.
+        reader.click(Role::Button, crate::i18n::label!("more"));
+        reader.settle();
+        reader.click(Role::MenuItem, crate::i18n::label!("raw"));
+        reader.settle();
+        assert!(reader.find(Role::Label, body_text).is_none());
+        let raw = reader.get(Role::Label, raw_text.as_ref()).rect();
+        assert!(raw.w > 0.0 && raw.h > 0.0);
+    }
+}
+
+#[test]
+#[ignore = "AC-30 changes process-wide CPUI language. Run in an isolated test process."]
+fn ac30_font_settings_english_ui() {
+    use crate::{
+        fonts::{Platform, filter_families, resolve_with},
+        settings::{FontChoice, Language},
+    };
+    crate::i18n::init(Language::Chinese);
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(1280);
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.app.live.as_mut().unwrap().wizard = None;
+
+    let families = filter_families(["Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", "SimSun"]);
+    let startup = resolve_with(
+        &FontChoice::Family("GhostFont".into()),
+        &families,
+        Platform::Windows,
+    );
+    h.app.settings.font = FontChoice::Family("GhostFont".into());
+    h.app
+        .preferences
+        .font
+        .set_test_state(startup, Some(families));
+    h.app.preferences.enter(0);
+    h.settle();
+    assert_eq!(
+        h.get(Role::ComboBox, "字体").node.value(),
+        Some("GhostFont（不可用）")
+    );
+    h.click(Role::Button, "界面语言 · 简体中文");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+
+    assert_eq!(
+        h.get(Role::ComboBox, "Font").node.value(),
+        Some("GhostFont (Unavailable)")
+    );
+    assert!(h.find(Role::Button, "Reset to default").is_some());
+    assert!(h.find(Role::Label, "Font preview").is_some());
+    assert!(
+        h.find(Role::Label, "Active now: Segoe UI · Noto Sans SC")
+            .is_some()
+    );
+    assert!(
+        h.find(
+            Role::Label,
+            "Saved font “GhostFont” is unavailable; using the recommended fallback. Choose another font, reset to default, or reinstall it and restart."
+        )
+        .is_some()
+    );
+
+    h.click(Role::Button, "Reset to default");
+    h.settle();
+    assert!(
+        h.find(Role::Label, "Restored the recommended font")
+            .is_some()
+    );
+    assert!(
+        h.find(Role::Label, "Next launch will use: Recommended (default)")
+            .is_some()
+    );
+    assert_eq!(h.focused().unwrap().name(), Some("Font"));
+
+    h.click(Role::Button, "Language · English");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "简体中文");
+    h.settle();
+    assert_eq!(
+        h.get(Role::ComboBox, "字体").node.value(),
+        Some("推荐字体（默认）")
+    );
+    h.get(Role::Label, "已恢复推荐字体");
+    h.get(Role::Label, "下次启动将应用：推荐字体（默认）");
+    h.get(Role::Label, "当前生效：Segoe UI · Noto Sans SC");
+    h.click(Role::Button, "界面语言 · 简体中文");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    h.get(Role::Label, "Restored the recommended font");
+
+    // Verify 480 width in English has no clipping/overflow and no raw Fluent IDs.
+    h.resize(480, 600);
+    h.settle();
+    let select = h.get(Role::ComboBox, "Font").rect();
+    assert!(select.w > 80. && select.right() <= 481.0);
+    for raw_id in [
+        "settings-font",
+        "font-recommended",
+        "font-system-native",
+        "font-reset",
+        "font-policy",
+        "font-preview",
+        "font-active-current",
+        "font-pending-next-launch",
+        "font-unavailable-option",
+        "font-unavailable-notice",
+        "font-loading",
+        "font-restored",
+    ] {
+        assert!(
+            h.find(Role::Label, raw_id).is_none(),
+            "raw id leaked: {raw_id}"
+        );
     }
     crate::i18n::init(Language::Chinese);
 }

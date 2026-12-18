@@ -1,6 +1,7 @@
 use super::{
     cache::CacheDialog,
     diagnostic::DiagnosticExport,
+    font_picker::FontPicker,
     proxy::ProxyEditor,
     removal::{self, LocalMail},
     rule,
@@ -88,7 +89,12 @@ pub(super) fn section(ui: &mut Ui<'_>, title: &str) {
     ui.text(title).font_semibold().text_size(15.);
 }
 
-fn general(ui: &mut Ui<'_>, settings: &mut Settings, quick: &mut super::quick::QuickSettings) {
+fn general(
+    ui: &mut Ui<'_>,
+    settings: &mut Settings,
+    quick: &mut super::quick::QuickSettings,
+    font: &mut FontPicker,
+) {
     section(ui, crate::i18n::label!("appearance"));
     group(ui, |ui| {
         quick.fields(ui, settings);
@@ -119,6 +125,8 @@ fn general(ui: &mut Ui<'_>, settings: &mut Settings, quick: &mut super::quick::Q
             )
             .aria_label(crate::i18n::label!("default-zoom"));
         });
+        rule(ui);
+        font.show(ui, &mut settings.font);
     });
     section(ui, crate::i18n::label!("startup"));
     group(ui, |ui| {
@@ -369,6 +377,7 @@ impl std::fmt::Display for PreferenceResult {
 #[derive(Default)]
 pub struct Preferences {
     pub quick: super::quick::QuickSettings,
+    pub font: FontPicker,
     pub open: bool,
     suspended: bool,
     page: Page,
@@ -388,6 +397,14 @@ pub struct Preferences {
 }
 
 impl Preferences {
+    pub fn reset_after_account_removal(&mut self) {
+        // The running window owns the active fonts, even when the form has a pending choice.
+        *self = Self {
+            font: std::mem::take(&mut self.font),
+            ..Self::default()
+        };
+    }
+
     fn default_sender(&mut self, ui: &mut Ui<'_>, accounts: &mut [Account], db: &Store) {
         if accounts.len() < 2 {
             return;
@@ -446,6 +463,7 @@ impl Preferences {
         self.buffer = None;
         self.proxy = None;
         self.space = SpacePanel::default();
+        self.font.clear_notice();
         self.message = None;
     }
 
@@ -872,7 +890,7 @@ impl Preferences {
                             }
                         });
                         match self.page {
-                            Page::General => general(ui, settings, &mut self.quick),
+                            Page::General => general(ui, settings, &mut self.quick, &mut self.font),
                             Page::Accounts => {
                                 action = self.accounts_page(ui, accounts, db).or(action.take())
                             }
@@ -1042,7 +1060,10 @@ impl Preferences {
                 ui.close_dialog(removal::DIALOG);
                 self.message = Some(crate::i18n::Notice::Error(Error::Conflict).into());
             }
-        } else if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+        } else if ui.input().preedit.is_empty()
+            && ui.key_pressed(Key::Escape)
+            && ui.take_key(Key::Escape)
+        {
             if self.space.details {
                 self.space.details = false;
                 ui.request_repaint();
@@ -1134,6 +1155,7 @@ impl Preferences {
     }
 
     pub fn update(&mut self) -> bool {
+        self.font.poll();
         if let Some(rx) = &self.busy {
             match rx.try_recv() {
                 Ok(done) => {

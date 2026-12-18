@@ -1,6 +1,7 @@
 mod cache;
 mod diagnostic;
 pub mod editor;
+pub mod font_picker;
 pub mod library;
 pub mod logo;
 pub mod mail_actions;

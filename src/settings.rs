@@ -59,6 +59,45 @@ impl Language {
     }
 }
 
+#[derive(Serialize, Debug, Default, Clone, PartialEq, Eq)]
+#[serde(tag = "kind", content = "family")]
+pub enum FontChoice {
+    #[default]
+    Recommended,
+    System,
+    Family(String),
+}
+
+impl FontChoice {
+    pub fn sanitized(self) -> Self {
+        match self {
+            Self::Recommended => Self::Recommended,
+            Self::System => Self::System,
+            Self::Family(name) => {
+                crate::fonts::sanitize_family(&name).map_or(Self::Recommended, Self::Family)
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for FontChoice {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let Some(map) = value.as_object() else {
+            return Ok(Self::Recommended);
+        };
+        Ok(match map.get("kind").and_then(|v| v.as_str()) {
+            Some("System") => Self::System,
+            Some("Family") => map
+                .get("family")
+                .and_then(|v| v.as_str())
+                .and_then(crate::fonts::sanitize_family)
+                .map_or(Self::Recommended, Self::Family),
+            _ => Self::Recommended,
+        })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Choice {
     Theme(Mode),
@@ -97,6 +136,7 @@ impl SavedSettings {
 
     pub fn save_form(&mut self, root: &Path, form: &Settings) -> io::Result<()> {
         let mut next = form.clone();
+        next.font = next.font.sanitized();
         next.mode = self.last.mode;
         next.language = self.last.language;
         self.write(root, next)
@@ -132,6 +172,7 @@ pub struct Settings {
     pub compact: bool,
     pub mode: Mode,
     pub language: Language,
+    pub font: FontChoice,
     pub zoom: i32,
     pub prefer_plain: bool,
     pub block_remote: bool,
@@ -159,6 +200,7 @@ impl Default for Settings {
             compact: false,
             mode: Mode::System,
             language: Language::Chinese,
+            font: FontChoice::Recommended,
             zoom: 0,
             prefer_plain: false,
             block_remote: true,
@@ -204,6 +246,7 @@ impl Settings {
         match std::fs::read(root.join("config").join("window.json")) {
             Ok(bytes) => {
                 let mut s: Self = serde_json::from_slice(&bytes)?;
+                s.font = s.font.sanitized();
                 s.zoom = s.zoom.clamp(-2, 6);
                 if !matches!(s.auto_read, 0 | 2 | 255) {
                     s.auto_read = Self::default().auto_read;
@@ -223,20 +266,33 @@ impl Settings {
         let directory = root.join("config");
         std::fs::create_dir_all(&directory)?;
         let mut file = tempfile::NamedTempFile::new_in(&directory)?;
-        serde_json::to_writer(&mut file, self)?;
+        let sanitized = self.font.clone().sanitized();
+        if sanitized == self.font {
+            serde_json::to_writer(&mut file, self)?;
+        } else {
+            let mut clean = self.clone();
+            clean.font = sanitized;
+            serde_json::to_writer(&mut file, &clean)?;
+        }
         file.flush()?;
         file.as_file().sync_all()?;
         file.persist(directory.join("window.json"))?;
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn window(&self, options: Options) -> Options {
+        self.window_with(options, &crate::fonts::resolve_current(&self.font))
+    }
+
+    pub fn window_with(&self, options: Options, fonts: &crate::fonts::ResolvedFonts) -> Options {
         let options = options
             .size(self.size.0, self.size.1)
             .appearance(self.mode.appearance())
             .locale(
                 cpui::Locale::for_language(self.language.tag()).unwrap_or_else(cpui::Locale::zh_cn),
             )
+            .fonts(fonts.font_set())
             .maximized(self.maximized);
         if let Some((x, y)) = self.position {
             options.position(x, y)
@@ -488,5 +544,62 @@ mod tests {
         assert_eq!(previous.size, (480., 600.));
         assert_eq!((previous.nav, previous.list), (290., Some(290.)));
         assert_eq!(previous.auto_read, 2);
+    }
+
+    #[test]
+    fn f06_font_choice_tolerates_missing_or_invalid_values_and_isolates_quick_saves() {
+        let overlong = "A".repeat(crate::fonts::MAX_FAMILY_CHARS + 1);
+        let overlong_json = format!(r#","font":{{"kind":"Family","family":"{overlong}"}}"#);
+        let invalid_cases = [
+            "",
+            r#","font":null"#,
+            r#","font":123"#,
+            r#","font":"Inter""#,
+            r#","font":{"kind":"FutureMode"}"#,
+            r#","font":{"kind":"Family"}"#,
+            r#","font":{"kind":"Family","family":""}"#,
+            r#","font":{"kind":"Family","family":"   "}"#,
+            r#","font":{"kind":"Family","family":".Internal"}"#,
+            r#","font":{"kind":"Family","family":"@SimSun"}"#,
+            r#","font":{"kind":"Family","family":"Bad\nName"}"#,
+            overlong_json.as_str(),
+        ];
+        for extra in invalid_cases {
+            let json = format!(r#"{{"mode":"Dark","zoom":2{extra}}}"#);
+            let parsed: Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed.font, FontChoice::Recommended, "case: {extra}");
+            assert_eq!((parsed.mode, parsed.zoom), (Mode::Dark, 2));
+        }
+
+        // Valid roundtrip with trimming on load and save.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut settings = Settings {
+            font: FontChoice::Family("  SimSun  ".into()),
+            ..Settings::default()
+        };
+        settings.save(root).unwrap();
+        let reloaded = Settings::load_from(root).unwrap();
+        assert_eq!(reloaded.font, FontChoice::Family("SimSun".into()));
+
+        // System choice roundtrip.
+        settings.font = FontChoice::System;
+        settings.save(root).unwrap();
+        assert_eq!(Settings::load_from(root).unwrap().font, FontChoice::System);
+
+        // Quick-saving Theme or Language must not prematurely persist pending font form edits.
+        let mut saved = SavedSettings::new(&settings);
+        let mut form = settings.clone();
+        form.font = FontChoice::Family("Consolas".into());
+        saved.select(root, Choice::Theme(Mode::Dark)).unwrap();
+        let after_quick = Settings::load_from(root).unwrap();
+        assert_eq!(after_quick.mode, Mode::Dark);
+        assert_eq!(after_quick.font, FontChoice::System);
+
+        // Saving the form commits the pending font choice while keeping last saved Theme/Language.
+        saved.save_form(root, &form).unwrap();
+        let after_form = Settings::load_from(root).unwrap();
+        assert_eq!(after_form.mode, Mode::Dark);
+        assert_eq!(after_form.font, FontChoice::Family("Consolas".into()));
     }
 }

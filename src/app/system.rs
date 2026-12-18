@@ -199,7 +199,7 @@ impl Posta {
         live.entries.clear();
         live.actions = Default::default();
         self.center.remove_account(&id, self.desktop.as_ref());
-        self.preferences = Default::default();
+        self.preferences.reset_after_account_removal();
         self.contact_transfers = Default::default();
         self.local = None;
         self.reader = Reader::new(&self.settings);
