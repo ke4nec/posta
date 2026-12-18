@@ -37,21 +37,21 @@ pub enum Error {
 impl Error {
     pub fn message(self) -> &'static str {
         match self {
-            Self::Uidl => crate::zh::UIDL_SHORT,
-            Self::Paused => "此邮件尚未缓存，请恢复账户同步后重试",
-            Self::LowSpace => "磁盘可用空间不足，请释放空间后重试",
-            Self::SignIn => "此邮件尚未缓存，请先在账户设置中登录",
-            Self::Auth => "认证失败，请核对用户名和授权码，确认已开启邮箱服务",
-            Self::Tls => "无法建立安全连接，请核对加密方式、主机名和证书",
-            Self::Network => "无法连接，请检查网络、服务器地址和端口",
-            Self::Proxy => "代理连接失败，请检查代理地址和端口",
-            Self::OAuth => "当前版本暂不支持 OAuth 2.0 登录，可尝试应用专用密码或授权码",
-            Self::Vault => "Windows 凭据管理器不可用，可以选择仅本次使用",
-            Self::Rejected => "服务端拒绝操作，请检查协议、服务开关或文件夹映射",
-            Self::Storage => "本地保存或读取失败，请检查磁盘空间和权限",
-            Self::Invalid => "请检查邮箱地址、必填信息和端口",
-            Self::TooLarge => "邮件超过服务器大小限制，请移除部分附件",
-            Self::Conflict => "状态已变化，请核对当前邮件后再试",
+            Self::Uidl => crate::i18n::label!("uidl-short"),
+            Self::Paused => crate::i18n::label!("message-not-cached-resume-account"),
+            Self::LowSpace => crate::i18n::label!("free-up-disk-space-and"),
+            Self::SignIn => crate::i18n::label!("message-not-cached-sign-in"),
+            Self::Auth => crate::i18n::label!("authentication-failed-check-your-username"),
+            Self::Tls => crate::i18n::label!("could-not-establish-a-secure"),
+            Self::Network => crate::i18n::label!("could-not-connect-check-the"),
+            Self::Proxy => crate::i18n::label!("proxy-connection-failed-check-the"),
+            Self::OAuth => crate::i18n::label!("oauth-2-0-is-unavailable"),
+            Self::Vault => crate::i18n::label!("windows-credential-manager-is-unavailable"),
+            Self::Rejected => crate::i18n::label!("server-rejected-the-operation-check"),
+            Self::Storage => crate::i18n::label!("local-read-or-write-failed"),
+            Self::Invalid => crate::i18n::label!("check-the-email-address-required"),
+            Self::TooLarge => crate::i18n::label!("message-exceeds-the-server-size"),
+            Self::Conflict => crate::i18n::label!("the-message-changed-review-it"),
         }
     }
 }

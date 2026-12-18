@@ -24,6 +24,102 @@ impl Mode {
     }
 }
 
+#[derive(Serialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    #[serde(rename = "zh-CN")]
+    Chinese,
+    #[serde(rename = "en")]
+    English,
+}
+
+impl<'de> Deserialize<'de> for Language {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("en") => Self::English,
+            _ => Self::Chinese,
+        })
+    }
+}
+
+impl Language {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Chinese => "zh-CN",
+            Self::English => "en",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Chinese => "简体中文",
+            Self::English => "English",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Choice {
+    Theme(Mode),
+    Language(Language),
+}
+
+impl Choice {
+    pub fn apply(self, settings: &mut Settings) {
+        match self {
+            Self::Theme(mode) => settings.mode = mode,
+            Self::Language(language) => settings.language = language,
+        }
+    }
+}
+
+/// Keep the last successful snapshot separate from session-only and pending edits.
+#[derive(Default)]
+pub struct SavedSettings {
+    last: Settings,
+    exit_failed: bool,
+}
+
+impl SavedSettings {
+    pub fn new(settings: &Settings) -> Self {
+        Self {
+            last: settings.clone(),
+            exit_failed: false,
+        }
+    }
+
+    pub fn select(&mut self, root: &Path, choice: Choice) -> io::Result<()> {
+        let mut next = self.last.clone();
+        choice.apply(&mut next);
+        self.write(root, next)
+    }
+
+    pub fn save_form(&mut self, root: &Path, form: &Settings) -> io::Result<()> {
+        let mut next = form.clone();
+        next.mode = self.last.mode;
+        next.language = self.last.language;
+        self.write(root, next)
+    }
+
+    pub fn save_on_exit(&mut self, root: &Path, form: &Settings) -> io::Result<()> {
+        let result = self.save_form(root, form);
+        // Report the first failed close, but allow a second attempt to exit.
+        if self.exit_failed {
+            return Ok(());
+        }
+        self.exit_failed = result.is_err();
+        result
+    }
+
+    fn write(&mut self, root: &Path, next: Settings) -> io::Result<()> {
+        next.save(root)?;
+        self.last = next;
+        self.exit_failed = false;
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -35,6 +131,7 @@ pub struct Settings {
     pub collapsed: bool,
     pub compact: bool,
     pub mode: Mode,
+    pub language: Language,
     pub zoom: i32,
     pub prefer_plain: bool,
     pub block_remote: bool,
@@ -61,6 +158,7 @@ impl Default for Settings {
             collapsed: false,
             compact: false,
             mode: Mode::System,
+            language: Language::Chinese,
             zoom: 0,
             prefer_plain: false,
             block_remote: true,
@@ -207,6 +305,46 @@ fn visible_bounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ac29_settings_keep_old_fields_and_retry_only_explicit_choices() {
+        for field in ["", r#","language":"unknown""#, r#","language":123"#] {
+            let json = format!(r#"{{"mode":"Dark","nav":244,"compact":true{field}}}"#);
+            let settings: Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(settings.language, Language::Chinese);
+            assert_eq!(
+                (settings.mode, settings.nav, settings.compact),
+                (Mode::Dark, 244., true)
+            );
+        }
+        let language = Choice::Language(Language::English);
+        let theme = Choice::Theme(Mode::Dark);
+        for (failed, successful) in [(language, theme), (theme, language)] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let mut saved = SavedSettings::default();
+            let mut form = Settings {
+                compact: true,
+                zoom: 1,
+                ..Settings::default()
+            };
+            failed.apply(&mut form);
+            std::fs::write(root.join("config"), b"occupied").unwrap();
+            assert!(saved.select(root, failed).is_err());
+            std::fs::remove_file(root.join("config")).unwrap();
+            successful.apply(&mut form);
+            saved.select(root, successful).unwrap();
+            let mut expected = Settings::default();
+            successful.apply(&mut expected);
+            assert_eq!(Settings::load_from(root).unwrap(), expected);
+            saved.save_form(root, &form).unwrap();
+            expected.compact = true;
+            expected.zoom = 1;
+            assert_eq!(Settings::load_from(root).unwrap(), expected);
+            saved.select(root, failed).unwrap();
+            assert_eq!(Settings::load_from(root).unwrap(), form);
+        }
+    }
 
     #[test]
     fn window_controls_alone_do_not_keep_a_disconnected_window_offscreen() {

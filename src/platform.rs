@@ -213,7 +213,10 @@ fn reserve_session(id: &str) -> std::io::Result<Option<OwnedHandle>> {
 fn show_setup_notice() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
     let title: Vec<_> = zh::APP.encode_utf16().chain([0]).collect();
-    let message: Vec<_> = zh::SETUP_BUSY.encode_utf16().chain([0]).collect();
+    let message: Vec<_> = crate::i18n::label!("setup-busy")
+        .encode_utf16()
+        .chain([0])
+        .collect();
     // SAFETY: both terminated strings remain valid for the synchronous call.
     unsafe {
         MessageBoxW(
@@ -246,24 +249,30 @@ impl Desktop {
             Acquired::Held(instance) => instance,
             Acquired::Forwarded => return Ok(None),
         };
-        let tray = Tray::new(ID, &logo()).ok();
-        let tray_status = TrayStatus::default();
-        if let Some(t) = &tray {
-            t.set_tooltip(&tray_status.tooltip());
-            t.set_menu(&tray_status.menu());
-        }
         Ok(Some(Self {
             instance,
             _session: session,
-            tray,
-            tray_status,
+            tray: None,
+            tray_status: TrayStatus::default(),
             notifications: None,
             initial: std::env::args_os().skip(1).filter_map(activation).collect(),
         }))
     }
 
+    pub fn start_tray(&mut self) {
+        self.tray = Tray::new(ID, &logo()).ok();
+        self.refresh_tray_text();
+    }
+
+    pub fn refresh_tray_text(&self) {
+        if let Some(tray) = &self.tray {
+            tray.set_menu(&self.tray_status.menu());
+            tray.set_tooltip(&self.tray_status.tooltip());
+        }
+    }
+
     pub fn notify(&mut self, waker: Waker) -> Result<(), &'static str> {
-        self.toast(waker, "inbox", zh::APP, zh::NOTIFIED)
+        self.toast(waker, "inbox", zh::APP, crate::i18n::label!("notified"))
     }
 
     pub fn toast(
@@ -274,14 +283,16 @@ impl Desktop {
         body: &str,
     ) -> Result<(), &'static str> {
         if self.notifications.is_none() {
-            self.notifications =
-                Some(Notifications::new(zh::APP, waker).map_err(|_| zh::NOTIFY_FAILED)?);
+            self.notifications = Some(
+                Notifications::new(zh::APP, waker)
+                    .map_err(|_| crate::i18n::label!("notify-failed"))?,
+            );
         }
         self.notifications
             .as_ref()
             .unwrap()
             .send(id, Notification::new(title).body(body).show_in_front(true))
-            .map_err(|_| zh::NOTIFY_FAILED)
+            .map_err(|_| crate::i18n::label!("notify-failed"))
     }
 
     pub fn remove_toast(&self, key: &str) {
@@ -427,7 +438,7 @@ pub fn data_root() -> Option<PathBuf> {
 pub fn open_document(path: PathBuf) -> Result<(), &'static str> {
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-    open_with_shell(&wide).map_err(|_| zh::FAILED_OPEN)
+    open_with_shell(&wide).map_err(|_| crate::i18n::label!("failed-open"))
 }
 
 pub fn browse(url: &Url) -> Result<(), &'static str> {
@@ -440,7 +451,7 @@ pub fn open_default_apps() -> Result<(), &'static str> {
         .encode_utf16()
         .chain([0])
         .collect();
-    open_with_shell(&wide).map_err(|_| zh::DEFAULT_APPS_FAILED)
+    open_with_shell(&wide).map_err(|_| crate::i18n::label!("default-apps-failed"))
 }
 
 fn open_with_shell(wide: &[u16]) -> Result<(), &'static str> {
@@ -458,7 +469,7 @@ fn open_with_shell(wide: &[u16]) -> Result<(), &'static str> {
         )
     };
     if result as isize <= 32 {
-        Err(zh::BAD_LINK)
+        Err(crate::i18n::label!("bad-link"))
     } else {
         Ok(())
     }

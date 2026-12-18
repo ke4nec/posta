@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-cpui = { version = "0.3.0", features = ["jpeg", "webp"] }
+cpui = { version = "0.3.0", features = ["jpeg", "webp", "i18n"] }
 cpui-desktop = "0.3.0"
 cpui-notify = "0.3.0"
 ego-tree = "0.11"

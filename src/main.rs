@@ -7,6 +7,7 @@ mod catalog;
 mod components;
 mod diagnostics;
 mod folders;
+mod i18n;
 mod mail;
 mod organize;
 mod outbox;
@@ -28,10 +29,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
-    let Some(desktop) = platform::Desktop::acquire()? else {
+    let Some(mut desktop) = platform::Desktop::acquire()? else {
         return Ok(());
     };
     let settings = settings::Settings::load();
+    i18n::init(settings.as_ref().map(|s| s.language).unwrap_or_default());
+    desktop.start_tray();
     let options = settings
         .as_ref()
         .cloned()
