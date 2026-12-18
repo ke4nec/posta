@@ -214,10 +214,11 @@ impl Store {
             let mut rows = letters.query(params![id, selected.drafts, selected.sent])?;
             while let Some(row) = rows.next()? {
                 let key: String = row.get(0)?;
+                let name = |id: &str| crate::i18n::message(id).arg("key", &key).to_string();
                 if row.get::<_, bool>(1)? {
-                    save(&format!("草稿-{key}.eml"), self.draft(&key)?.eml()?)?;
+                    save(&name("export-draft-file"), self.draft(&key)?.eml()?)?;
                 } else {
-                    save(&format!("已发送-{key}.eml"), self.sent(&key)?)?;
+                    save(&name("export-sent-file"), self.sent(&key)?)?;
                 }
             }
         }

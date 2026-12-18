@@ -685,6 +685,8 @@ export-count = Export { $count ->
     [one] 1 message
    *[other] { $count } messages
     }
+export-draft-file = Draft-{ $key }.eml
+export-sent-file = Sent-{ $key }.eml
 cache-scope = Account cache { $mail } · Shared logs { $logs }
 group-conflict = “{ $name }” already exists in Ungrouped. Rename or move it first.
 delete-group-title = Delete the group “{ $name }”?

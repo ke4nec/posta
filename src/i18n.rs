@@ -374,4 +374,24 @@ mod tests {
         assert_eq!(status(Language::Chinese, 0, 0), "等待第 1/3 次重试");
         init(Language::Chinese);
     }
+
+    #[test]
+    #[ignore = "AC-29 changes process-wide CPUI language. Run in an isolated test process."]
+    fn ac29_exported_file_names_follow_the_language() {
+        for (language, draft, sent) in [
+            (Language::Chinese, "草稿-a1.eml", "已发送-a1.eml"),
+            (Language::English, "Draft-a1.eml", "Sent-a1.eml"),
+        ] {
+            init(language);
+            assert_eq!(
+                message("export-draft-file").arg("key", "a1").to_string(),
+                draft
+            );
+            assert_eq!(
+                message("export-sent-file").arg("key", "a1").to_string(),
+                sent
+            );
+        }
+        init(Language::Chinese);
+    }
 }
