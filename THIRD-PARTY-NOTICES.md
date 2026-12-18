@@ -9,6 +9,8 @@ Posta 本身采用 [MIT 许可证](LICENSE)。本文件列出 Windows x64 发布
 
 ## CPUI
 
+Posta 使用 [cpui-render 0.3.0 本地补丁](vendor/cpui-render/src/text/font.rs)，为等宽文字增加独立回退选项。原始许可证和声明见 [LICENSE](vendor/cpui-render/LICENSE) 和 [NOTICE](vendor/cpui-render/NOTICE)。
+
 Posta 基于 CPUI 构建。以下内容照录自 CPUI 各组件的 NOTICE 文件，许可全文见文末的 Apache License 2.0。
 
 ```text

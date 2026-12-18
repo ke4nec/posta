@@ -762,8 +762,6 @@ dependencies = [
 [[package]]
 name = "cpui-render"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae113b77cb5fc3362934cfba3c0bc26cdc66d2728eab865e3d5599ede0fee1bc"
 dependencies = [
  "fontconfig",
  "harfrust",
@@ -2763,6 +2761,7 @@ dependencies = [
  "cpui",
  "cpui-desktop",
  "cpui-notify",
+ "cpui-render",
  "cpui-test",
  "ego-tree",
  "imap",

@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-Posta targets Windows x64 with Rust and CPUI. `src/app/` owns the desktop application, `src/components/` the reusable UI, `src/mail/` message parsing and `src/platform.rs` Windows integration. Localized strings live in `src/zh.rs`. Bundled resources and prototype EMLs live in `assets/`. Keep unit tests beside the code and integration tests in `tests/`.
+Posta targets Windows x64 with Rust and CPUI. `src/app/` owns the desktop application, `src/components/` the reusable UI, `src/mail/` message parsing and `src/platform.rs` Windows integration. Localized strings live in `src/zh.rs`. Bundled resources and prototype EMLs live in `assets/`, and local dependency patches declared via `[patch.crates-io]` live in `vendor/`. Keep unit tests beside the code and integration tests in `tests/`.
 
 ## Development Commands
 
