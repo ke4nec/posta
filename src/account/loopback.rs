@@ -195,14 +195,28 @@ fn certificate_name_mismatch_aborts_before_authentication() {
 
 #[test]
 fn outbox_append_distinguishes_server_rejection_from_lost_confirmation() {
-    for final_reply in [Some("NO full"), Some("OK stored"), None] {
+    for (final_reply, sent_role) in [
+        (Some("NO full"), None),
+        (Some("OK stored"), None),
+        (Some("OK stored"), Some("Sent Items")),
+        (None, None),
+    ] {
         let (endpoint, server, acceptor) = fixture("localhost", false);
         let mut profile = Account::preset("me@example.org");
         profile.incoming = endpoint;
         profile.auto_sent = false;
-        profile.sent = "已发送".into();
         let dir = tempfile::tempdir().unwrap();
         let mut db = Store::open(dir.path()).unwrap();
+        db.classify("other", "Other Sent", &[imap_proto::NameAttribute::Sent])
+            .unwrap();
+        let mapped = if let Some(folder) = sent_role {
+            db.classify(&profile.id, folder, &[imap_proto::NameAttribute::Sent])
+                .unwrap();
+            folder.to_owned()
+        } else {
+            profile.sent = "已发送".into();
+            crate::sync::encode_folder(&profile.sent)
+        };
         let mut draft = Draft::default();
         draft.content.account = profile.id.clone();
         draft.content.from = profile.email.clone();
@@ -215,7 +229,6 @@ fn outbox_append_distinguishes_server_rejection_from_lost_confirmation() {
         )
         .unwrap();
         let expected = db.sent(&draft.id).unwrap();
-        let mapped = crate::sync::encode_folder(&profile.sent);
         let worker = thread::spawn(move || {
             let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
             stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
@@ -243,7 +256,7 @@ fn outbox_append_distinguishes_server_rejection_from_lost_confirmation() {
                 write!(stream.get_mut(), "{tag} {reply}\r\n").unwrap();
             }
         });
-        let result = db.save_copy(&profile.id, |wire| profile.save_sent("test", wire));
+        let result = db.save_copy(&profile.id, |wire| profile.save_sent(&db, "test", wire));
         worker.join().unwrap();
         db.recover().unwrap();
         assert!(db.ready(&profile.id, i64::MAX).unwrap().is_none());

@@ -303,7 +303,7 @@ impl Worker {
                 (root.to_owned(), account.clone(), passwords.incoming.clone());
             thread::spawn(move || {
                 let result = Store::open(&root).and_then(|db| {
-                    db.save_copy(&profile.id, |wire| profile.save_sent(&password, wire))
+                    db.save_copy(&profile.id, |wire| profile.save_sent(&db, &password, wire))
                 });
                 if let Err(error) = result {
                     diagnostics::record(&root, &profile.id, Phase::SaveSent, error, None);

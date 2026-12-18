@@ -542,12 +542,22 @@ impl Account {
         Ok(())
     }
 
-    pub fn save_sent(&self, password: &str, wire: &[u8]) -> Result<()> {
+    pub fn save_sent(
+        &self,
+        store: &crate::outbox::Store,
+        password: &str,
+        wire: &[u8],
+    ) -> Result<()> {
         if self.auto_sent || self.pop {
             return Ok(());
         }
+        // Folder roles already contain wire names. Only the wizard field needs encoding.
+        let folder = match store.role(&self.id, "sent") {
+            Ok(name) => name,
+            Err(Error::Rejected) => crate::sync::encode_folder(&self.sent),
+            Err(error) => return Err(error),
+        };
         let mut session = self.incoming.imap(&self.id, password)?;
-        let folder = crate::sync::encode_folder(&self.sent);
         session
             .append(&folder, wire)
             .flag(imap::types::Flag::Seen)
