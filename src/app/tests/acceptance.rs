@@ -1647,6 +1647,51 @@ fn star_controls_respect_read_only_mail_and_local_copies() {
 }
 
 #[test]
+fn mail_row_star_keeps_keyboard_focus_on_an_unselected_message() {
+    let mut h = window(1280);
+    h.settle();
+    let row = h.all(Role::ListBoxOption)[1].name().unwrap().to_owned();
+    tab_to(&mut h, Role::ListBoxOption, &row);
+    h.key(Key::Tab);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some(zh::ADD_STAR));
+    capture(&h, "mail-row-star-focus");
+    h.key(Key::Enter);
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert!(inbox.headers[1].starred);
+    assert_eq!(inbox.selected, Some(0));
+}
+
+#[test]
+fn mail_row_keyboard_focus_shows_all_tags_and_escape_keeps_the_row() {
+    let (dir, mut db) = mixed_mailbox_copies();
+    for label in ["发票", "待报销"] {
+        let tag = db.tag(None, label, 0, 0).unwrap();
+        db.apply_tag(&[1, 2], tag, true).unwrap();
+    }
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    let first = h.all(Role::ListBoxOption)[0].name().unwrap().to_owned();
+    tab_to(&mut h, Role::ListBoxOption, &first);
+    h.settle();
+    let focused = h.focused().unwrap().id;
+    assert!(first.contains("发票") && first.contains("待报销"));
+    assert_eq!(h.all(Role::Tooltip).len(), 1);
+    capture(&h, "mail-row-tags");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.all(Role::Tooltip).is_empty());
+    assert_eq!(h.focused().unwrap().id, focused);
+    h.key(Key::Down);
+    h.settle();
+    assert_ne!(h.focused().unwrap().id, focused);
+}
+
+#[test]
 fn mixed_mailboxes_keep_distinct_tags_when_a_group_is_removed() {
     let (dir, mut db) = mixed_mailbox_copies();
     let finance = db.group(None, "财务").unwrap();

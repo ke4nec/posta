@@ -77,7 +77,12 @@ fn result_line(ui: &mut Ui<'_>, text: &str, query: &str, subject: bool, bold: bo
 }
 
 impl MailRow<'_> {
-    pub fn show(&self, ui: &mut Ui<'_>, art: &Artwork) -> (Response, Option<RowAction>) {
+    pub fn show(
+        &self,
+        ui: &mut Ui<'_>,
+        art: &Artwork,
+        previous_plain: &mut bool,
+    ) -> (Response, Option<RowAction>) {
         let theme = ui.theme();
         let palette = Palette::for_theme(theme);
         let priority = match self.priority {
@@ -112,9 +117,13 @@ impl MailRow<'_> {
                     self.name, self.label, self.subject
                 ))
                 .paint(|_| {});
+            if !tags.is_empty() && hit.focused() {
+                ui.tooltip(&hit, &tags);
+            }
+            // Moving onto the star or checkbox transfers CPUI's pointer target to the child.
+            let hovered = ui.pointer().is_some_and(|(x, y)| hit.rect().contains(x, y));
             let mut action = None;
-            let over =
-                ui.animate_with("hover", if hit.hovered() { 1.0 } else { 0.0 }, transition());
+            let over = ui.animate_with("hover", if hovered { 1.0 } else { 0.0 }, transition());
             let bg = if self.selected {
                 palette.tint
             } else {
@@ -136,7 +145,7 @@ impl MailRow<'_> {
                         if self.unread {
                             ui.row()
                                 .size(7, 7)
-                                .mt(24)
+                                .mt(if self.compact { 22 } else { 25 })
                                 .offset(-4, 0)
                                 .bg(palette.indicator)
                                 .rounded_full();
@@ -227,18 +236,22 @@ impl MailRow<'_> {
                                             .text_color(palette.star)
                                             .tooltip(crate::zh::STARS);
                                     }
-                                } else if (self.starred
-                                    || self.selected
-                                    || hit.hovered()
-                                    || hit.focused())
-                                    && super::mail_actions::star_button(
-                                        ui,
-                                        self.starred,
-                                        self.star_writable,
-                                        true,
-                                    )
-                                {
-                                    action = Some(RowAction::Star);
+                                } else {
+                                    let visible =
+                                        self.starred || self.selected || hovered || hit.focused();
+                                    ui.row()
+                                        .opacity(if visible { 1. } else { 0. })
+                                        .focus_within(|s| s.opacity(1.))
+                                        .children(|ui| {
+                                            if super::mail_actions::star_button(
+                                                ui,
+                                                self.starred,
+                                                self.star_writable,
+                                                true,
+                                            ) {
+                                                action = Some(RowAction::Star);
+                                            }
+                                        });
                                 }
                             });
                         if !self.compact {
@@ -246,6 +259,17 @@ impl MailRow<'_> {
                         }
                     });
                 });
+            let plain = !self.selected && !hovered;
+            if *previous_plain && plain {
+                ui.row()
+                    .absolute()
+                    .top(-1)
+                    .left(60)
+                    .right(12)
+                    .h(1)
+                    .bg(palette.line);
+            }
+            *previous_plain = plain;
             (hit, action)
         })
     }

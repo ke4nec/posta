@@ -792,6 +792,7 @@ impl Posta {
             }
             let mut select = None;
             let mut open_with_keyboard = false;
+            let mut previous_plain = false;
             let mut toggle = None;
             let mut move_to = None;
             let list = ui
@@ -870,7 +871,7 @@ impl Posta {
                         star_writable: record.is_none_or(|r| r.star_writable),
                         compact: self.settings.compact,
                     };
-                    let (hit, action) = row_view.show(ui, &self.art);
+                    let (hit, action) = row_view.show(ui, &self.art, &mut previous_plain);
                     if let (Some(record), Some(live)) = (record, &mut self.live)
                         && !live.actions.selecting
                         && let Some(command) = (MailActions {

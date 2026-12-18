@@ -491,6 +491,34 @@ fn narrow_back_restores_the_filtered_row_scroll_and_keyboard_focus() {
 }
 
 #[test]
+fn mail_row_star_stays_available_when_the_pointer_moves_onto_it() {
+    let mut h = window(1280);
+    h.settle();
+    let row = h.all(Role::ListBoxOption)[1].center();
+    h.move_to(row);
+    h.settle();
+    let star = h
+        .all(Role::Button)
+        .into_iter()
+        .find(|button| {
+            button.name() == Some(zh::ADD_STAR) && (button.center().1 - row.1).abs() < 20.
+        })
+        .unwrap();
+    h.move_to(star.center());
+    h.settle();
+    assert!(
+        h.all(Role::Button)
+            .iter()
+            .any(|button| button.id == star.id)
+    );
+    h.click_at(star.center());
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert!(inbox.headers[1].starred);
+    assert_eq!(inbox.selected, Some(0));
+}
+
+#[test]
 fn compose_button_uses_the_sidebar_hover_color_in_both_themes() {
     for (dark, expected) in [(false, 0xedf5ff), (true, 0x2b3a4b)] {
         let mut h = window(1280);
