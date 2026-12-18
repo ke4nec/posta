@@ -107,6 +107,10 @@ pub fn visual_preferences() -> VisualPreferences {
     }
 }
 
+/// Decodes the high-resolution logo used for the native window and tray icons.
+///
+/// CPUI hands Windows one RGBA bitmap and scales it for the tray, while the custom title
+/// bars draw `components::logo` as vector art instead.
 pub fn logo() -> Bitmap {
     Bitmap::from_png(include_bytes!("../assets/logo.png")).expect("design logo")
 }

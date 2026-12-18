@@ -504,7 +504,6 @@ impl Posta {
         {
             match wizard.show(
                 ui,
-                &self.art,
                 &live.store,
                 &live.accounts,
                 &mut self.preferences.quick,

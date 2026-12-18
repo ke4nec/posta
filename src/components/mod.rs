@@ -2,6 +2,7 @@ mod cache;
 mod diagnostic;
 pub mod editor;
 pub mod library;
+pub mod logo;
 pub mod mail_actions;
 mod mail_table;
 pub mod organizer;
@@ -413,14 +414,12 @@ pub fn rule(ui: &mut Ui<'_>) {
 }
 
 pub struct Artwork {
-    pub logo: Bitmap,
     portraits: [Bitmap; 2],
 }
 
 impl Default for Artwork {
     fn default() -> Self {
         Self {
-            logo: platform::logo(),
             portraits: [
                 Bitmap::from_png(include_bytes!("../../assets/lin.png")).expect("portrait"),
                 Bitmap::from_png(include_bytes!("../../assets/chen.png")).expect("portrait"),

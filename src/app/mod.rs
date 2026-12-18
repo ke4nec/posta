@@ -813,7 +813,7 @@ impl Posta {
                     .items_center()
                     .drag_window()
                     .children(|ui| {
-                        ui.image(&self.art.logo).size(20, 20);
+                        crate::components::logo::draw(ui, 18.0);
                         ui.text(zh::APP).font_semibold();
                         ui.spacer();
                         crate::components::window_controls(ui);

@@ -1,4 +1,4 @@
-use super::{Artwork, Palette, proxy::ProxyEditor, rule, send_buffer::SendBuffer, window_controls};
+use super::{Palette, logo, proxy::ProxyEditor, rule, send_buffer::SendBuffer, window_controls};
 use crate::{
     account::{Account, Endpoint, MailPreset, MailSocket},
     diagnostics::{self, Phase},
@@ -913,7 +913,6 @@ impl Wizard {
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
-        art: &Artwork,
         store: &Store,
         accounts: &[Account],
         quick: &mut super::quick::QuickSettings,
@@ -955,6 +954,8 @@ impl Wizard {
                 .drag_window()
                 .items_center()
                 .children(|ui| {
+                    logo::draw(ui, 18.0);
+                    ui.text(zh::APP).font_semibold();
                     ui.spacer();
                     quick.title_bar(ui, settings);
                     window_controls(ui);
@@ -975,7 +976,7 @@ impl Wizard {
                             .items_center()
                             .gap(9)
                             .children(|ui| {
-                                ui.image(&art.logo).size(26, 26);
+                                logo::draw(ui, 26.0);
                                 ui.text("Posta").text_size(19).font_semibold();
                                 ui.spacer();
                                 if self.stage != Stage::Welcome {

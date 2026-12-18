@@ -36,7 +36,7 @@ impl Posta {
                     .items_center()
                     .drag_window()
                     .children(|ui| {
-                        ui.image(&self.art.logo).size(20, 20);
+                        crate::components::logo::draw(ui, 18.0);
                         ui.text(zh::APP).font_semibold();
                         ui.spacer();
                         self.preferences.quick.title_bar(ui, &self.settings);
@@ -85,7 +85,7 @@ impl Posta {
                 .gap(9)
                 .drag_window()
                 .children(|ui| {
-                    ui.image(&self.art.logo).size(26, 26);
+                    crate::components::logo::draw(ui, 26.0);
                     ui.text(zh::APP).font_semibold().text_size(19);
                     ui.spacer();
                     if drawer {
