@@ -2,41 +2,61 @@ use crate::settings::Language;
 use cpui::i18n::Translations;
 use std::sync::{
     Once,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicUsize, Ordering},
 };
 
+/// Every language with its Fluent file, the source language first. The position of a
+/// language is the index of its cached labels.
+const RESOURCES: &[(Language, &str)] = &[
+    (Language::Chinese, include_str!("../locales/zh-CN.ftl")),
+    (Language::English, include_str!("../locales/en.ftl")),
+];
+
+/// The number of installed languages.
+pub const LANGUAGE_COUNT: usize = RESOURCES.len();
+
 fn resources() -> Translations {
-    Translations::new()
-        .add("zh-CN", include_str!("../locales/zh-CN.ftl"))
-        .add("en", include_str!("../locales/en.ftl"))
+    RESOURCES
+        .iter()
+        .fold(Translations::new(), |all, &(language, file)| {
+            all.add(language.tag(), file)
+        })
+}
+
+fn index(language: Language) -> usize {
+    RESOURCES
+        .iter()
+        .position(|&(installed, _)| installed == language)
+        .unwrap_or(0)
 }
 
 static INSTALL: Once = Once::new();
-static ENGLISH: AtomicBool = AtomicBool::new(false);
+/// The index in `RESOURCES` of the language shown.
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
 fn install() {
     INSTALL.call_once(|| {
         resources().install();
-        cpui::i18n::set_language("zh-CN");
+        cpui::i18n::set_language(RESOURCES[0].0.tag());
     });
 }
 
 pub fn init(language: Language) {
     install();
     cpui::i18n::set_language(language.tag());
-    ENGLISH.store(language == Language::English, Ordering::Relaxed);
+    CURRENT.store(index(language), Ordering::Relaxed);
 }
 
 pub fn change(ui: &mut cpui::Ui<'_>, language: Language) {
     ui.set_language(language.tag());
-    ENGLISH.store(language == Language::English, Ordering::Relaxed);
+    CURRENT.store(index(language), Ordering::Relaxed);
 }
 
 pub fn english() -> bool {
     if !INSTALL.is_completed() {
         install();
     }
-    ENGLISH.load(Ordering::Relaxed)
+    RESOURCES[CURRENT.load(Ordering::Relaxed)].0 == Language::English
 }
 
 pub fn message<'a>(id: &'a str) -> cpui::i18n::Message<'a> {
@@ -49,14 +69,43 @@ pub fn message<'a>(id: &'a str) -> cpui::i18n::Message<'a> {
 // without arguments, separately for each installed language.
 macro_rules! label {
     ($id:literal) => {{
-        static VALUES: [std::sync::OnceLock<String>; 2] = [const { std::sync::OnceLock::new() }; 2];
-        VALUES[crate::i18n::english() as usize]
-            .get_or_init(|| cpui::i18n::Message::new($id).to_string())
-            .as_str()
+        static VALUES: [std::sync::OnceLock<String>; crate::i18n::LANGUAGE_COUNT] =
+            [const { std::sync::OnceLock::new() }; crate::i18n::LANGUAGE_COUNT];
+        crate::i18n::cached($id, &VALUES)
     }};
 }
 
 pub(crate) use label;
+
+/// The text of the message `id` without arguments in the language shown, read from `values`
+/// once it is cached for that language.
+pub(crate) fn cached<'a>(id: &str, values: &'a [std::sync::OnceLock<String>]) -> &'a str {
+    if !INSTALL.is_completed() {
+        install();
+    }
+    if let Some(text) = values[CURRENT.load(Ordering::Relaxed)].get() {
+        return text;
+    }
+    loop {
+        // Another thread may switch the language while the text is resolved. Cache it only
+        // when the language shown is still the one it was resolved in, so that the labels of
+        // a language never hold the text of another.
+        let index = shown();
+        let text = cpui::i18n::Message::new(id).to_string();
+        if shown() == index {
+            return values[index].get_or_init(|| text);
+        }
+    }
+}
+
+/// The index in `RESOURCES` of the language CPUI shows.
+fn shown() -> usize {
+    let shown = cpui::i18n::language();
+    RESOURCES
+        .iter()
+        .position(|&(language, _)| shown.as_deref() == Some(language.tag()))
+        .unwrap_or(0)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Notice {
@@ -164,4 +213,109 @@ impl std::fmt::Display for Notice {
 fn ac29_fluent_resources_match() {
     let errors = resources().check();
     assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_message_is_referenced_by_the_interface() {
+        let mut source = String::new();
+        read_sources(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut source,
+        );
+        for &(_, file) in RESOURCES {
+            for id in ids(file) {
+                assert!(
+                    source.contains(&format!("\"{id}\"")),
+                    "{id} is not referenced"
+                );
+            }
+        }
+    }
+
+    fn read_sources(folder: &std::path::Path, source: &mut String) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if path.file_name().is_none_or(|name| name != "tests") {
+                    read_sources(&path, source);
+                }
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                if path.file_name().is_some_and(|name| name == "tests.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let lines: Vec<_> = text.lines().collect();
+                let mut index = 0;
+                while index < lines.len() {
+                    let line = lines[index];
+                    let next = lines.get(index + 1).map_or("", |line| line.trim_start());
+                    if line.trim() == "#[cfg(test)]" && next.contains("mod tests") {
+                        index += 1;
+                        if next.ends_with(';') {
+                            index += 1;
+                            continue;
+                        }
+                        let mut depth = 0i32;
+                        let mut opened = false;
+                        while index < lines.len() {
+                            for ch in lines[index].chars() {
+                                match ch {
+                                    '{' => {
+                                        depth += 1;
+                                        opened = true;
+                                    }
+                                    '}' => depth -= 1,
+                                    _ => {}
+                                }
+                            }
+                            index += 1;
+                            if opened && depth <= 0 {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    source.push_str(line);
+                    source.push('\n');
+                    index += 1;
+                }
+            }
+        }
+    }
+
+    /// The ids of the messages a Fluent file defines.
+    fn ids(file: &str) -> impl Iterator<Item = &str> {
+        file.lines().filter_map(|line| {
+            let (id, _) = line.split_once(" = ")?;
+            let is_id = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+            (!id.is_empty() && id.chars().all(is_id)).then_some(id)
+        })
+    }
+
+    #[test]
+    #[ignore = "AC-29 changes process-wide CPUI language. Run in an isolated test process."]
+    fn ac29_static_labels_are_cached_per_language() {
+        // Twice, so that the second round reads the slots the first round filled.
+        let mut rounds = Vec::new();
+        for language in [
+            Language::English,
+            Language::Chinese,
+            Language::English,
+            Language::Chinese,
+        ] {
+            init(language);
+            let shown =
+                [label!("settings"), label!("yesterday"), label!("continue")].map(str::to_owned);
+            let expected = ["settings", "yesterday", "continue"]
+                .map(|id| cpui::i18n::Message::new(id).to_string());
+            assert_eq!(shown, expected, "{language:?}");
+            rounds.push(shown);
+        }
+        assert_ne!(rounds[0], rounds[1]);
+        init(Language::Chinese);
+    }
 }
