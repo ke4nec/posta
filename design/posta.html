@@ -245,6 +245,18 @@ button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-o
 .hamburger,.back { display:none }
 .sync { margin-left:auto; gap:3px; color:var(--muted) }
 .sync .btn { padding-inline:7px; gap:6px; font-size:12.5px; color:var(--muted) }
+.quickTools { position:relative; gap:2px; flex:none }
+.quickTools .ic { width:32px; height:32px }
+.quickTools [aria-expanded=true] { color:var(--accent); background:var(--tint) }
+.quickMenu { position:absolute; z-index:10; top:calc(100% + 6px); right:0; width:184px; padding:5px; background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow) }
+.quickMenu button { width:100%; min-height:34px; padding:6px 10px; font-size:13px; justify-content:flex-start; gap:9px }
+.quickMenu [aria-checked=true] { color:var(--accent); background:var(--tint); font-weight:600 }
+.quickMenu button>svg:last-child { margin-left:auto }
+.quickMenu button[aria-checked=false]>svg:last-child { visibility:hidden }
+.quickMenu small { padding:5px 10px 6px; font-weight:600 }
+@media(forced-colors:active) {
+  .quickTools :is([aria-expanded=true],[aria-checked=true]) { outline:2px solid Highlight; outline-offset:-2px }
+}
 .work { display:grid; grid-template-columns:var(--list) minmax(0,1fr); overflow:hidden; position:relative; min-height:0 }
 .work.single { display:block }
 .single>.stack { height:100% }
@@ -394,6 +406,7 @@ th { background:color-mix(in srgb,var(--field) 65%,var(--surface)); font-weight:
 mark { background:var(--mark-bg); color:var(--mark-ink); border-radius:2px }
 mark.current { background:var(--match); outline:1px solid var(--orange) }
 .panel { position:absolute; overflow:hidden; z-index:5; right:18px; bottom:16px; width:min(620px,calc(100% - 36px)); max-height:calc(100% - 40px); height:580px; border:1px solid color-mix(in srgb,var(--muted) 16%,var(--line)) }
+.panel:not(.minDraft,.detached) { grid-row:2; max-height:calc(100% - 16px) }
 .panel>header { background:var(--surface); border-bottom:1px solid var(--hairline); padding:10px 14px 10px 16px; gap:6px }
 .panel .content { padding:2px 18px 14px }
 .address { display:flex; align-items:center; gap:8px; min-height:38px; border-bottom:1px solid var(--hairline); flex-wrap:wrap; padding-block:3px }
@@ -407,6 +420,12 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
 .settings aside { padding:16px 12px; border-right:1px solid var(--line); background:var(--side) }
 .settings aside h2 { margin:14px 10px 12px; font-size:18px }
 .settings .navitem { margin:2px 0; min-height:34px }
+.settings .navitem span { white-space:normal; overflow-wrap:anywhere }
+.settings .navitem { padding-block:5px }
+.settings .appearanceGrid { margin:0; padding-block:14px }
+.settings .appearanceGrid label { gap:6px }
+#app:lang(en) .toolbar .btn { padding-inline:7px }
+#app:lang(en) .filters .tab { padding-inline:8px }
 .settings article,.page { padding:26px clamp(20px,4.5cqw,64px); width:100%; max-width:920px; margin-inline:auto }
 .box { padding:4px 18px; margin-top:10px; background:var(--surface); border:1px solid var(--line); border-radius:11px }
 .page { padding:24px 3.2cqw 40px; max-width:1040px; height:100%; overflow:auto }
@@ -472,6 +491,9 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
   .bar { flex-wrap:wrap }
   .mail .line1 { flex-wrap:wrap }
   .top { gap:3px; padding-right:5px }
+  .quickTools .ic { width:30px }
+  #app .settings aside .navitem span { white-space:nowrap }
+  #app .settings aside .btn { flex:none }
   .panel .account { display:none }
   .toast { font-size:12px; padding:8px }
 }
@@ -631,7 +653,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <h3>状态反馈与可访问性</h3>
       <div id="feedbackSamples"></div>
       <p>提示同时给出图标、原因和下一步操作。普通文字的对比度目标为 4.5∶1，大号文字和关键图标为 3∶1。高对比度模式下，选中项增加系统色描边。</p>
-      <p>主题切换保留当前窗体、草稿和阅读位置。在“设置 → 常规与外观”中选择“跟随系统”，即可随 Windows 外观切换。</p>
+      <p>在标题栏右侧或“设置 → 常规与外观”中选择主题和界面语言。两处即时同步，主题可跟随 Windows。切换简体中文与 English 时保留邮件原文、草稿和阅读位置。</p>
     </section>
   </div>
   <div class="between bar"><small>Posta · Windows v1.0　／　需求基线 2026-12-16　／　交互设计稿，数据与系统操作均为模拟</small>
@@ -648,6 +670,7 @@ const paths = {
   back:'M20 12H4m7-7-7 7 7 7',next:'M4 12h16m-7-7 7 7-7 7',
   screen:'M2 4h20v13H2z M12 17v4m-4 0h8',phone:'M6 2h12v20H6z M11 19h2',
   sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+  language:'M2 5h12M8 3v2M12 5c-1 5-4 9-9 12M5 8c1.3 2.7 3.2 5 6 6.8M12 21l5-12 5 12m-8-4h6',
   moon:'M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z',expand:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
   pane:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M9 4v16',menu:'M3 6h18M3 12h18M3 18h18',
   inbox:'M2 13l4-9h12l4 9v6q0 1-1 1H3q-1 0-1-1zM2 13h6l2 3h4l2-3h6',
@@ -869,6 +892,7 @@ const messages=[
   ['邮件投递系统',1,'12-01','退信通知 · 地址不存在','邮件未能投递至 yao@studio.example，请核对地址后重新发送。','postmaster@studio.example']
 ];
 let current='inbox', selected=0, width=0, query='', mode='auto', isReading=false;
+let language='zh-CN';
 let order='time', accountIndex=0, selectedRows=[], savedDraft=null, composeMode='compose', contactIndex=0;
 let navHidden=false, compact=false, zoom=100, undoSeconds=0, lastListTop=0, lastView='inbox';
 const expanded=new Set(['常用文件夹','标签','账户']);
@@ -977,6 +1001,7 @@ function topBar() {
     <div class="search flex">${icon('search')}<input type="search" id="query" aria-label="搜索邮件" placeholder="搜索邮件" value="${searching?escape(query):''}">
     ${searching?ic('x','inbox','清空搜索'):'<kbd>Ctrl K</kbd>'}<i class="sep"></i>${ic('filter','advanced','高级搜索')}</div>
     <div class="sync flex">${button(syncState,'sync',offline?'alert':'cloud','btn '+(offline?'warn':''))+ic('refresh','firstSync','立即同步 · F5')}</div>
+    ${quickTools()}
     <i class="sep"></i><div class="win flex">${ic('minus','tray','最小化到托盘','',16)+ic('max','!focus','最大化','',16)+ic('x',current==='buffer'?'exitBuffer':'exit','关闭 Posta','',17)}</div>
   </header>`;
 }
@@ -1266,9 +1291,13 @@ function settingPanel(id) {
   const prefs=(label,opts,n=0)=>row(label,'',options(opts,n,'aria-label="'+label+'"'));
   const addr=emails[accountIndex];
   const identities=accounts.map((a,i)=>row(a,emails[i]+' · '+(i===2?'POP3':'IMAP'),(id==='pausedAccount'&&i===1?link('恢复同步','accounts'):link('暂停','pause'))+link('编辑','!identity:'+i)+ic('up','!reorder','调整排序')+ic('trash','remove','移除账户'),dot(colors[i]))).join('');
-  const displaySettings=group(choice('主题','跟随系统|明亮|黑暗',themeOptions.indexOf(mode),'id="theme"')+choice('列表密度','舒适 · 3 行|紧凑 · 2 行',Number(compact),'id="density"'));
+  const displaySettings=`<div class="form appearanceGrid">
+    ${preferenceField('theme')}${preferenceField('language')}
+    ${choice('列表密度','舒适 · 3 行|紧凑 · 2 行',Number(compact),'id="density"')}
+    ${choice('正文默认缩放','80%|90%|100%|110%|120%|130%|140%|150%|160%',(zoom-80)/10,'id="zoom"')}
+  </div>`;
   switch(id) {
-    case 'general':return section('外观')+box(displaySettings+row('正文默认缩放','80% – 160%',options('80%|90%|100%|110%|120%|130%|140%|150%|160%',(zoom-80)/10,'id="zoom"')))+section('启动与关闭')+box(prefs('关闭主窗口时','直接退出|最小化到系统托盘')+formRow('登录 Windows 时启动','',false)+formRow('启动后静默驻留托盘','',false))+section('桌面集成')+box(row('默认邮件应用','mailto: 链接和 .eml 文件',outline('设置关联','associations')));
+    case 'general':return section('外观')+box(displaySettings)+section('启动与关闭')+box(prefs('关闭主窗口时','直接退出|最小化到系统托盘')+formRow('登录 Windows 时启动','',false)+formRow('启动后静默驻留托盘','',false))+section('桌面集成')+box(row('默认邮件应用','mailto: 链接和 .eml 文件',outline('设置关联','associations')));
     case 'accounts':case 'pausedAccount':return box(prefs('默认发件账户','工作 · '+emails[1]+'|生活 · '+emails[0]+'|订阅 · '+emails[2]+'|每次选择'))+section('已连接邮箱')+box(identities)+banner(id==='pausedAccount'?'工作账户已暂停同步与发送。仍可阅读和检索本机邮件。':'账户排序同步应用到导航区。');
     case 'identity':return tabs(accountNav)+box(group(field('账户短名',accounts[accountIndex])+colorField(getComputedStyle(app).getPropertyValue(['--life','--work','--digest'][accountIndex]).trim())+field('发件显示名','沐言')+field('邮箱地址',addr))+`<label class="field">纯文本签名<textarea rows="3">沐言&#10;${addr}</textarea></label>`+check('新建邮件时附加',true)+check('回复与转发时附加',true))+box(prefs('同步范围','近 30 天|近 90 天|近 1 年|全部',1)+prefs('不支持即时收取时','每 1 分钟|每 5 分钟|每 15 分钟|每 30 分钟|仅手动',1)+formRow('接收新邮件通知'))+section('账户操作')+link('移除账户','remove','trash');
     case 'servers':return tabs(accountNav)+box(serverForm())+row('发信待配置','更新后重新测试连接。',link('修改凭据','password')+primary('测试连接','test'));
@@ -1333,7 +1362,11 @@ function composer(id) {
 }
 function captureDraft() {
   if(!$('#subject')) return;
-  const draft={from:$('#sender').selectedIndex,title:$('#subject').value,body:$('#body').value,signature:$('#sign').value};
+  const body=$('#body');
+  const draft={
+    from:$('#sender').selectedIndex,title:$('#subject').value,body:body.value,signature:$('#sign').value,
+    selection:[body.selectionStart,body.selectionEnd,body.selectionDirection]
+  };
   for(const input of app.querySelectorAll('[data-address]')) {
     const chip=input.parentElement.querySelector('.pill');
     draft[input.dataset.address]=[chip?.textContent,input.value.trim()].filter(Boolean).join(', ');
@@ -1464,11 +1497,1012 @@ function buildGuide() {
 buildGuide();
 
 const systemDark=matchMedia('(prefers-color-scheme: dark)');
-const themeOptions=['auto','light','dark'];
+const preferences={
+  theme:{label:'主题',action:'切换主题',items:[
+    {value:'auto',label:'跟随系统',icon:'screen'},
+    {value:'light',label:'明亮',icon:'sun'},
+    {value:'dark',label:'黑暗',icon:'moon'}
+  ]},
+  language:{label:'界面语言',action:'切换语言',items:[
+    {value:'zh-CN',label:'简体中文'},
+    {value:'en',label:'English'}
+  ]}
+};
+function preferenceField(key) {
+  const {label,items}=preferences[key];
+  const choices=items.map(item=>`<option value="${item.value}" ${key==='language'?'lang="'+item.value+'"':''}>${item.label}</option>`);
+  return `<label class="field">${label}<select id="${key}">${choices.join('')}</select></label>`;
+}
+function quickTools() {
+  const controls=Object.entries(preferences).map(([key,{label,action,items}])=>{
+    const options=items.map(item=>`<button type="button" role="menuitemradio" tabindex="-1" data-act="!${key}:${item.value}" ${key==='language'?'lang="'+item.value+'"':''}>
+      ${icon(item.icon,16)}<span>${item.label}</span>${icon('check',16)}
+    </button>`).join('');
+    return `<button type="button" class="ic" data-act="!quick:${key}" aria-haspopup="menu" aria-expanded="false" aria-controls="${key}Menu" title="${action}" aria-label="${action}">${icon(key==='theme'?'sun':'language',19)}</button>
+      <div class="quickMenu" id="${key}Menu" role="menu" aria-labelledby="${key}Label" hidden>
+        <small id="${key}Label">${label}</small>${options}
+      </div>`;
+  });
+  return `<div class="quickTools flex">${controls.join('')}</div>`;
+}
+function closeQuickMenu(restoreFocus=false) {
+  const trigger=$('.quickTools [aria-expanded=true]');
+  if(!trigger) return;
+  trigger.setAttribute('aria-expanded','false');
+  trigger.nextElementSibling.hidden=true;
+  if(restoreFocus) trigger.focus({preventScroll:true});
+}
+function toggleQuickMenu(trigger) {
+  const open=trigger.getAttribute('aria-expanded')==='true';
+  closeQuickMenu();
+  if(open) return;
+  trigger.setAttribute('aria-expanded','true');
+  const menu=trigger.nextElementSibling;
+  menu.hidden=false;
+  menu.querySelector('[aria-checked=true]').focus({preventScroll:true});
+}
+function syncPreferences(dark) {
+  for(const [key,value] of [['theme',mode],['language',language]]) {
+    const select=document.getElementById(key);
+    if(select) select.value=value;
+    const menu=document.getElementById(key+'Menu');
+    if(!menu) continue;
+    for(const item of menu.querySelectorAll('button')) {
+      item.setAttribute('aria-checked',String(item.dataset.act==='!'+key+':'+value));
+    }
+    if(key==='theme') menu.previousElementSibling.innerHTML=icon(dark?'moon':'sun',19);
+  }
+}
+function setPreference(key,value) {
+  closeQuickMenu(true);
+  if(key==='theme') mode=value;
+  else {
+    language=value;
+    translateApp();
+  }
+  theme();
+}
+
+// 设计稿的界面文案集中在此。保留账户短名、标签、邮件原文与表单输入。
+const english={
+  // 设置与外观
+  "返回邮箱": "Back to mail",
+  "设置": "Settings",
+  "常规与外观": "General & appearance",
+  "账户管理": "Accounts",
+  "阅读与隐私": "Reading & privacy",
+  "整理与检索": "Organize & search",
+  "邮件提醒": "Reminders",
+  "写信与发送": "Compose & send",
+  "通知": "Notifications",
+  "网络与数据": "Network & data",
+  "保存设置": "Save settings",
+  "外观": "Appearance",
+  "主题": "Theme",
+  "跟随系统": "System default",
+  "明亮": "Light",
+  "黑暗": "Dark",
+  "列表密度": "List density",
+  "舒适 · 3 行": "Comfortable · 3 lines",
+  "紧凑 · 2 行": "Compact · 2 lines",
+  "正文默认缩放": "Default message zoom",
+  "启动与关闭": "Startup and exit",
+  "关闭主窗口时": "When closing the main window",
+  "直接退出": "Quit",
+  "最小化到系统托盘": "Minimize to tray",
+  "登录 Windows 时启动": "Start with Windows",
+  "启动后静默驻留托盘": "Start minimized to tray",
+  "桌面集成": "Desktop integration",
+  "默认邮件应用": "Default email app",
+  "mailto: 链接和 .eml 文件": "mailto: links and .eml files",
+  "设置关联": "Set defaults",
+  // 邮箱与阅读
+  "写邮件": "Compose",
+  "全部收件箱": "All inboxes",
+  "星标": "Starred",
+  "提醒": "Reminders",
+  "草稿": "Drafts",
+  "发件箱": "Outbox",
+  "常用文件夹": "Favorites",
+  "归档": "Archive",
+  "标签": "Tags",
+  "智能文件夹": "Smart folders",
+  "账户": "Accounts",
+  "已同步": "Synced",
+  "全部": "All",
+  "未读": "Unread",
+  "有附件": "With files",
+  "昨天": "Yesterday",
+  "加载更早邮件": "Load older messages",
+  "回复": "Reply",
+  "全部回复": "Reply all",
+  "转发": "Forward",
+  "发给我": "To me",
+  "· 抄送 1 人": "· 1 Cc",
+  "收件人": "To",
+  "抄送": "Cc",
+  "发送时间": "Sent",
+  "1.2 MB · 已缓存": "1.2 MB · Cached",
+  "折叠导航": "Collapse sidebar",
+  "管理常用文件夹": "Manage favorites",
+  "管理标签": "Manage tags",
+  "管理智能文件夹": "Manage smart folders",
+  "管理账户": "Manage accounts",
+  "新建文件夹、标签或智能文件夹": "New folder, tag or smart folder",
+  "展开导航": "Show sidebar",
+  "搜索邮件": "Search mail",
+  "高级搜索": "Advanced search",
+  "立即同步 · F5": "Sync now · F5",
+  "最小化到托盘": "Minimize to tray",
+  "最大化": "Maximize",
+  "关闭 Posta": "Close Posta",
+  "筛选": "Filter",
+  "排序方式": "Sort by",
+  "筛选邮件": "Filter messages",
+  "选择多封邮件": "Select multiple messages",
+  "加星": "Star",
+  "取消星标": "Unstar",
+  "高优先级": "High priority",
+  "提醒已到期": "Reminder due",
+  "低优先级": "Low priority",
+  "返回列表": "Back to list",
+  "删除": "Delete",
+  "整理": "Organize",
+  "更多操作": "More actions",
+  "稍后提醒": "Remind later",
+  "完整信头": "Full headers",
+  "邮件详细信息": "Message details",
+  "下载附件": "Download attachment",
+  "附件选项": "Attachment options",
+  // 写信和搜索
+  "本机草稿": "Local draft",
+  "发件人": "From",
+  "密送": "Bcc",
+  "签名": "Signature",
+  "可拖入附件或粘贴截图": "Drop attachments or paste a screenshot",
+  "发送": "Send",
+  "附件": "Attach",
+  "存草稿": "Save draft",
+  "纯文本": "Plain text",
+  "收起写信": "Minimize composer",
+  "保存并关闭": "Save and close",
+  "发件账户": "Send from",
+  "输入或粘贴邮箱地址": "Type or paste an address",
+  "近期联系人": "Recent contacts",
+  "正文": "Message body",
+  "写下邮件正文…": "Write your message…",
+  "放弃草稿": "Discard draft",
+  "添加邮箱": "Add account",
+  "默认发件账户": "Default sender",
+  "每次选择": "Ask every time",
+  "已连接邮箱": "Connected accounts",
+  "暂停": "Pause",
+  "编辑": "Edit",
+  "账户排序同步应用到导航区。": "Account order also applies to the sidebar.",
+  "调整排序": "Reorder",
+  "移除账户": "Remove account",
+  "搜索范围": "Search in",
+  "全部账户": "All accounts",
+  "当前账户": "Current account",
+  "当前文件夹": "Current folder",
+  "关键词": "Keywords",
+  "收件人 / 抄送": "To / Cc",
+  "正文内容": "Message body",
+  "附件文件名": "Attachment name",
+  "无附件": "No attachments",
+  "不限": "Any",
+  "已读状态": "Read status",
+  "已读": "Read",
+  "已加星": "Starred",
+  "未加星": "Unstarred",
+  "优先级": "Priority",
+  "高": "High",
+  "普通": "Normal",
+  "低": "Low",
+  "已到期": "Due",
+  "未到期": "Upcoming",
+  "已完成": "Completed",
+  "收取日期": "Received",
+  "本月": "This month",
+  "近 7 天": "Last 7 days",
+  "自定义": "Custom",
+  "大小": "Size",
+  "小于 1 MB": "Under 1 MB",
+  "大于 10 MB": "Over 10 MB",
+  "起始日": "From date",
+  "截止日": "To date",
+  "标签匹配": "Match tags",
+  "包含任一": "Match any",
+  "同时包含": "Match all",
+  "包含回收站和垃圾邮件": "Include Trash and Junk",
+  "清空": "Clear",
+  "保存搜索": "Save search",
+  "搜索": "Search",
+  // 阅读工具和附件
+  "关闭": "Close",
+  "往来邮件": "Mail history",
+  "往来附件": "Attachments",
+  "复制地址": "Copy address",
+  "查找正文": "Find in message",
+  "纯文本查看": "View plain text",
+  "查看邮件源码": "View source",
+  "另存为 EML": "Save as EML",
+  "打开本地邮件": "Open local message",
+  "标记为垃圾邮件": "Mark as junk",
+  "永久删除": "Delete permanently",
+  "邮件源码": "Message source",
+  "复制源码": "Copy source",
+  "恢复排版": "Show formatting",
+  "正文内查找": "Find in message",
+  "上一个": "Previous",
+  "下一个": "Next",
+  "关闭查找": "Close find",
+  "已拦截远程图片": "Remote images blocked",
+  "本次加载": "Load once",
+  "回复将发往 reply@other.example，与发件人域名不同。": "Replies go to reply@other.example, outside the sender’s domain.",
+  "查看信头": "View headers",
+  "回复至": "Reply to",
+  "1.2 MB · 仅限另存为": "1.2 MB · Save only",
+  "链接显示的地址与目标不同": "Link text and destination differ",
+  "邮件中显示": "Shown in message",
+  "实际前往": "Destination",
+  "请核对实际域名，确认后将使用默认浏览器打开。": "Check the domain before opening the link in your default browser.",
+  "取消": "Cancel",
+  "仍要打开": "Open anyway",
+  "本地邮件 · 周六的骑行路线.eml · 只读": "Local message · 周六的骑行路线.eml · Read-only",
+  "打开其他邮件": "Open another",
+  "拖入 .eml 邮件文件": "Drop an .eml file here",
+  "或从本机选择文件。原信将以只读方式打开。": "Or select a local file to open it as read-only.",
+  "选择文件": "Choose file",
+  "下载 · 1.4 MB": "Download · 1.4 MB",
+  "打开": "Open",
+  "另存为原始 EML": "Save original EML",
+  "文件名": "File name",
+  "保存至": "Save to",
+  "文档": "Documents",
+  "下载": "Downloads",
+  "桌面": "Desktop",
+  "包含原始邮件头、正文及全部附件。": "Includes the original headers, message and attachments.",
+  "保存": "Save",
+  "完成进度": "Progress",
+  "取消加载": "Stop loading",
+  "查看纯文本": "View plain text",
+  "附件下载": "Download attachments",
+  "网络中断 · 324 KB": "Connection lost · 324 KB",
+  "重试": "Retry",
+  "全部另存为": "Save all as",
+  "此附件只能另存为": "This attachment can only be saved",
+  "应用程序 · 1.2 MB": "Application · 1.2 MB",
+  "文件名中含有改变文字方向的字符，已移除。可执行文件可能损害计算机，请先核实发件人。": "Text direction controls were removed from the file name. Check the sender before running this file.",
+  "安全文件名": "Safe file name",
+  "另存为": "Save as",
+  "附件另存为": "Save attachment as",
+  "保存位置": "Location",
+  "已存在同名文件，新副本会自动编号。": "A file with this name exists. A number will be added to the new copy.",
+  "保存后保留 Windows 网络来源标记。": "Saved files keep their Windows internet zone information.",
+  // 列表与账户向导
+  "时间倒序": "Newest first",
+  "星标优先": "Starred first",
+  "优先级从高到低": "Highest priority first",
+  "按优先级、标签等筛选": "Filter by priority, tags and more",
+  "已到达列表末尾": "End of list",
+  "当前筛选范围内还有未读邮件。要从第一封未读继续吗？": "This view still has unread messages. Continue from the first one?",
+  "从头继续": "Start over",
+  "有 3 封新邮件": "3 new messages",
+  "暂无邮件": "No mail yet",
+  "最新邮件会显示在这里": "New messages will appear here",
+  "立即同步": "Sync now",
+  "选择一封邮件": "Select a message",
+  "使用方向键浏览，按 Enter 打开正文。": "Use the arrow keys to browse and press Enter to read.",
+  "关闭导航": "Close sidebar",
+  "选择你的邮箱服务商，或直接输入邮箱地址。": "Choose a provider or enter your email address.",
+  "邮箱地址": "Email address",
+  "QQ 邮箱": "QQ Mail",
+  "网易 163": "NetEase 163",
+  "网易 126": "NetEase 126",
+  "网易 yeah": "NetEase Yeah",
+  "阿里邮箱": "Aliyun Mail",
+  "企": "T",
+  "腾讯企业邮": "Tencent Business",
+  "继续": "Continue",
+  "连接QQ 邮箱": "Connect QQ Mail",
+  "账户短名": "Account label",
+  "授权码或应用专用密码": "App password or authorization code",
+  "请先在邮箱网页端开启 IMAP 和 SMTP 服务，再生成授权码或应用专用密码。": "Enable IMAP and SMTP in webmail, then generate an app password or authorization code.",
+  "使用服务商推荐的加密配置": "Use the provider’s recommended encryption",
+  "手动配置": "Manual setup",
+  "保存后由 Windows 凭据管理器保管。": "Saved credentials are stored in Windows Credential Manager.",
+  "上一步": "Back",
+  "测试连接": "Test connection",
+  "请输入服务商生成的授权码": "Enter the code from your provider",
+  "收信协议": "Incoming protocol",
+  "收信 · IMAP": "Incoming · IMAP",
+  "服务器": "Server",
+  "端口": "Port",
+  "加密方式": "Encryption",
+  "隐式 TLS": "Implicit TLS",
+  "强制 STARTTLS · 143": "Require STARTTLS · 143",
+  "登录用户名": "Username",
+  "发信 · SMTP": "Outgoing · SMTP",
+  "强制 STARTTLS · 587": "Require STARTTLS · 587",
+  "收信密码或授权码": "Incoming password or code",
+  "发信密码或授权码": "Outgoing password or code",
+  "已保存凭据": "Saved credentials",
+  "同收信账户": "Same as incoming",
+  "正在测试连接": "Testing connections",
+  "加密连接与认证通过": "Secure connection and sign-in verified",
+  "已连接": "Connected",
+  "正在验证发信身份…": "Checking SMTP credentials…",
+  "仅验证连接与认证，不发送邮件。": "Tests the connection and sign-in without sending mail.",
+  "取消测试": "Cancel test",
+  "查看测试结果": "View results",
+  "邮箱已就绪": "Your mailbox is ready",
+  "身份验证与能力探测通过": "Sign-in and capabilities verified",
+  "同步范围": "Sync range",
+  "近 30 天": "Last 30 days",
+  "近 90 天": "Last 90 days",
+  "近 1 年": "Last year",
+  "自动收取": "Check for mail",
+  "即时（IDLE）": "Instant (IDLE)",
+  "每 5 分钟": "Every 5 minutes",
+  "仅手动": "Manually",
+  "设为默认发件账户": "Set as default sender",
+  "返回修改": "Back to edit",
+  "保存并同步": "Save and sync",
+  "收信已连接": "Incoming mail connected",
+  "认证失败，请检查授权码。": "Sign-in failed. Check the app password.",
+  "发信待配置": "Sending needs setup",
+  "脱敏技术详情": "Redacted details",
+  "可以先收取邮件，稍后从账户设置补全发信配置。": "Start receiving mail now and finish SMTP setup in Accounts later.",
+  "修改配置": "Edit settings",
+  "仅保存收信": "Save incoming only",
+  "收信连接失败": "Incoming connection failed",
+  "IMAP · 认证未通过": "IMAP · Sign-in failed",
+  "请核对用户名、授权码，并确认已开启 IMAP 服务。": "Check your username and app password, and make sure IMAP is enabled.",
+  "失败": "Failed",
+  "检查代理设置": "Check proxy settings",
+  "重新测试": "Test again",
+  "无法建立安全连接": "Unable to connect securely",
+  "生活 · smtp.home.example 的证书与主机名不匹配，已在发信认证前停止连接。": "生活 · Certificate mismatch for smtp.home.example. Stopped before SMTP sign-in.",
+  "修改服务器": "Edit server",
+  "此邮箱要求 OAuth 2.0": "This account requires OAuth 2.0",
+  "当前版本暂不支持 OAuth 2.0 登录，计划在后续版本提供。": "OAuth 2.0 sign-in is planned for a future version.",
+  "如果服务商提供应用专用密码或授权码，可使用它继续配置。": "If your provider supports app passwords, use one to continue.",
+  "更换邮箱": "Switch account",
+  "使用应用专用密码": "Use app password",
+  "首次收取 POP3 邮件": "First POP3 download",
+  "服务器待取": "On server",
+  "含附件，预计占用 1.8 GB": "About 1.8 GB including attachments",
+  "1,286 封": "1,286 messages",
+  "保留服务器副本": "Keep copies on server",
+  "POP3 将完整下载邮件。已读、整理和删除仅在本机生效。": "POP3 downloads full messages. Read status, filing and deletion apply only on this device.",
+  "改用 IMAP": "Switch to IMAP",
+  "开始收取": "Start download",
+  "无法自动增量收取": "Incremental downloads unavailable",
+  "该 POP3 服务器缺少 UIDL，无法可靠区分已下载的邮件。": "This POP3 server lacks UIDL. Posta cannot reliably identify messages already downloaded.",
+  "凭据库不可用": "Credential storage unavailable",
+  "Windows 凭据管理器暂时不可用。凭据仅在本次运行期间保存在内存中，下次启动需要重新输入。": "Windows Credential Manager is unavailable. Credentials will be kept in memory for this session. Enter them again next time.",
+  "仅本次使用": "This session only",
+  // 同步、文件夹和整理
+  "同步中 42%": "Syncing 42%",
+  "近 90 天 · 已同步 42%": "Last 90 days · 42% synced",
+  "详情": "Details",
+  "收件箱": "Inbox",
+  "已发送": "Sent",
+  "垃圾邮件": "Junk",
+  "回收站": "Trash",
+  "Drafts · 只读": "Drafts · Read-only",
+  "管理文件夹": "Manage folders",
+  "文件夹操作": "Folder actions",
+  "我": "Me",
+  "发给陈晨": "To 陈晨",
+  "清空垃圾邮件": "Empty Junk",
+  "垃圾邮件 · 已强制拦截远程内容": "Junk · Remote content blocked",
+  "非垃圾邮件": "Not junk",
+  "清空回收站": "Empty Trash",
+  "回收站 · 这封邮件的提醒已暂停": "Trash · Reminder paused",
+  "恢复": "Restore",
+  "服务器 Drafts · 只读浏览": "Server drafts · Read-only",
+  "新建文件夹": "New folder",
+  "新建标签": "New tag",
+  "新建分组": "New group",
+  "新建智能文件夹": "New smart folder",
+  "固定到常用": "Add to favorites",
+  "重命名": "Rename",
+  "删除文件夹": "Delete folder",
+  "系统文件夹": "System folder",
+  "指定映射": "Map folder",
+  "重命名系统文件夹": "Rename system folder",
+  "所属账户": "Account",
+  "文件夹名称": "Folder name",
+  "重命名文件夹": "Rename folder",
+  "删除“项目资料”？": "Delete “项目资料”?",
+  "生活账户的这个文件夹含 16 封邮件。删除将同步到服务器，并移除常用入口。": "This folder in 生活 contains 16 messages. Deleting it also removes it from the server and Favorites.",
+  "取消固定": "Unpin",
+  "取消固定只移除快捷入口，原文件夹仍在账户中。": "Only the shortcut will be removed. The folder stays in your account.",
+  "完成": "Done",
+  "下移": "Move down",
+  "上移": "Move up",
+  "标记为未读": "Mark unread",
+  "移动到": "Move to",
+  "移至回收站": "Move to trash",
+  "整理邮件": "Organize mail",
+  "处理优先级": "Priority",
+  "保留当前位置": "Keep in current folder",
+  "应用": "Apply",
+  "仅显示原账户内可用的文件夹。": "Only folders in the original account are available.",
+  "移动": "Move",
+  "服务器只支持复制": "This server only supports copying",
+  "此账户无法精确移除原件。标签、优先级和提醒会留在原邮件上。": "Posta cannot safely remove just the original. Tags, priority and reminders stay with it.",
+  "仅复制，保留原件": "Copy and keep original",
+  "全选": "Select all",
+  "取消多选": "Cancel selection",
+  "标为已读": "Mark read",
+  "标为未读": "Mark unread",
+  "添加或移除标签": "Add or remove tags",
+  "移动到文件夹": "Move to folder",
+  "所选邮件来自多个账户。移动到自定义文件夹时，请只选择一个账户。": "To move messages to a custom folder, select messages from one account.",
+  "选择邮件": "Select message",
+  "批量操作结果": "Bulk action results",
+  "移动成功 2 封 · 仅复制 1 封": "2 moved · 1 copied",
+  "成功 1 封 · 失败 2 封": "1 succeeded · 2 failed",
+  "核对冲突": "Review conflicts",
+  "已复制，原件待处理。继续时将仅处理源邮件。": "Copied. Continuing will only remove the original.",
+  "已移到回收站 · 8 秒": "Moved to Trash · 8 s",
+  "撤销": "Undo",
+  "关闭提示": "Dismiss",
+  "永久删除这封邮件？": "Permanently delete this message?",
+  "1 封": "1 message",
+  "相关标签关联和提醒将被清除，操作无法撤销。": "This also removes tag assignments and reminders. This cannot be undone.",
+  "清空回收站？": "Empty Trash?",
+  "只清除当前确认的邮件，保留之后收到的新信。": "Only the confirmed messages will be removed. New arrivals will stay.",
+  "26 封": "26 messages",
+  "无法永久删除": "Cannot permanently delete",
+  "服务器缺少精确清除能力。请在服务商网页端管理原件。": "The server cannot remove only the selected messages. Manage them in webmail.",
+  "返回": "Back",
+  "先指定回收站": "Choose Trash first",
+  "工作账户未识别到回收站。请先选择服务器上的对应文件夹。": "No Trash folder found for 工作. Choose its matching server folder.",
+  "指定文件夹": "Choose folder",
+  // 标签和提醒
+  "标签与分组": "Tags and groups",
+  "18 封": "18 messages",
+  "12 封": "12 messages",
+  "未分组": "Ungrouped",
+  "8 封": "8 messages",
+  "3 封": "3 messages",
+  "财务分组": "财务 group",
+  "删除分组后，标签会移到未分组。": "Tags in this group will move to Ungrouped.",
+  "删除分组": "Delete group",
+  "删除标签": "Delete tag",
+  "标签名称": "Tag name",
+  "识别色": "Color",
+  "所属分组": "Group",
+  "排列位置": "Position",
+  "分组首位": "First in group",
+  "分组末尾": "Last in group",
+  "标签改名与移组": "Rename or move tag",
+  "标签分组": "Tag group",
+  "分组名称": "Group name",
+  "可将同类标签放入同一个分组。": "Group related tags together.",
+  "标签重名": "Duplicate tag",
+  "财务组内已有同名标签，请修改名称。": "A tag in 财务 already has this name. Choose another.",
+  "批量整理标签": "Edit tags in bulk",
+  "发票 · 全部选中": "发票 · All selected",
+  "待报销 · 部分选中": "待报销 · Some selected",
+  "移除所选标签": "Remove selected tags",
+  "添加所选标签": "Add selected tags",
+  "删除“待报销”？": "Delete “待报销”?",
+  "将解除 12 封邮件的标签关联，保留原件和其他标签。智能文件夹“本月待报销”需要重新指定条件。": "This removes the tag from 12 messages. Other tags and messages stay. Update the smart folder “本月待报销”.",
+  "删除“财务”分组？": "Delete group “财务”?",
+  "“发票”和“待报销”将移到未分组，邮件与标签关联都会保留。": "发票 and 待报销 will move to Ungrouped. Messages keep their tags.",
+  "已到期 · 09:00": "Due · 09:00",
+  "今日稍后 · 15:00": "Later today · 15:00",
+  "以后 · 周五 18:30": "Later · Fri 18:30",
+  "已完成 · 昨天": "Completed · Yesterday",
+  "延期": "Snooze",
+  "1 小时后": "In 1 hour",
+  "明天 09:00": "Tomorrow at 09:00",
+  "本地日期": "Local date",
+  "触发时间": "Time",
+  "上海 · UTC+8　仅在这台电脑提醒。": "Shanghai · UTC+8　On this device only.",
+  "彻底退出后，错过的提醒将在下次启动时补发。": "Missed reminders appear the next time you start Posta.",
+  "关闭主窗口时最小化到托盘": "Minimize to tray on close",
+  "设置提醒": "Set reminder",
+  "今天 09:00 已到期 · 待报销": "Due today at 09:00 · 待报销",
+  "调整提醒": "Edit reminder",
+  "取消提醒": "Cancel reminder",
+  "确认延期": "Snooze",
+  "周五 18:30": "Fri 18:30",
+  "提醒已完成": "Reminder completed",
+  "今天 10:45 完成": "Completed today at 10:45",
+  "重新设置时间": "Reschedule",
+  "返回提醒": "Back to reminders",
+  "原邮件待定位": "Locate the original message",
+  "原文件夹已变化，请核对生活账户中的候选邮件。": "The original folder changed. Check these messages in 生活.",
+  "林夏 · 12月16日 10:42 · 归档": "林夏 · Dec 16, 10:42 · Archive",
+  "指定此封": "Use this message",
+  "解除关联": "Unlink",
+  "重新指定": "Relink",
+  "提醒已暂停 · 恢复原信后继续提醒": "Reminder paused · Restore the message to resume",
+  "本月 ×": "This month ×",
+  "有附件 ×": "Attachments ×",
+  "全部账户 · 本机索引近 90 天 · 100%": "All accounts · Last 90 days indexed · 100%",
+  "清空搜索": "Clear search",
+  "已搜索内容无匹配": "No matches",
+  "试试减少筛选条件": "Try fewer filters",
+  "清空筛选": "Clear filters",
+  "全部账户 · 本机索引近 90 天 · 63%": "All accounts · Last 90 days indexed · 63%",
+  "还有 38 封正文未下载": "38 messages still need downloading",
+  "补同步": "Sync missing mail",
+  "保存为智能文件夹": "Save as smart folder",
+  "名称": "Name",
+  "全部账户 · 本月": "All accounts · This month",
+  "有附件 · 同时包含发票、待报销 · 时间倒序": "Attachments · Both 发票 and 待报销 · Newest first",
+  "相对日期按打开当天计算。": "Relative dates are based on the day you open this folder.",
+  "编辑条件": "Edit filters",
+  "编辑智能文件夹": "Edit smart folder",
+  "排序": "Sort",
+  "本月待报销 · 条件已失效": "本月待报销 · Invalid filter",
+  "引用的标签“待报销”已删除。重新指定标签或账户范围后可继续搜索。": "The tag “待报销” was deleted. Update the tag or account scope to continue.",
+  "修复条件": "Fix filters",
+  "删除“本月待报销”？": "Delete “本月待报销”?",
+  "仅移除已保存的搜索条件，原邮件继续保留。": "Removes only the saved filters. The messages stay.",
+  "批量另存": "Save selected",
+  "附件名": "File name",
+  "类型": "Type",
+  "图片": "Images",
+  "时间": "Time",
+  "周六的骑行路线 · 10:42 · 1.2 MB · 已缓存": "周六的骑行路线 · 10:42 · 1.2 MB · Cached",
+  "定位原信": "Show original",
+  "湖边公园的秋天 · 12-11 · 2.3 MB · 待下载": "湖边公园的秋天 · 12-11 · 2.3 MB · Not downloaded",
+  "湖畔日落 · 12-02 · 2.3 MB · 待下载": "湖畔日落 · 12-02 · 2.3 MB · Not downloaded",
+  "选择附件": "Select attachment",
+  "已缓存 · 1.2 MB": "Cached · 1.2 MB",
+  "正文附件尚未下载": "Attachments not downloaded",
+  "联网后重试": "Retry when online",
+  "保存到": "Save to",
+  "保存已缓存项": "Save cached items",
+  // 写信与发件箱
+  "选择发件账户": "Choose sender",
+  "当前未指定默认发件账户。": "No default sender selected.",
+  "使用": "Use",
+  "引用原信 · 林夏": "Quoted message · 林夏",
+  "移除地址": "Remove address",
+  "共 1.2 MB · 已保留副本": "1.2 MB total · Copy saved",
+  "移除附件": "Remove attachment",
+  "从邮件链接填入，请核对收件人和内容后发送。": "Filled from a mail link. Check recipients and content before sending.",
+  "添加": "Add",
+  "请修正标红的收件地址。": "Correct the addresses marked in red.",
+  "附件 21 MB，预计传输 27.9 MB，超过服务器 25 MB 限制。": "21 MB attachment, estimated transfer 27.9 MB. The server limit is 25 MB.",
+  "替换已编辑的签名？": "Replace your edited signature?",
+  "切换至工作账户": "Switch to 工作",
+  "已编辑的正文将保留。签名可保留当前内容或使用新账户签名。": "Your message will stay. Keep this signature or use the new account’s signature.",
+  "保留签名": "Keep signature",
+  "替换签名": "Replace signature",
+  "确认跨账户回复": "Reply from a different account?",
+  "原信所属账户": "Original account",
+  "即将使用的发件地址": "Sending address",
+  "回复将使用新账户的签名、发信服务器和已发送文件夹。": "This reply will use the new account’s signature, SMTP server and Sent folder.",
+  "确认发送": "Confirm send",
+  "此账户已暂停，请恢复账户或选择其他发件人。": "This account is paused. Resume it or choose another sender.",
+  "修复账户": "Fix account",
+  "邮件还没有主题": "No subject",
+  "添加主题便于对方查找这封邮件。": "A subject helps recipients find your message.",
+  "仍然发送": "Send anyway",
+  "继续编辑": "Keep editing",
+  "本机草稿 · 2": "Local drafts · 2",
+  "陈晨 · 刚刚保存": "陈晨 · Just saved",
+  "林夏 · 今天 10:38": "林夏 · Today at 10:38",
+  "输入停顿 2 秒后自动保存在本机。": "Drafts are saved locally after 2 seconds of inactivity.",
+  "草稿保存失败。编辑内容已保留。": "Could not save draft. Your edits are still here.",
+  "另存本地": "Save locally",
+  "放弃这封草稿？": "Discard this draft?",
+  "正文和草稿中的附件副本将从本机移除。": "The draft and its attachment copies will be removed from this device.",
+  "同步状态": "Sync status",
+  "待处理 · 3 个任务": "Pending · 3 tasks",
+  "已提交 1 · 待重试 1 · 等待修正 1": "1 submitted · 1 retry pending · 1 needs correction",
+  "查看结果": "View results",
+  "提交响应丢失 · 1 个地址待确认": "Response lost · 1 address needs review",
+  "核对": "Review",
+  "排队中 · 附件副本 1.2 MB": "Queued · 1.2 MB attachment copy",
+  "查看": "View",
+  "将在 5 秒后发送": "Sending in 5 seconds",
+  "撤销发送": "Undo send",
+  "退出": "Quit",
+  "离线": "Offline",
+  "全部任务": "All tasks",
+  "当前离线 · 联网后使用订阅账户发送": "Offline · Will send from 订阅 when online",
+  "1.2 MB · 本机副本": "1.2 MB · Local copy",
+  "尚未提交": "Not submitted",
+  "退回编辑": "Return to editor",
+  "取消发送": "Cancel send",
+  "正在提交正文 · 768 KB / 1.2 MB": "Sending message · 768 KB / 1.2 MB",
+  "已接受收件地址，等待最终响应。": "Addresses accepted. Waiting for final response.",
+  "仅重试失败地址": "Retry failed addresses",
+  "250 · 已提交": "250 · Submitted",
+  "已提交": "Submitted",
+  "451 · 临时拒绝 · 30 秒后第 2/3 次重试": "451 · Temporary rejection · Retry 2/3 in 30 s",
+  "待重试": "Retry pending",
+  "550 · 地址不存在": "550 · Address not found",
+  "修正地址": "Correct address",
+  "未提交的地址": "Unsent addresses",
+  "仅处理结果明确的地址。": "Only addresses with known results will be processed.",
+  "生活 · 最终响应丢失": "生活 · Final response lost",
+  "邮件可能已经提交。请先核对收件情况，此地址已暂停自动重试。": "This message may have been submitted. Check delivery before retrying. Automatic retries are paused.",
+  "发送结果待确认": "Delivery needs review",
+  "选择重发": "Select for resend",
+  "确认已发": "Mark as sent",
+  "此地址可能收到重复邮件": "This recipient may get a duplicate",
+  "上次发送的最终结果未知。确认再次向此地址提交吗？": "The last attempt has an unknown result. Send to this address again?",
+  "确认重发": "Confirm resend",
+  "修正收件地址": "Correct recipient",
+  "地址": "Address",
+  "仅重试修正后的收件地址。": "Only the corrected address will be retried.",
+  "保存并重试": "Save and retry",
+  "邮件已提交，已发送副本保存失败。重试仅补存副本。": "Submitted, but the sent copy could not be saved. Retry saves only the copy.",
+  "重试保存": "Retry saving",
+  "取消未提交的发送任务？": "Cancel unsent tasks?",
+  "仅取消结果明确且尚未提交的地址。已提交和待确认的记录将保留。": "Only confirmed unsent addresses will be canceled. Submitted and unconfirmed records stay.",
+  "已恢复 3 个任务。1 个地址需要核对，其他待发邮件将继续。": "3 tasks restored. Check 1 address. Other pending messages will resume.",
+  "10:45 同步成功 · 即时收信": "10:45 Synced · Push enabled",
+  "10:42 · 正在补齐近 90 天索引": "10:42 · Indexing the last 90 days",
+  "上次成功 09:15 · 连接超时": "Last sync 09:15 · Timed out",
+  "2 条离线操作需要核对。": "2 offline actions need review.",
+  "处理冲突": "Resolve conflicts",
+  "暂停同步": "Pause sync",
+  "全部同步": "Sync all",
+  "当前离线 · 使用已缓存的内容，整理操作待同步。": "Offline · Using cached mail. Changes will sync when online.",
+  "重新连接": "Reconnect",
+  "联网后下载": "Download when online",
+  "暂时无法连接": "Cannot connect",
+  "订阅 · 连接超时，30 秒后自动重试。": "订阅 · Timed out. Retrying in 30 seconds.",
+  "最后成功同步于 09:15": "Last sync at 09:15",
+  "仍可查找已缓存邮件和编写草稿。": "You can still search cached mail and write drafts.",
+  "代理设置": "Proxy settings",
+  "立即重试": "Retry now",
+  "认证失效": "Sign-in expired",
+  "工作账户认证失效，其他账户同步正常。": "Sign-in expired for 工作. Other accounts are syncing normally.",
+  "更新授权码": "Update app password",
+  "更新密码或授权码": "Update password or app password",
+  "新授权码": "New app password",
+  "更新范围": "Update for",
+  "收信与发信": "Incoming and outgoing mail",
+  "仅收信": "Incoming only",
+  "仅发信": "Outgoing only",
+  "验证通过后自动恢复该账户的同步。": "Sync resumes after verification.",
+  "验证并更新": "Verify and update",
+  "同步冲突": "Sync conflicts",
+  "已完成的操作将保留，仅处理下列两封。": "Completed actions are saved. Only the two items below need attention.",
+  "生活 · 离线加星时原信已被移动。": "生活 · The message moved while you starred it offline.",
+  "忽略": "Ignore",
+  "工作 · 已复制，原件待处理。": "工作 · Copied. Original still pending.",
+  "仅重做移除": "Retry removal only",
+  "核对原邮件": "Review original",
+  "林夏 · 2026-12-16 10:42 · 生活": "林夏 · Dec 16, 2026 10:42 · 生活",
+  "原位置": "Original location",
+  "服务器位置": "Server location",
+  "归档 · 已确认原件": "Archive · Original confirmed",
+  "在新位置重新加星": "Star in new location",
+  "重做": "Retry action",
+  "正在重建文件夹映射": "Rebuilding folder mapping",
+  "工作账户的收件箱 UIDVALIDITY 已变化。无法确认目标的离线操作已暂停。": "Inbox UIDVALIDITY changed for 工作. Offline actions with uncertain targets are paused.",
+  "核对操作": "Review actions",
+  "剩余 163 MB，正文和附件自动下载已暂停。": "163 MB left. Automatic message and attachment downloads paused.",
+  "清理缓存": "Clear cache",
+  // 账户设置
+  "账户身份与签名": "Account identity & signature",
+  "身份与签名": "Identity & signature",
+  "文件夹映射": "Folder mapping",
+  "发件显示名": "Display name",
+  "纯文本签名": "Plain text signature",
+  "新建邮件时附加": "Add to new messages",
+  "回复与转发时附加": "Add to replies and forwards",
+  "不支持即时收取时": "When push is unavailable",
+  "每 1 分钟": "Every minute",
+  "每 15 分钟": "Every 15 minutes",
+  "每 30 分钟": "Every 30 minutes",
+  "接收新邮件通知": "Notify me of new mail",
+  "账户操作": "Account actions",
+  "收发服务器": "Mail servers",
+  "更新后重新测试连接。": "Test the connection again after editing.",
+  "修改凭据": "Change credentials",
+  "特殊文件夹映射": "Special folders",
+  "自动识别 · Sent": "Detected · Sent",
+  "自动识别 · Archive": "Detected · Archive",
+  "自动识别 · Junk": "Detected · Junk",
+  "自动识别 · Trash": "Detected · Trash",
+  "优先读取服务器的特殊用途标记，再匹配标准文件夹名。": "Server roles take precedence over standard folder names.",
+  "暂停工作账户？": "Pause 工作?",
+  "暂停收信和待发队列，保留本机阅读、搜索和提醒。": "Pauses incoming and outgoing mail. Local reading, search and reminders stay available.",
+  "暂停账户": "Pause account",
+  "已暂停账户": "Paused account",
+  "恢复同步": "Resume sync",
+  "工作账户已暂停同步与发送。仍可阅读和检索本机邮件。": "工作 is paused. Local mail is still available for reading and search.",
+  // 偏好设置
+  "自动标为已读": "Mark as read",
+  "立即": "Immediately",
+  "完整显示 2 秒后": "After 2 seconds",
+  "邮件查看模式": "Message view",
+  "HTML 优先": "Prefer HTML",
+  "纯文本优先": "Prefer plain text",
+  "拦截远程内容": "Block remote content",
+  "可在阅读时单次放行图片。垃圾邮件始终拦截。": "Allow images once while reading. Always block in Junk.",
+  "已读回执": "Read receipts",
+  "忽略对方的自动回执请求。": "Ignore automatic read receipt requests.",
+  "本地隐私": "Local privacy",
+  "凭据保管": "Credentials",
+  "由当前用户的 Windows 凭据管理器保存。": "Stored in Windows Credential Manager for this user.",
+  "邮件与索引": "Messages and index",
+  "依赖 Windows 用户隔离与系统磁盘加密。": "Protected by Windows user isolation and disk encryption.",
+  "本地诊断日志": "Local diagnostics",
+  "默认关闭使用统计与遥测。": "Usage statistics and telemetry are off by default.",
+  "导出诊断包": "Export diagnostics",
+  "默认处理优先级": "Default priority",
+  "当前视图排序": "Sort current view",
+  "4 个标签 · 1 个分组": "4 tags · 1 group",
+  "管理": "Manage",
+  "固定并调整顺序": "Pin and reorder",
+  "全文索引": "Full text index",
+  "近 90 天 · 已完成": "Last 90 days · Complete",
+  "重建索引": "Rebuild index",
+  "邮件提醒设置": "Reminder settings",
+  "提醒到期时通知": "Notify when due",
+  "沿用账户预览偏好和 Windows 勿扰设置。": "Uses account preview preferences and Windows Do Not Disturb.",
+  "错过的提醒": "Missed reminders",
+  "下次启动或唤醒时补发一次。": "Shown once on startup or wake.",
+  "关闭时最小化到托盘": "Minimize to tray on close",
+  "彻底退出后将暂停提醒。": "Reminders pause when you quit.",
+  "应用内到期列表和角标始终更新。": "The reminder list and badges always update in Posta.",
+  "查看提醒": "View reminders",
+  "自动保存": "Autosave",
+  "停顿 2 秒、切换视图或收起写信面板时保存。": "Save after 2 seconds of inactivity, switching views or minimizing the composer.",
+  "发送前撤销": "Undo send",
+  "启用发送前撤销缓冲": "Enable undo send",
+  "倒计时结束后才会提交邮件。": "Messages are sent when the countdown ends.",
+  "缓冲秒数": "Delay in seconds",
+  "1 – 60 秒，整数": "Whole number from 1 to 60",
+  "秒": "seconds",
+  "发件身份": "Sender identity",
+  "默认账户及签名": "Default account and signature",
+  "按发件账户附加纯文本签名。": "Use the sending account’s plain text signature.",
+  "管理身份": "Manage identity",
+  "自定义撤销秒数": "Custom send delay",
+  "系统通知": "System notifications",
+  "Windows 系统通知": "Windows notifications",
+  "遵循专注助手和勿扰设置。": "Follows Focus Assist and Do Not Disturb.",
+  "到期提醒通知": "Due reminders",
+  "按账户设置": "Per-account settings",
+  "仅账户与数量": "Account and count",
+  "发件人与主题": "Sender and subject",
+  "5 秒内的新信合并提醒。首次导入和历史补同步保持静默。": "Combine new mail within 5 seconds. Initial and historical syncs are silent.",
+  "生活新信": "New mail in 生活",
+  "工作新信": "New mail in 工作",
+  "订阅新信": "New mail in 订阅",
+  "网络代理": "Proxy",
+  "连接方式": "Connection",
+  "跟随 Windows": "Use Windows settings",
+  "直连": "Direct",
+  "HTTP 代理": "HTTP proxy",
+  "SOCKS5 代理": "SOCKS5 proxy",
+  "本机数据": "Local data",
+  "邮件与缓存": "Mail and cache",
+  "查看空间": "View storage",
+  "全文检索索引": "Full text search index",
+  "最近更新于 10:45": "Updated at 10:45",
+  "重建": "Rebuild",
+  "脱敏诊断包": "Redacted diagnostics",
+  "错误类别、协议阶段和状态码": "Error category, protocol stage and status code",
+  "导出": "Export",
+  "协议与文件关联": "Protocols and file types",
+  "默认应用": "Default apps",
+  "手动代理": "Manual proxy",
+  // 存储与清理
+  "存储明细": "Storage details",
+  "已用空间 · 3.8 GB": "Used · 3.8 GB",
+  "数据分类": "Data types",
+  "可重建 · 1.4 GB": "Rebuildable · 1.4 GB",
+  "IMAP 正文、附件缓存、索引与日志": "IMAP messages, cached attachments, index and logs",
+  "本机独有 · 2.4 GB": "Local only · 2.4 GB",
+  "POP3 邮件、草稿、队列附件、仅本机已发送和整理数据": "POP3 mail, drafts, queued attachments, local sent mail and filing data",
+  "导出本地邮件": "Export local mail",
+  "清理可重建缓存": "Clear rebuildable cache",
+  "IMAP 正文 · 540 MB": "IMAP messages · 540 MB",
+  "IMAP 附件 · 760 MB": "IMAP attachments · 760 MB",
+  "诊断日志 · 100 MB": "Diagnostic logs · 100 MB",
+  "保留 POP3、本机草稿、已发送、队列副本、整理记录与另存的文件。": "Keeps POP3 mail, local drafts, sent and queued copies, filing data and saved files.",
+  "清理所选缓存": "Clear selected cache",
+  "重新建立全文索引？": "Rebuild the search index?",
+  "重建期间，搜索只覆盖已完成索引的邮件。星标、标签、优先级与提醒将保留。": "Search will cover indexed messages only while rebuilding. Stars, tags, priorities and reminders stay.",
+  "开始重建": "Start rebuilding",
+  "导出脱敏诊断包": "Export redacted diagnostics",
+  "协议阶段、错误类型、匿名账户编号与状态码": "Protocol stage, error type, anonymous account ID and status code",
+  "自动排除凭据、明文地址、邮件主题、正文和附件。": "Excludes credentials, addresses, subjects, bodies and attachments.",
+  "导出位置": "Export to",
+  "移除订阅账户前": "Before removing 订阅",
+  "本机独有": "Local only",
+  "POP3 邮件 862 封 · 草稿 2 封 · 已发送 16 封": "862 POP3 messages · 2 drafts · 16 sent messages",
+  "整理数据": "Filing data",
+  "标签关联 47 条 · 活动提醒 3 个": "47 tag assignments · 3 active reminders",
+  "还有 1 个待发任务。请先完成发送、取消或退回草稿。": "1 outgoing task remains. Send it, cancel it or return it to drafts first.",
+  "去处理": "Review",
+  "导出 EML": "Export EML",
+  "POP3 邮件 · 862 封": "862 POP3 messages",
+  "本机草稿 · 2 封": "2 local drafts",
+  "仅本机已发送 · 16 封": "16 local sent messages",
+  "目标文件夹": "Destination folder",
+  "文档 / 邮件备份": "Documents / Mail backup",
+  "EML 包含邮件和完整附件。标签、提醒与优先级保存在 Posta 中。": "EML includes full attachments. Tags, reminders and priorities stay in Posta.",
+  "导出 880 封": "Export 880 messages",
+  "确认移除订阅账户？": "Remove 订阅?",
+  "待发任务": "Pending tasks",
+  "0 个 · 已处理完成": "0 · All done",
+  "将清除本机邮件、凭据、缓存、关联、通知及快捷入口。限定此账户的智能文件夹需要修复。服务器原信与共用标签库保留。": "Local mail, credentials, cache, links, notifications and shortcuts will be removed. Update smart folders using this account. Server mail and shared tags stay.",
+  // 桌面集成
+  "安装 Posta": "Install Posta",
+  "Windows 10 / 11 x64 · 仅为当前 Windows 用户安装": "Windows 10 / 11 x64 · Current Windows user only",
+  "安装位置": "Install location",
+  "创建桌面快捷方式": "Create desktop shortcut",
+  "安装": "Install",
+  "安装完成": "Installation complete",
+  "Posta 已安装": "Posta is installed",
+  "可以在 Windows 默认应用中设置邮件链接和 .eml 关联。": "Set up mail links and .eml files in Windows Default apps.",
+  "打开 Posta": "Open Posta",
+  "设置默认邮件应用": "Set default mail app",
+  "使用 Posta 打开写信链接": "Use Posta for mail links",
+  "查看示例": "View example",
+  "只读打开本地邮件": "Open local messages as read-only",
+  "在 Windows 默认应用中搜索 Posta，分别选择协议和文件类型。": "Search for Posta in Windows Default apps and select the protocol and file type.",
+  "打开默认应用": "Open Default apps",
+  "Posta · 12 封未读": "Posta · 12 unread",
+  "彻底退出": "Quit Posta",
+  "生活 · 收到 3 封新邮件": "生活 · 3 new messages",
+  "刚刚　 ·　Windows 通知中心": "Just now · Windows Notification Center",
+  "关闭通知": "Dismiss notification",
+  "工作 · 2 个提醒已到期": "工作 · 2 reminders due",
+  "退出 Posta？": "Quit Posta?",
+  "发件箱还有 3 个未完成任务。草稿和队列会保存在本机，下次启动继续处理。": "3 outbox tasks remain. Drafts and queued messages will resume on startup.",
+  "取消退出": "Cancel",
+  "查看发件箱": "View outbox",
+  "还有 1 封邮件正在等待发送": "1 message is waiting to send",
+  "撤销倒计时尚未结束。请选择如何处理这封邮件。": "The undo timer is running. Choose what to do with this message.",
+  "退回草稿": "Return to drafts",
+  "立即发出": "Send now",
+  "卸载 Posta": "Uninstall Posta",
+  "将移除应用、快捷方式、默认关联及自启项。": "Removes the app, shortcuts, default associations and startup entry.",
+  "本机数据约 3.8 GB": "About 3.8 GB of local data",
+  "保留本机邮件、草稿与设置": "Keep local mail, drafts and settings",
+  "保留 Windows 凭据管理器中的账户凭据": "Keep credentials in Windows Credential Manager",
+  "取消保留数据将永久清除本地副本。": "Clearing this option permanently deletes local copies.",
+  "卸载": "Uninstall",
+  // 后续功能预览
+  "通过浏览器授权": "Sign in with browser",
+  "在系统浏览器完成授权后，返回 Posta 继续添加账户。": "Finish sign-in in your browser, then return to Posta.",
+  "前往浏览器": "Open browser",
+  "生活 · 此会话包含 3 封邮件": "生活 · 3 messages in this conversation",
+  "展开引用": "Show quoted text",
+  "搜索更早的邮件": "Search older messages",
+  "IMAP 账户": "IMAP account",
+  "开始日期": "Start date",
+  "结束日期": "End date",
+  "需要连接所选账户的邮件服务器。": "Requires a connection to the selected account’s mail server.",
+  "搜索服务器": "Search server",
+  "Posta · 独立写信窗口": "Posta · Compose",
+  "自定义快捷键": "Custom shortcuts",
+  "下一封未读": "Next unread",
+  "保存快捷键": "Save shortcuts",
+  "自动分拣": "Mail rules",
+  "工作 · 收件箱": "工作 · Inbox",
+  "按顺序处理新邮件。": "Process incoming mail in order.",
+  "新建规则": "New rule",
+  "1　财务发票": "1　财务发票",
+  "加标签「发票」并加星": "Tag with 发票 and star",
+  "2　每周简报": "2　每周简报",
+  "移至订阅并停止后续规则": "Move to 订阅 and stop processing rules",
+  "预览历史命中": "Preview matches",
+  "编辑分拣规则": "Edit rule",
+  "规则名称": "Rule name",
+  "条件": "Condition",
+  "主题包含": "Subject contains",
+  "内容": "Content",
+  "处理方式": "Action",
+  "加标签": "Add tag",
+  "标已读": "Mark read",
+  "停止后续规则": "Stop processing rules",
+  "保存规则": "Save rule",
+  "确认应用到历史邮件？": "Apply to existing mail?",
+  "仅工作账户 · 近 90 天": "工作 only · Last 90 days",
+  "12 封命中「财务发票」": "12 messages match “财务发票”",
+  "加标签 · 发票": "Add tag · 发票",
+  "应用至 12 封": "Apply to 12 messages",
+  "私人备注": "Private note",
+  "搜索本机备注": "Search local notes",
+  "仅保存在本机，回复、转发和导出时排除。": "Stored locally. Excluded from replies, forwards and exports.",
+  "工作 · 纯文本模板": "工作 · Plain text templates",
+  "插入": "Insert",
+  "新建模板": "New template",
+  "插入纯文本模板": "Insert plain text template",
+  "替换草稿中的原主题": "Replace draft subject",
+  "正文插入光标位置，沿用当前发件人和签名。": "Insert at the cursor. Keep the current sender and signature.",
+  "插入草稿": "Insert into draft",
+  "打印预览": "Print preview",
+  "打印机": "Printer",
+  "系统默认": "System default",
+  "纸张": "Paper",
+  "打印": "Print",
+  "应用内更新": "App updates",
+  "发现新版本": "New version available",
+  "Posta 1.1 · 预计下载 32 MB": "Posta 1.1 · 32 MB estimated download",
+  "重新启动前将保存本机草稿和待发任务。": "Local drafts and outgoing tasks will be saved before restarting.",
+  "下载并安装": "Download and install",
+  // 操作反馈
+  "界面语言": "Language",
+  "切换主题": "Switch theme",
+  "切换语言": "Switch language",
+  "正在打开大型邮件 · 26.8 MB": "Opening large message · 26.8 MB",
+  "邮件排版解析失败，可查看纯文本或保留原始文件。": "Unable to display this message. Read the plain text or save the original.",
+  "正文尚未下载": "Message not downloaded",
+  "网络已断开。仍可处理提醒、星标和标签。": "Offline. You can still manage reminders, stars and tags.",
+  "请至少填写一位收件人": "Add at least one recipient",
+  "附件超过服务器限制，请移除后再发送": "Remove the oversized attachment before sending",
+  "当前范围内没有未读邮件": "No unread messages in this view",
+  "已归档": "Archived",
+  "已恢复到收件箱": "Restored to inbox",
+  "请选择未来时间": "Choose a time in the future",
+  "已保存到本机草稿": "Saved to local drafts",
+  "请输入 1 到 60 之间的整数": "Enter a whole number from 1 to 60",
+  "设置已应用到本次预览": "Settings applied to this preview",
+  "收信 · POP3": "Incoming · POP3",
+  "强制 STARTTLS · 110": "Require STARTTLS · 110",
+  "今天 15:00": "Today at 15:00",
+  "已添加星标": "Starred",
+};
+function englishLabel(source,element) {
+  if(source==='主题'&&element.closest('.address')) return 'Subject';
+  if(Object.hasOwn(english,source)) return english[source];
+  if(/^搜索结果 · \d+$/.test(source)) return source.replace('搜索结果','Search results');
+  if(/^已选(择)? \d+ 封(邮件)?$/.test(source)) return source.match(/\d+/)[0]+' selected';
+  if(/^12月16日 \d\d:\d\d$/.test(source)) return source.replace('12月16日','Dec 16,');
+  if(source.endsWith(' · 近 90 天')) return source.replace('近 90 天','Last 90 days');
+  if(source.endsWith(' · 近 90 天索引')) return source.replace('近 90 天索引','Last 90 days indexed');
+  return source;
+}
+
+// 仅修改文案节点，保留原始值以准确切回中文，避免重新创建输入框及滚动容器。
+const originalLabels=new WeakMap();
+function translateApp() {
+  app.lang=language;
+  function translate(node,element) {
+    if(language==='zh-CN') {
+      if(originalLabels.has(node)) node.nodeValue=originalLabels.get(node);
+      return;
+    }
+    const value=node.nodeValue;
+    const source=value.trim();
+    if(!source) return;
+    const translated=englishLabel(source,element);
+    if(translated!==source) {
+      originalLabels.set(node,value);
+      node.nodeValue=value.replace(source,()=>translated);
+    }
+  }
+  const walker=document.createTreeWalker(app,NodeFilter.SHOW_TEXT);
+  while(walker.nextNode()) {
+    const element=walker.currentNode.parentElement;
+    if(!element.closest('textarea,pre,code,svg,.avatar,.subject,.sender,.line3,.headline h1,.address .pill,.minDraft strong,.letter:not(:has(.banner,.empty,.progress))')) {
+      translate(walker.currentNode,element);
+    }
+  }
+  for(const el of app.querySelectorAll('[title],[aria-label],[placeholder]')) {
+    for(const attr of ['title','aria-label','placeholder']) {
+      const node=el.getAttributeNode(attr);
+      if(node) translate(node,el);
+    }
+  }
+}
 let previous='inbox';
 
 function updateLocation() {
-  const fragment='#'+(mode==='auto'?'':mode+'/')+current;
+  const fragment='#'+(mode==='auto'?'':mode+'/')+(language==='en'?'en/':'')+current;
   if(location.hash!==fragment) history.replaceState(null,'',fragment);
 }
 
@@ -1485,8 +2519,7 @@ function theme() {
   for(const button of document.querySelectorAll('#appearance button')) {
     button.setAttribute('aria-pressed',String(button.dataset.act===(dark?'!theme:dark':'!theme:light')));
   }
-  const preference=$('#theme');
-  if(preference) preference.selectedIndex=themeOptions.indexOf(mode);
+  syncPreferences(dark);
   updateLocation();
 }
 systemDark.addEventListener('change',theme);
@@ -1544,12 +2577,23 @@ function render(keepScroll=false) {
   app.style.setProperty('--bodySize',zoom*.16+'px');
   app.classList.toggle('collapsed',navHidden);
   app.innerHTML=layout(current);
+  if(savedDraft?.selection) $('#body')?.setSelectionRange(...savedDraft.selection);
+  app.lang=language;
+  if(language==='en') translateApp();
   if(keepScroll&&$('.rows')) $('.rows').scrollTop=top;
   if(keepScroll&&$('.readScroll')) $('.readScroll').scrollTop=readingTop;
   if($('.navBody')) $('.navBody').scrollTop=navTop;
   if($('.sheet,.panel:not(.minDraft),.drawer')) {
     const overlay=app.lastElementChild;
-    for(const el of app.children) if(el!==overlay) el.inert=true;
+    const composing=overlay.matches('.panel:not(.minDraft,.detached)');
+    for(const el of app.children) {
+      if(el===overlay) continue;
+      if(composing&&el.matches('.top')) {
+        for(const control of el.children) control.inert=!control.matches('.quickTools');
+      } else {
+        el.inert=true;
+      }
+    }
   }
   if($('[data-mixed]')) $('[data-mixed]').indeterminate=true;
   if(current==='find') findText();
@@ -1635,7 +2679,7 @@ let noticeTimer;
 function flash(text) {
   clearTimeout(noticeTimer);
   $('.toast')?.remove();
-  app.insertAdjacentHTML('beforeend',toast(text));
+  app.insertAdjacentHTML('beforeend',toast(language==='en'?(english[text]||text):text));
   const notice=$('.toast');
   noticeTimer=setTimeout(()=>notice.remove(),2800);
 }
@@ -1702,7 +2746,8 @@ function activate(action,btn) {
     case 'preview':window.scrollTo(0,0);break;
     case 'widths':$('#widths').hidden=!$('#widths').hidden;break;
     case 'width':changeWidth(index);break;
-    case 'theme':mode=val;theme();break;
+    case 'quick':toggleQuickMenu(btn);break;
+    case 'language':case 'theme':setPreference(key,val);break;
     case 'focus':document.body.classList.toggle('focus');window.scrollTo(0,0);break;
     case 'nav':navHidden=!navHidden;render(true);break;
     case 'fold':expanded.has(val)?expanded.delete(val):expanded.add(val);render(true);break;
@@ -1787,12 +2832,13 @@ function activate(action,btn) {
       break;
     }
     case 'back':navigate(previous===current?'inbox':previous);break;
-    case 'saved':case 'copy':case 'done':flash('已预览「'+btn.textContent.trim()+'」操作');break;
+    case 'saved':case 'copy':case 'done':flash(language==='en'?'Previewed: '+btn.textContent.trim():'已预览「'+btn.textContent.trim()+'」操作');break;
   }
 }
 document.addEventListener('click',e=>{
   const btn=e.target.closest('[data-act]');
   if(!e.target.closest('#widthBtn')) $('#widths').hidden=true;
+  if(!e.target.closest('.quickTools')) closeQuickMenu();
   if(btn) return activate(btn.dataset.act,btn);
   if(e.target.classList.contains('shade')||app.querySelector(':scope > .menu')&&!e.target.closest('.menu')) return activate('!back');
   const mail=e.target.closest('[data-mail]');
@@ -1822,7 +2868,7 @@ app.addEventListener('input',e=>{if(e.target.closest('.findbar')) findText()});
 app.addEventListener('change',e=>{
   const control=e.target;
   switch(control.id) {
-    case 'theme':mode=themeOptions[control.selectedIndex];theme();break;
+    case 'theme':case 'language':setPreference(control.id,control.value);break;
     case 'density':compact=!!control.selectedIndex;break;
     case 'zoom':zoom=parseInt(control.value);break;
     case 'protocol':protocol=control.value;render();break;
@@ -1840,6 +2886,26 @@ document.addEventListener('keydown',e=>{
   const input=e.target.matches('input,textarea,select');
   const mail=e.target.closest('[data-mail]');
   const key=e.key.toLowerCase();
+  const menu=$('.quickMenu:not([hidden])');
+  if(menu) {
+    if(key==='escape') {
+      e.preventDefault();
+      closeQuickMenu(true);
+      return;
+    }
+    const items=[...menu.querySelectorAll('button')];
+    const position=items.indexOf(e.target);
+    if(['arrowup','arrowdown','home','end'].includes(key)) {
+      e.preventDefault();
+      const next=position+(key==='arrowup'?-1:1);
+      const index=key==='home'?0:key==='end'?items.length-1:(next+items.length)%items.length;
+      items[index].focus();
+      return;
+    }
+    if(key==='tab') closeQuickMenu(true);
+    if(key==='enter'||key===' '||key==='tab') return;
+    closeQuickMenu();
+  }
   if(key==='escape') {
     if($('#mailHeaders:not([hidden])')) {
       showHeaders(false);
@@ -1896,7 +2962,8 @@ document.addEventListener('keydown',e=>{
 function initialPage() {
   const parts=location.hash.slice(1).split('/');
   const id=parts.at(-1);
-  mode=themeOptions.includes(parts[0])?parts[0]:'auto';
+  mode=preferences.theme.items.some(item=>item.value===parts[0])?parts[0]:'auto';
+  language=parts.includes('en')?'en':'zh-CN';
   navigate(Object.hasOwn(screens,id)?id:'inbox',true);
 }
 window.addEventListener('hashchange',initialPage);
