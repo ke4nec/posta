@@ -1,3 +1,5 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use ego_tree::iter::Edge;
 use scraper::{ElementRef, Html, Node};
 use url::Url;
@@ -23,10 +25,22 @@ pub enum Image {
 }
 
 #[derive(Debug)]
+pub struct Table {
+    pub rows: Vec<Vec<TableCell>>,
+    pub content_key: u64,
+}
+
+#[derive(Debug, Hash)]
+pub struct TableCell {
+    pub text: String,
+    pub header: bool,
+}
+
+#[derive(Debug)]
 pub enum Block {
     Text { heading: u8, runs: Vec<Run> },
     Picture { source: Image, alt: String },
-    Table(Vec<Vec<String>>),
+    Table(Table),
 }
 
 #[derive(Debug)]
@@ -119,7 +133,7 @@ impl Builder {
 
 // Keep simple data grids together. Nested layouts and cells containing links or
 // pictures pass through the normal traversal so that no content is flattened away.
-fn grid(table: ElementRef<'_>) -> Option<Vec<Vec<String>>> {
+fn grid(table: ElementRef<'_>) -> Option<Table> {
     let mut rows = Vec::new();
     for el in table.descendent_elements().skip(1) {
         if el.value().attr("hidden").is_some() {
@@ -131,7 +145,15 @@ fn grid(table: ElementRef<'_>) -> Option<Vec<Vec<String>>> {
                 let row: Vec<_> = el
                     .child_elements()
                     .filter(|cell| matches!(cell.value().name(), "td" | "th"))
-                    .map(|cell| cell.text().collect::<String>().trim().to_owned())
+                    .map(|cell| TableCell {
+                        text: cell
+                            .text()
+                            .collect::<String>()
+                            .split_ascii_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                        header: cell.value().name() == "th",
+                    })
                     .collect();
                 if !row.is_empty() {
                     rows.push(row);
@@ -140,8 +162,16 @@ fn grid(table: ElementRef<'_>) -> Option<Vec<Vec<String>>> {
             _ => return None,
         }
     }
-    (rows.len() >= 2 && rows[0].len() > 1 && rows.iter().all(|r| r.len() == rows[0].len()))
-        .then_some(rows)
+    if rows.len() < 2 || rows[0].len() < 2 || rows.iter().any(|r| r.len() != rows[0].len()) {
+        return None;
+    }
+    // Compute the key once while parsing so scrolling never hashes every cell again.
+    let mut key = DefaultHasher::new();
+    rows.hash(&mut key);
+    Some(Table {
+        rows,
+        content_key: key.finish(),
+    })
 }
 
 fn inline_style(style: &mut Style, el: &scraper::node::Element) {
@@ -275,11 +305,11 @@ impl Document {
                 continue;
             }
             if name == "table"
-                && let Some(rows) = ElementRef::wrap(node).and_then(grid)
+                && let Some(table) = ElementRef::wrap(node).and_then(grid)
             {
                 builder.doc.0.push(Paragraph {
                     quote: builder.quote,
-                    block: Block::Table(rows),
+                    block: Block::Table(table),
                 });
                 hidden = 1;
                 continue;
@@ -321,9 +351,15 @@ impl Document {
             .map(|p| match &p.block {
                 Block::Text { runs, .. } => runs.iter().map(|r| r.text.as_str()).collect(),
                 Block::Picture { alt, .. } => alt.clone(),
-                Block::Table(rows) => rows
+                Block::Table(table) => table
+                    .rows
                     .iter()
-                    .map(|row| row.join("    "))
+                    .map(|row| {
+                        row.iter()
+                            .map(|cell| cell.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join("    ")
+                    })
                     .collect::<Vec<_>>()
                     .join("\n"),
             })

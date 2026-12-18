@@ -847,6 +847,123 @@ fn reader_find_tracks_keyboard_direction_composition_and_focus() {
     assert!(h.find(Role::MenuItem, zh::FIND).is_some());
 }
 
+fn copy_table_value(h: &mut Harness<Posta>, value: &str) {
+    let rect = h.get(Role::Label, value).rect();
+    let y = rect.y + rect.h / 2.;
+    h.drag_at((rect.x + 0.5, y), (rect.right() - 1., y));
+    let output = h.shortcut(Shortcut::command('c'));
+    assert_eq!(output.clipboard.as_deref(), Some(value), "{rect:?}");
+}
+
+#[test]
+fn first_row_of_headerless_mail_table_can_be_selected_and_copied() {
+    let raw = concat!(
+        "Subject: Verification\r\n",
+        "Content-Type: text/html; charset=utf-8\r\n\r\n",
+        "<table><tr><td>验证码</td><td>  <span>083</span>421\n</td></tr>",
+        "<tr><td>含税金额</td><td>¥128.60</td></tr></table>"
+    );
+    let mut h = window(480);
+    h.app.local = Some(LocalMail::file(mail::parse(raw.as_bytes()).unwrap()));
+    h.app.reading = true;
+    h.settle();
+    capture(&h, "mail-table-headerless");
+    copy_table_value(&mut h, "083421");
+    copy_table_value(&mut h, "¥128.60");
+    h.click(Role::Button, zh::MORE);
+    h.settle();
+    let output = h.click(Role::MenuItem, zh::COPY);
+    assert_eq!(
+        output.clipboard.as_deref(),
+        Some("验证码    083421\n含税金额    ¥128.60")
+    );
+}
+
+#[test]
+fn wide_mail_table_scrolls_header_and_values_together() {
+    let raw = include_bytes!("../../assets/mail/trip.eml");
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut h = Harness::with(
+            Setup::new()
+                .size(480, 600)
+                .scale(scale)
+                .fonts(options().fonts)
+                .theme(Palette::theme(scale >= 1.5)),
+            Posta {
+                inbox: Some(Inbox::sample()),
+                local: Some(LocalMail::file(mail::parse(raw).unwrap())),
+                reading: true,
+                ..Posta::default()
+            },
+        );
+        h.settle();
+        let date = h.get(Role::Label, "2026-12-20").rect();
+        copy_table_value(&mut h, "日期");
+        copy_table_value(&mut h, "2026-12-20");
+        h.scroll_at((date.x + 5., date.y + 5.), 1400., 0.);
+        h.settle();
+        let label = h.get(Role::Label, "合计").rect();
+        let value = h.get(Role::Label, "¥99.00").rect();
+        assert!((label.x - value.x).abs() < 1., "{label:?} {value:?}");
+        assert!(
+            label.bottom() <= value.y && value.right() <= 480.,
+            "{value:?}"
+        );
+        copy_table_value(&mut h, "¥99.00");
+        if scale == 1. || scale == 2. {
+            capture(&h, &format!("mail-table-trip-{scale}"));
+        }
+    }
+}
+
+#[test]
+fn long_mail_table_keeps_its_header_and_last_row_reachable() {
+    let mut raw = String::from(
+        "Subject: Shipment\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+        <table><tr><th>承运人</th><th>订单编号</th></tr>",
+    );
+    for id in 1..=22 {
+        raw.push_str(&format!(
+            "<tr><td>配送部门 {id}</td><td>ORDER-20261218-0000000000000{id:02}</td></tr>"
+        ));
+    }
+    raw.push_str("</table>");
+    let mut h = window(480);
+    h.app.local = Some(LocalMail::file(mail::parse(raw.as_bytes()).unwrap()));
+    h.app.reading = true;
+    h.settle();
+    let header = h.get(Role::Label, "订单编号").rect();
+    let body = h.get(Role::Label, "配送部门 1").rect();
+    for _ in 0..3 {
+        h.scroll_at((body.x + 5., body.y + 5.), 0., 1900.);
+        h.settle();
+    }
+    capture(&h, "mail-table-long");
+    assert_eq!(header, h.get(Role::Label, "订单编号").rect());
+    let value = "ORDER-20261218-000000000000022";
+    let rect = h.get(Role::Label, value).rect();
+    assert!((rect.x - header.x).abs() < 1., "{rect:?} {header:?}");
+    assert!(rect.h <= header.h + 1., "order number wrapped: {rect:?}");
+    assert!(rect.right() <= 480., "order number clipped: {rect:?}");
+    copy_table_value(&mut h, value);
+
+    h.click(Role::Button, zh::MORE);
+    h.settle();
+    h.click(Role::MenuItem, zh::ZOOM_IN);
+    h.settle();
+    let enlarged = h.get(Role::Label, value).rect();
+    assert!(
+        enlarged.h > rect.h && enlarged.h < rect.h * 1.5,
+        "{enlarged:?}"
+    );
+    copy_table_value(&mut h, value);
+
+    let trip = include_bytes!("../../assets/mail/trip.eml");
+    h.app.local = Some(LocalMail::file(mail::parse(trip).unwrap()));
+    h.settle();
+    copy_table_value(&mut h, "2026-12-20");
+}
+
 #[test]
 fn find_tracks_the_visible_alternative_and_clears_when_switching() {
     let raw=b"From: a@example.org\r\nSubject: hi\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nplain\r\n--x\r\nContent-Type: text/html\r\n\r\n<p>unique <b>unique</b></p>\r\n--x--\r\n";

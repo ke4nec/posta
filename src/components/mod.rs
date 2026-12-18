@@ -3,6 +3,7 @@ mod diagnostic;
 pub mod editor;
 pub mod library;
 pub mod mail_actions;
+mod mail_table;
 pub mod organizer;
 pub mod preferences;
 mod proxy;

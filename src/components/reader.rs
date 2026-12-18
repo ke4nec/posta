@@ -144,32 +144,6 @@ fn header_fields(ui: &mut Ui<'_>, mail: &Letter, width: f32) {
     });
 }
 
-fn data_table(ui: &mut Ui<'_>, rows: &[Vec<String>], scale: f32) {
-    let columns: Vec<_> = rows[0]
-        .iter()
-        .map(|name| cpui::TableColumn::new(name).w(148.0 * scale))
-        .collect();
-    let width = columns.len() as f32 * 148.0 * scale;
-    let height = (rows.len().min(8) + 1) as f32 * 38.0 * scale;
-    ui.scroll().w_fill().h(height).both_axes().children(|ui| {
-        ui.column().w(width).children(|ui| {
-            ui.table(&columns, rows.len() - 1)
-                .h(height - 12.0)
-                .row_height(36.0 * scale)
-                .show(|row, index| {
-                    for value in &rows[index + 1] {
-                        row.cell(|ui| {
-                            ui.text(value)
-                                .text_size(14.0 * scale)
-                                .selectable()
-                                .tooltip(value);
-                        });
-                    }
-                });
-        });
-    });
-}
-
 impl Reader {
     pub fn new(settings: &crate::settings::Settings) -> Self {
         Self {
@@ -737,7 +711,7 @@ impl Reader {
                                 }
                             }
                             match &paragraph.block {
-                                Block::Table(rows) => data_table(ui, rows, scale),
+                                Block::Table(table) => super::mail_table::show(ui, table, scale),
                                 Block::Text { heading, runs } => {
                                     let size = match heading {
                                         0 => 16,
