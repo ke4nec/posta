@@ -791,6 +791,7 @@ impl Posta {
                 return;
             }
             let mut select = None;
+            let mut open_with_keyboard = false;
             let mut toggle = None;
             let mut move_to = None;
             let list = ui
@@ -895,10 +896,11 @@ impl Posta {
                     if !ui.input().preedit.is_empty() {
                         return;
                     }
+                    let enter = ui.key_pressed_on(&hit, Key::Enter);
                     if action == Some(RowAction::Select)
-                        || (action.is_none()
-                            && (hit.clicked() || ui.key_pressed_on(&hit, Key::Enter)))
+                        || (action.is_none() && (hit.clicked() || enter))
                     {
+                        open_with_keyboard = enter;
                         ui.focus(&hit);
                         select = Some(id);
                     }
@@ -1042,6 +1044,7 @@ impl Posta {
             if let Some(id) = select {
                 inbox.selected = Some(id);
                 self.reader = Reader::new(&self.settings);
+                self.reader.focus_summary = open_with_keyboard;
                 self.reading =
                     move_to.is_none() || ui.window_size().0 >= MailLayout::TWO_PANE_WIDTH;
                 ui.request_repaint();

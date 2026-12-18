@@ -584,6 +584,60 @@ fn crowded_draft_keeps_body_and_footer_accessible() {
 }
 
 #[test]
+fn enter_focuses_the_reader_and_escape_returns_to_the_selected_row() {
+    for width in [1280, 900, 480] {
+        let mut h = window(width);
+        h.shortcut(Shortcut::command('k'));
+        h.settle();
+        h.type_text("骑行");
+        h.settle();
+        tab_to(&mut h, Role::ListBoxOption, "骑行路线");
+        h.key(Key::Enter);
+        h.settle();
+        let focused = h.focused().expect("reader keyboard focus");
+        assert_eq!(
+            focused.name(),
+            Some(zh::DETAILS),
+            "reader focus at width {width}"
+        );
+        if width == 480 {
+            capture(&h, "reader-enter-focus");
+            let rect = focused.rect();
+            let frame = h.snapshot();
+            let x = (rect.x + rect.w / 2.) as usize;
+            let top = (rect.y as usize).saturating_sub(3);
+            let accent = (top..rect.y as usize + 3)
+                .any(|y| frame.pixels[y * frame.width as usize + x] & 0xffffff == 0x005fc5);
+            assert!(accent, "missing focus ring around {rect:?}");
+        }
+        h.key(Key::Enter);
+        h.settle();
+        h.key(Key::Escape);
+        h.settle();
+        assert_eq!(h.focused().unwrap().name(), Some(zh::DETAILS));
+        h.key(Key::Escape);
+        h.settle();
+        assert!(
+            h.focused().is_some_and(|item| {
+                item.name().is_some_and(|name| name.contains("骑行路线"))
+            }),
+            "list focus at width {width}"
+        );
+        let inbox = h.app.inbox.as_ref().unwrap();
+        assert_eq!(inbox.query, "骑行");
+        let row = inbox
+            .visible
+            .iter()
+            .position(|&id| Some(id) == inbox.selected)
+            .unwrap();
+        let next = inbox.visible[row + 1];
+        h.key(Key::Down);
+        h.settle();
+        assert_eq!(h.app.inbox.as_ref().unwrap().selected, Some(next));
+    }
+}
+
+#[test]
 fn keyboard_search_pages_to_attachment_and_replies_above_quote() {
     let (dir, db) = mixed_mailbox_copies();
     db.0.execute(
@@ -620,6 +674,8 @@ fn keyboard_search_pages_to_attachment_and_replies_above_quote() {
         let live = app.live.as_ref().unwrap();
         live.loaded == Some(2) && live.body.is_some()
     });
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some(zh::DETAILS));
 
     h.shortcut(Shortcut::command('f'));
     h.settle();

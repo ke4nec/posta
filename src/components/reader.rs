@@ -22,6 +22,7 @@ pub enum FindOrigin {
 #[derive(Default)]
 pub struct Reader {
     details: bool,
+    pub focus_summary: bool,
     raw: bool,
     find_visible: bool,
     focus_find: bool,
@@ -613,20 +614,30 @@ impl Reader {
                                             .tooltip(&mail.date);
                                     }
                                 });
-                                if ui
-                                    .button(recipient_summary(mail))
-                                    .small()
-                                    .ghost()
-                                    .icon_end(if self.details {
-                                        IconName::ChevronUp
-                                    } else {
-                                        IconName::ChevronDown
-                                    })
-                                    .aria_label(zh::DETAILS)
-                                    .clicked()
-                                {
-                                    self.details = !self.details;
-                                }
+                                // Focus may arrive after the Enter event, when CPUI no
+                                // longer draws the keyboard ring on the button itself.
+                                ui.row()
+                                    .rounded_md()
+                                    .focus_within(|s| s.ring(2, theme.ring))
+                                    .children(|ui| {
+                                        let summary = ui
+                                            .button(recipient_summary(mail))
+                                            .small()
+                                            .ghost()
+                                            .icon_end(if self.details {
+                                                IconName::ChevronUp
+                                            } else {
+                                                IconName::ChevronDown
+                                            })
+                                            .aria_label(zh::DETAILS)
+                                            .response();
+                                        if std::mem::take(&mut self.focus_summary) {
+                                            ui.focus(&summary);
+                                        }
+                                        if summary.clicked() {
+                                            self.details = !self.details;
+                                        }
+                                    });
                                 if self.details {
                                     header_fields(ui, mail, sender_width);
                                 }

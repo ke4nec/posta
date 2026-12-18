@@ -475,10 +475,8 @@ impl Posta {
                     self.focus_selected_row();
                 }
                 ui.request_repaint();
-            } else if ui.window_size().0 < 760.0 {
-                self.back_to_list();
             } else {
-                self.back();
+                self.back_to_list();
             }
         }
         if self.reader.restore_after_find(FindOrigin::Search) {
