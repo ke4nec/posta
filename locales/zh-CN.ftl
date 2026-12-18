@@ -696,8 +696,10 @@ delete-draft-confirm = “{ $subject }”的正文和草稿中的附件副本将
 resend-confirm = 上次发送的最终结果未知。确认再次向 { $address } 提交吗？
 cancel-address = 将取消向 { $address } 发送这封邮件。
 retry-delay = { $seconds } 秒后
-temporary-rejection = { $n } · 临时拒绝 ·{ " " }
-retry-count = { $code }{ $timing }第 { $attempt }/3 次重试
+retry-count = { $code ->
+    [0] { $timing }第 { $attempt }/3 次重试
+   *[other] { $code } · 临时拒绝 · { $timing }第 { $attempt }/3 次重试
+    }
 local-drafts-count = 本机草稿 · { $count }
 verify-recipients = { $unknown } 个地址需要核对，其他待发邮件将继续。
 pending-tasks = 待处理 · { $count } 个任务

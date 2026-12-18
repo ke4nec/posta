@@ -717,8 +717,10 @@ delete-draft-confirm = The body and attached copies in “{ $subject }” will b
 resend-confirm = Previous delivery is uncertain. Submit to { $address } again?
 cancel-address = Cancel delivery of this message to { $address }.
 retry-delay = In { $seconds }s
-temporary-rejection = { $n } · Temporarily rejected ·{ " " }
-retry-count = { $code }{ $timing }Retry { $attempt }/3
+retry-count = { $code ->
+    [0] { $timing } · Retry { $attempt }/3
+   *[other] { $code } · Temporarily rejected · { $timing } · Retry { $attempt }/3
+    }
 local-drafts-count = Local drafts · { $count }
 verify-recipients = Addresses to verify: { $unknown }. Other pending deliveries will continue.
 pending-tasks = Pending tasks · { $count }

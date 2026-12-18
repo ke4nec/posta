@@ -345,4 +345,33 @@ mod tests {
         }
         init(Language::Chinese);
     }
+
+    #[test]
+    #[ignore = "AC-29 changes process-wide CPUI language. Run in an isolated test process."]
+    fn ac29_queue_status_separates_code_timing_and_attempt() {
+        fn status(language: Language, code: u16, seconds: i64) -> String {
+            init(language);
+            let timing = if seconds > 0 {
+                message("retry-delay").arg("seconds", seconds).to_string()
+            } else {
+                label!("waiting").into()
+            };
+            message("retry-count")
+                .arg("code", code)
+                .arg("timing", timing)
+                .arg("attempt", 1)
+                .to_string()
+        }
+        assert_eq!(
+            status(Language::English, 421, 3),
+            "421 · Temporarily rejected · In 3s · Retry 1/3"
+        );
+        assert_eq!(status(Language::English, 0, 0), "Waiting · Retry 1/3");
+        assert_eq!(
+            status(Language::Chinese, 421, 3),
+            "421 · 临时拒绝 · 3 秒后第 1/3 次重试"
+        );
+        assert_eq!(status(Language::Chinese, 0, 0), "等待第 1/3 次重试");
+        init(Language::Chinese);
+    }
 }

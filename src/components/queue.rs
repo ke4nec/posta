@@ -152,17 +152,10 @@ fn reason(recipient: &Recipient) -> Option<String> {
         } else {
             crate::i18n::label!("waiting").into()
         };
-        let code = recipient
-            .code
-            .map(|n| {
-                crate::i18n::message("temporary-rejection")
-                    .arg("n", n)
-                    .to_string()
-            })
-            .unwrap_or_default();
         return Some(
             crate::i18n::message("retry-count")
-                .arg("code", code)
+                // 0 stands for no status code.
+                .arg("code", recipient.code.unwrap_or(0))
                 .arg("timing", timing)
                 .arg("attempt", recipient.attempts)
                 .to_string(),
@@ -613,5 +606,27 @@ impl Queue {
             }
         });
         action
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reason_keeps_the_code_apart_from_the_timing_and_the_attempt() {
+        let mut recipient = Recipient {
+            address: "jane@example.org".into(),
+            state: "queued".into(),
+            code: Some(421),
+            attempts: 1,
+            due: outbox::now() + 3,
+        };
+        let text = reason(&recipient).unwrap();
+        assert!(text.starts_with("421 · 临时拒绝 · "), "{text}");
+        assert!(text.ends_with(" 秒后第 1/3 次重试"), "{text}");
+        recipient.code = None;
+        recipient.due = 0;
+        assert_eq!(reason(&recipient).as_deref(), Some("等待第 1/3 次重试"));
     }
 }
