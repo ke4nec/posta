@@ -9,7 +9,7 @@
 <style>
 * { box-sizing:border-box }
 :root {
-  font:14px/1.55 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  font:14px/1.55 Inter,"Segoe UI","Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
   --round:8px;
   --ease:.14s ease;
   --select-arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23636369' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
@@ -83,7 +83,7 @@ hr { border:0; border-top:1px solid var(--hairline); margin:12px 0 }
 button.primary:not(:disabled):hover,button.red:not(:disabled):hover { background:color-mix(in srgb,var(--button) 88%,black); color:white }
 button.red:not(:disabled):hover { background:#a62f3a }
 .active,.tab.active,.ic.active { color:var(--accent); background:var(--tint); font-weight:600 }
-kbd { font:11.5px 'Segoe UI',sans-serif; padding:1px 5px; color:var(--muted); border:1px solid var(--line); background:var(--surface); border-radius:5px; white-space:nowrap }
+kbd { font-size:11.5px; font-family:inherit; padding:1px 5px; color:var(--muted); border:1px solid var(--line); background:var(--surface); border-radius:5px; white-space:nowrap }
 #studio { background:color-mix(in srgb,var(--surface) 88%,transparent); backdrop-filter:blur(20px); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20 }
 #studio>div { max-width:1670px; height:52px; margin:auto; padding:0 2.3vw; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px }
 #studio .picker { font-weight:600; overflow:hidden; font-size:13.5px; justify-content:start; padding:6px 8px; max-width:310px }
@@ -115,7 +115,7 @@ body.focus #studio,body.focus #notes { display:none }
 #notes h3 { font-size:17px; margin-bottom:14px }
 #notes p { font-size:14px; line-height:1.8; color:var(--muted) }
 #notes small { font-size:13px }
-#notes code { font:13px/1.6 Consolas,monospace }
+#notes code { font:13px/1.6 "JetBrains Mono","Cascadia Mono",Consolas,monospace }
 .guide { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin:18px 0 }
 .guide section { padding:24px; min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:14px }
 .guide .overview { display:grid; grid-template-columns:1fr 1fr; gap:34px }
@@ -140,7 +140,7 @@ body.focus #studio,body.focus #notes { display:none }
 .headerExamples .expanded .recipientSummary svg { transform:rotate(180deg) }
 .headerGuide .rules { border-top:1px solid var(--line); padding-top:18px }
 .guide .measure { margin:16px 0 0; display:flex; flex-wrap:wrap; gap:14px 26px }
-.measure span { font:13px/1.6 Consolas,monospace; color:var(--muted) }
+.measure span { font:13px/1.6 "JetBrains Mono","Cascadia Mono",Consolas,monospace; color:var(--muted) }
 .measure i { display:inline-block; border-radius:2px; margin-right:7px; vertical-align:middle; background:var(--accent); height:8px }
 .guide .palette { padding:0; overflow:hidden }
 .palette>h3 { margin:21px 24px 0 }
@@ -200,7 +200,7 @@ body.focus #studio,body.focus #notes { display:none }
 #catalog section div { display:grid; grid-template-columns:repeat(auto-fill,minmax(165px,1fr)); gap:3px }
 #catalog button { display:block; padding:8px 10px; text-align:left; font-size:13px; white-space:normal }
 #app { position:absolute; inset:0; display:grid; grid-template-columns:var(--nav,216px) 1fr; grid-template-rows:52px minmax(0,1fr); --list:clamp(336px,28cqw,410px); --pad:clamp(24px,2.8cqw,48px); --row:32px; --measure:620px }
-.logo { display:flex; align-items:center; gap:9px; font:650 19px/1.1 "Segoe UI",sans-serif; letter-spacing:-.5px }
+.logo { display:flex; align-items:center; gap:9px; font-weight:650; font-size:19px; line-height:1.1; letter-spacing:-.5px }
 .logo svg { width:26px; height:26px; border-radius:7px; background:linear-gradient(#42a5ff,#0075f2 56%,#055ed0); box-shadow:inset 0 1px 1px #ffffff42,0 1px 2px #00000012 }
 .sidebar { grid-row:1 / -1; background:var(--side); border-right:1px solid var(--line); overflow:hidden }
 .brand { height:52px; flex:none; padding:0 12px 0 18px }
@@ -216,7 +216,7 @@ button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-o
 .navitem.active svg { color:var(--accent) }
 .navitem.active { background:var(--nav-selection); color:var(--ink); font-weight:600 }
 .navitem span { text-align:left }
-.count { font:500 11.5px/18px "Segoe UI",sans-serif; padding:0 5px; border-radius:6px; color:var(--muted); font-variant-numeric:tabular-nums }
+.count { font-weight:500; font-size:11.5px; line-height:18px; padding:0 5px; border-radius:6px; color:var(--muted); font-variant-numeric:tabular-nums }
 .active .count { color:var(--ink); text-align:center; font-weight:600 }
 .navGroup { font-weight:600; margin-top:14px; color:color-mix(in srgb,var(--muted) 88%,transparent); padding-left:6px; font-size:11.5px; letter-spacing:.02em; gap:0 }
 .navGroup>button:first-child { justify-content:start; gap:5px; height:26px }
@@ -400,10 +400,20 @@ input.switch:checked { background:var(--button) }
 .setting>.ic+.ic { margin-left:-6px }
 .setting select { max-width:100% }
 .setting>.avatar { height:32px; width:32px }
+.fontField { display:flex; flex-direction:column; gap:8px }
+.fontHead { display:flex; align-items:flex-end; flex-wrap:wrap; gap:8px 10px }
+.fontHead .field { flex:1 1 220px }
+.fontReset { flex:none; margin-bottom:3px }
+.fontPolicy { color:var(--muted); font-size:12.5px; line-height:1.65 }
+.fontPreview { display:flex; flex-direction:column; gap:6px; padding:11px 13px 12px; background:var(--field); border:1px solid var(--line); border-radius:9px; min-width:0 }
+.fontPreviewMeta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; color:var(--muted); font-size:11.5px; font-weight:500 }
+.fontPreviewMeta span:last-child { min-width:0; text-align:right; overflow-wrap:anywhere }
+.fontPreviewText { font-size:17px; line-height:1.55; overflow-wrap:anywhere }
+.fontPreviewText small { margin-top:3px; font-size:12.5px; line-height:1.5 }
 .sectionTitle { margin:20px 0 8px; font-size:13px; font-weight:600; color:var(--muted) }
 .progress { height:5px; border-radius:8px; background:var(--line); display:flex; overflow:hidden; margin:8px 0 }
 .progress i { background:var(--button); border-radius:8px }
-.mono,pre { font:12.5px/1.75 Consolas,monospace; overflow-wrap:anywhere; white-space:pre-wrap; background:var(--field); padding:12px; border-radius:var(--round) }
+.mono,pre { font:12.5px/1.75 "JetBrains Mono","Cascadia Mono",Consolas,monospace; overflow-wrap:anywhere; white-space:pre-wrap; background:var(--field); padding:12px; border-radius:var(--round) }
 table { border-collapse:collapse; font-size:13px; width:100%; text-align:left; font-variant-numeric:tabular-nums }
 td,th { border-bottom:1px solid var(--hairline); white-space:nowrap; padding:9px 10px }
 th { background:color-mix(in srgb,var(--field) 65%,var(--surface)); font-weight:500; color:var(--muted); font-size:12px }
@@ -443,7 +453,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
 .wizard h1 { margin-bottom:8px }
 .providers { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:18px }
 .providers button { min-height:62px; font-size:13.5px; white-space:normal }
-.providers b { font-size:17px; font-family:"Segoe UI",sans-serif; font-weight:700 }
+.providers b { font-size:17px; font-weight:700 }
 .drawer { place-items:start; padding:0 }
 .drawer .sidebar { height:100%; width:232px; box-shadow:var(--shadow) }
 .findbar { padding:5px 8px; background:var(--field); border:1px solid var(--line); border-radius:8px; margin-bottom:12px }
@@ -627,7 +637,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <div class="specLine"><span style="font-size:16px">早上 8:30 在东门集合。</span><code>正文 · 16 px / 400</code></div>
       <div class="specLine"><strong>本周项目进展与下周计划</strong><code>列表 · 14 px / 未读加粗</code></div>
       <div class="specLine"><span class="sub">12月16日 10:42</span><code>时间 · 12 px / 400</code></div>
-      <p>中文使用 Microsoft YaHei UI，西文和数字使用 Segoe UI，邮件源码使用 Consolas。正文行高 1.82 倍，行宽约 36–38 个汉字，与信头、附件共享 620 px 居中轴线，支持 80%–160% 缩放。</p>
+      <p>默认检测系统已安装的推荐字体：Inter（西文）、Noto Sans SC（中文）与 JetBrains Mono（等宽源码），Emoji 跟随系统；未安装的推荐字体回退到平台原生字体，应用本身不附带字体文件。可在“设置 → 常规与外观 → 外观 → 字体”切换为系统原生字体或其他已安装字体，所选字体应用于界面与邮件正文并在下次启动生效。正文行高 1.82 倍，行宽约 36–38 个汉字，与信头、附件共享 620 px 居中轴线，支持 80%–160% 缩放。</p>
       <p>舒适密度显示发件人、主题与摘要。紧凑密度隐藏摘要，保留账户、附件和处理状态。</p>
     </section>
     <section>
@@ -903,7 +913,7 @@ const messages=[
 let current='inbox', selected=0, width=0, query='', mode='auto', isReading=false;
 let language='zh-CN';
 let order='time', accountIndex=0, selectedRows=[], savedDraft=null, composeMode='compose', contactIndex=0;
-let navHidden=false, compact=false, zoom=100, undoSeconds=0, lastListTop=0, lastView='inbox';
+let navHidden=false, compact=false, zoom=100, undoSeconds=0, lastListTop=0, lastView='inbox', fontChoice='recommended';
 const expanded=new Set(['常用文件夹','标签','账户']);
 const stars=new Set([1,4,8]);
 const unread=new Set([1,2,3,5,6,7,8,9,10,11,14,15]);
@@ -941,7 +951,7 @@ const row=(title,description='',control='',prefix='')=>`<div class="setting">${p
 const tabs=items=>`<div class="tabs">${items.map(([title,id])=>button(title,id,'','tab '+(id===current?'active':''))).join('')}</div>`;
 const listTable=(heads,rows)=>`<div class="scroll"><table><thead><tr>${heads.map(head=>`<th>${head}</th>`).join('')}</tr></thead><tbody>${rows.map(record=>`<tr>${record.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const empty=(title,desc,buttons='',graphic='inbox')=>`<div class="empty">${icon(graphic,77)}<h3>${title}</h3>${hint(desc)}<div class="btns">${buttons}</div></div>`;
-const toast=(text,action='')=>`<div class="toast flex" role="status">${icon('check',17)}<span>${text}</span>${action}${ic('x','!dismiss','关闭提示')}</div>`;
+const toast=(text,action='')=>`<div class="toast flex" role="status">${icon('check',17)}<span>${escape(text)}</span>${action}${ic('x','!dismiss','关闭提示')}</div>`;
 function dialog(title,content,actions='',graphic='info',size=485,close='!back') {
   return `<div class="shade"><section class="sheet stack" role="dialog" aria-label="${title}" style="--size:${size}px">
     <header class="flex">${icon(graphic,21)}<h2 class="grow">${title}</h2>${ic('x',close,'关闭')}</header>
@@ -1300,6 +1310,31 @@ const settingNav=[
   ['常规与外观','general','screen'],['账户管理','accounts','user'],['阅读与隐私','privacy','shield'],['整理与检索','sorting','tag'],['邮件提醒','alarm','clock'],['写信与发送','writing','send'],['通知','notifications','bell'],['网络与数据','network','database']
 ];
 const accountNav=[['身份与签名','identity'],['服务器','servers'],['文件夹映射','mapping']];
+const fontChoices={
+  recommended:{name:'Inter · Noto Sans SC',stack:"Inter,'Segoe UI','Noto Sans SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif"},
+  system:{name:'Windows：Segoe UI · 微软雅黑',stack:"'Segoe UI','Microsoft YaHei UI','Microsoft YaHei',sans-serif"},
+  yahei:{name:'Microsoft YaHei UI',stack:"'Microsoft YaHei UI',Inter,'Segoe UI','Noto Sans SC','Microsoft YaHei',sans-serif"},
+  segoe:{name:'Segoe UI',stack:"'Segoe UI',Inter,'Noto Sans SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif"},
+  simsun:{name:'SimSun',stack:"SimSun,Inter,'Segoe UI','Noto Sans SC','Microsoft YaHei UI','Microsoft YaHei',serif"},
+  consolas:{name:'Consolas',stack:"Consolas,Inter,'Segoe UI','Noto Sans SC','Microsoft YaHei UI','Microsoft YaHei',monospace"},
+  arial:{name:'Arial',stack:"Arial,Inter,'Segoe UI','Noto Sans SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif"}
+};
+function fontSetting() {
+  const current=fontChoices[fontChoice]||fontChoices.recommended;
+  const group=(label,items)=>`<optgroup label="${label}">${items.map(([value,text])=>`<option value="${value}" ${fontChoice===value?'selected':''}>${text}</option>`).join('')}</optgroup>`;
+  const installed=group('已安装字体',[['yahei','Microsoft YaHei UI'],['segoe','Segoe UI'],['simsun','SimSun'],['consolas','Consolas'],['arial','Arial']]);
+  return `<div class="wide fontField">
+    <div class="fontHead">
+      <label class="field">字体<select id="font" aria-label="字体">${group('推荐',[['recommended','推荐字体（默认）']])}${group('平台',[['system','系统原生字体（Windows：Segoe UI · 微软雅黑）']])}${installed}</select></label>
+      <button type="button" class="link fontReset" data-act="!resetFont" ${fontChoice==='recommended'?'hidden':''}>恢复默认</button>
+    </div>
+    <p class="fontPolicy">默认检测系统已安装的推荐字体（Inter、Noto Sans SC）；未找到时使用平台原生字体。保存后于下次启动生效，应用于界面与邮件正文；等宽源码与 Emoji 不受影响。</p>
+    <div class="fontPreview" id="fontPreview" aria-label="字体预览">
+      <div class="fontPreviewMeta"><span>字体预览</span><span id="fontPreviewName">${current.name}</span></div>
+      <div class="fontPreviewText" style="font-family:${current.stack}">早上好，林夏 · Good morning<small>The quick brown fox jumps over 13 lazy dogs. · 1234567890</small></div>
+    </div>
+  </div>`;
+}
 function settingPanel(id) {
   const formRow=(label,desc='',checked=true)=>row(label,desc,toggle(label,checked));
   const prefs=(label,opts,n=0)=>row(label,'',options(opts,n,'aria-label="'+label+'"'));
@@ -1309,6 +1344,7 @@ function settingPanel(id) {
     ${preferenceField('theme')}${preferenceField('language')}
     ${choice('列表密度','舒适 · 3 行|紧凑 · 2 行',Number(compact),'id="density"')}
     ${choice('正文默认缩放','80%|90%|100%|110%|120%|130%|140%|150%|160%',(zoom-80)/10,'id="zoom"')}
+    ${fontSetting()}
   </div>`;
   switch(id) {
     case 'general':return section('外观')+box(displaySettings)+section('启动与关闭')+box(prefs('关闭主窗口时','直接退出|最小化到系统托盘')+formRow('登录 Windows 时启动','',false)+formRow('启动后静默驻留托盘','',false))+section('桌面集成')+box(row('默认邮件应用','mailto: 链接和 .eml 文件',outline('设置关联','associations')));
@@ -1600,6 +1636,17 @@ const english={
   "舒适 · 3 行": "Comfortable · 3 lines",
   "紧凑 · 2 行": "Compact · 2 lines",
   "正文默认缩放": "Default message zoom",
+  "字体": "Font",
+  "推荐": "Recommended",
+  "平台": "Platform",
+  "已安装字体": "Installed fonts",
+  "推荐字体（默认）": "Recommended (default)",
+  "系统原生字体（Windows：Segoe UI · 微软雅黑）": "System native (Windows: Segoe UI · Microsoft YaHei)",
+  "恢复默认": "Reset to default",
+  "字体预览": "Font preview",
+  "Windows：Segoe UI · 微软雅黑": "Windows: Segoe UI · Microsoft YaHei",
+  "默认检测系统已安装的推荐字体（Inter、Noto Sans SC）；未找到时使用平台原生字体。保存后于下次启动生效，应用于界面与邮件正文；等宽源码与 Emoji 不受影响。": "Checks for installed recommended fonts (Inter, Noto Sans SC) by default; falls back to the platform’s native fonts when they are missing. Saved changes take effect on the next launch and apply to the interface and message body; monospaced source and Emoji are unchanged.",
+  "已恢复推荐字体": "Restored the recommended font",
   "启动与关闭": "Startup and exit",
   "关闭主窗口时": "When closing the main window",
   "直接退出": "Quit",
@@ -2484,6 +2531,9 @@ function englishLabel(source,element) {
 const originalLabels=new WeakMap();
 function translateApp() {
   app.lang=language;
+  translateLabels(app);
+}
+function translateLabels(root) {
   function translate(node,element) {
     if(language==='zh-CN') {
       if(originalLabels.has(node)) node.nodeValue=originalLabels.get(node);
@@ -2498,18 +2548,22 @@ function translateApp() {
       node.nodeValue=value.replace(source,()=>translated);
     }
   }
-  const walker=document.createTreeWalker(app,NodeFilter.SHOW_TEXT);
+  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
   while(walker.nextNode()) {
     const element=walker.currentNode.parentElement;
     if(!element.closest('textarea,pre,code,svg,.avatar,.subject,.sender,.line3,.headline h1,.address .pill,.minDraft strong,.letter:not(:has(.banner,.empty,.progress))')) {
       translate(walker.currentNode,element);
     }
   }
-  for(const el of app.querySelectorAll('[title],[aria-label],[placeholder]')) {
+  for(const el of root.querySelectorAll('[title],[aria-label],[placeholder]')) {
     for(const attr of ['title','aria-label','placeholder']) {
       const node=el.getAttributeNode(attr);
       if(node) translate(node,el);
     }
+  }
+  for(const el of root.querySelectorAll('optgroup[label]')) {
+    const node=el.getAttributeNode('label');
+    if(node) translate(node,el);
   }
 }
 let previous='inbox';
@@ -2692,8 +2746,9 @@ let noticeTimer;
 function flash(text) {
   clearTimeout(noticeTimer);
   $('.toast')?.remove();
-  app.insertAdjacentHTML('beforeend',toast(language==='en'?(english[text]||text):text));
+  app.insertAdjacentHTML('beforeend',toast(text));
   const notice=$('.toast');
+  translateLabels(notice);
   noticeTimer=setTimeout(()=>notice.remove(),2800);
 }
 function openMail(i,focus=false) {
@@ -2836,6 +2891,7 @@ function activate(action,btn) {
       }
       flash('设置已应用到本次预览');
       break;
+    case 'resetFont':fontChoice='recommended';render();$('#font')?.focus({preventScroll:true});flash('已恢复推荐字体');break;
     case 'dismiss':btn.closest('.toast')?.remove();break;
     case 'drop':btn.closest('.setting')?.remove();break;
     case 'reorder': {
@@ -2888,6 +2944,7 @@ app.addEventListener('change',e=>{
     case 'theme':case 'language':setPreference(control.id,control.value);break;
     case 'density':compact=!!control.selectedIndex;break;
     case 'zoom':zoom=parseInt(control.value);break;
+    case 'font':fontChoice=control.value;render();$('#font')?.focus({preventScroll:true});break;
     case 'protocol':protocol=control.value;render();break;
     case 'proxy':if(control.selectedIndex>=2&&current!=='proxy') navigate('proxy');break;
     case 'undo':$('#seconds').disabled=!control.checked;break;
