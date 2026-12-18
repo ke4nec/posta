@@ -29,6 +29,7 @@ impl Selection<'_> {
         let Some(first) = self.messages.first() else {
             return Ok(None);
         };
+        let pop = self.profiles.iter().any(|p| p.id == first.account && p.pop);
         let sources: HashSet<_> = self.messages.iter().map(|r| r.folder.as_str()).collect();
         let mut available = false;
         let mut target = None;
@@ -38,14 +39,19 @@ impl Selection<'_> {
             }
             available = true;
             if ui
-                .menu_item(format!("移至 {}", decode_folder(&folder)))
+                .menu_item(
+                    crate::i18n::message("move-to-folder")
+                        .arg("folder", zh::folder_name(&decode_folder(&folder), pop))
+                        .to_string(),
+                )
                 .clicked()
             {
                 target = Some(Tool::Move(folder));
             }
         }
         if !available {
-            ui.menu_item(zh::NO_TARGET_FOLDER).disabled(true);
+            ui.menu_item(crate::i18n::label!("no-target-folder"))
+                .disabled(true);
         }
         Ok(target)
     }
@@ -64,26 +70,39 @@ impl Selection<'_> {
         }
         let mut tool = None;
         ui.flow().w_fill().gap(5).items_center().children(|ui| {
-            if !batch && ui.button("多选").small().clicked() {
+            if !batch
+                && ui
+                    .button(crate::i18n::label!("select-multiple"))
+                    .small()
+                    .clicked()
+            {
                 tool = Some(Tool::Select);
             }
             for (label, action) in [
                 (
-                    if batch { zh::MARK_READ } else { "已读" },
+                    if batch {
+                        crate::i18n::label!("mark-read")
+                    } else {
+                        crate::i18n::label!("read")
+                    },
                     MailAction::Read(true),
                 ),
                 (
-                    if batch { zh::MARK_UNREAD } else { "未读" },
+                    if batch {
+                        crate::i18n::label!("mark-unread")
+                    } else {
+                        crate::i18n::label!("unread")
+                    },
                     MailAction::Read(false),
                 ),
-                (zh::ADD_STAR, MailAction::Star(true)),
-                (zh::REMOVE_STAR, MailAction::Star(false)),
-                (zh::BATCH_TAGS, MailAction::Tags),
-                (zh::MAIL_PRIORITY, MailAction::Tags),
-                ("归档", MailAction::Archive),
-                ("垃圾邮件", MailAction::Junk),
-                ("移至回收站", MailAction::Trash),
-                ("移回收件箱", MailAction::Restore),
+                (crate::i18n::label!("add-star"), MailAction::Star(true)),
+                (crate::i18n::label!("remove-star"), MailAction::Star(false)),
+                (crate::i18n::label!("batch-tags"), MailAction::Tags),
+                (crate::i18n::label!("mail-priority"), MailAction::Tags),
+                (crate::i18n::label!("archive"), MailAction::Archive),
+                (crate::i18n::label!("junk"), MailAction::Junk),
+                (crate::i18n::label!("move-to-trash"), MailAction::Trash),
+                (crate::i18n::label!("move-to-inbox"), MailAction::Restore),
             ] {
                 if (!batch && matches!(action, MailAction::Tags))
                     || (action == MailAction::Restore && (!can_restore || empty))
@@ -104,7 +123,7 @@ impl Selection<'_> {
                 }
             }
             let button = ui
-                .button(zh::TARGET_FOLDER)
+                .button(crate::i18n::label!("target-folder"))
                 .icon(cpui::IconName::Folder)
                 .disabled(empty || mixed);
             let trigger = if batch {
@@ -124,7 +143,7 @@ impl Selection<'_> {
                 tool = Some(folder);
             }
             if ui
-                .button("永久删除")
+                .button(crate::i18n::label!("delete-permanently"))
                 .small()
                 .danger()
                 .disabled(!precise)
@@ -135,20 +154,23 @@ impl Selection<'_> {
             Ok::<_, Error>(())
         })?;
         if mixed {
-            super::Banner::Warning.show(ui, zh::MIXED_MOVE, None);
+            super::Banner::Warning.show(ui, crate::i18n::label!("mixed-move"), None);
         }
         if messages.iter().any(|r| !r.star_writable) {
             ui.text(if can_star {
-                zh::STAR_SELECTION_LOCKED
+                crate::i18n::label!("star-selection-locked")
             } else {
-                zh::STAR_LOCKED
+                crate::i18n::label!("star-locked")
             })
             .text_sm()
             .muted()
             .w_fill();
         }
         if !empty && !precise {
-            ui.text(zh::NO_EXACT_DELETE).text_sm().muted().w_fill();
+            ui.text(crate::i18n::label!("no-exact-delete"))
+                .text_sm()
+                .muted()
+                .w_fill();
         }
         Ok(tool)
     }
@@ -168,7 +190,13 @@ impl Selection<'_> {
             .gap(8)
             .children(|ui| {
                 ui.row().w_fill().items_center().gap(5).children(|ui| {
-                    if narrow && ui.button(zh::BACK).ghost().small().clicked() {
+                    if narrow
+                        && ui
+                            .button(crate::i18n::label!("back"))
+                            .ghost()
+                            .small()
+                            .clicked()
+                    {
                         tool = Some(Tool::Back);
                     }
                     ui.text(zh::batch_title(self.messages.len()))
@@ -176,12 +204,16 @@ impl Selection<'_> {
                         .truncate()
                         .font_semibold()
                         .text_size(if narrow { 18 } else { 22 });
-                    if ui.button(zh::CANCEL_SELECTION).ghost().clicked() {
+                    if ui
+                        .button(crate::i18n::label!("cancel-selection"))
+                        .ghost()
+                        .clicked()
+                    {
                         tool = Some(Tool::Cancel);
                     }
                 });
                 ui.row().pt(12).children(|ui| {
-                    ui.text(zh::ORGANIZE_MAIL)
+                    ui.text(crate::i18n::label!("organize-mail"))
                         .text_size(13)
                         .font_semibold()
                         .muted();
@@ -199,11 +231,11 @@ impl Selection<'_> {
                         ui.column().fill().children(|ui| {
                             ui.row().fill().items_center().gap(12).children(|ui| {
                                 ui.column().w_fill().gap(3).children(|ui| {
-                                    ui.text(&message.subject)
+                                    ui.text(crate::zh::subject(&message.subject))
                                         .w_fill()
                                         .truncate()
                                         .font_semibold()
-                                        .tooltip(&message.subject);
+                                        .tooltip(crate::zh::subject(&message.subject));
                                     ui.text(&message.name).w_fill().truncate().text_sm().muted();
                                 });
                                 if let Some((index, profile)) = self
@@ -282,8 +314,8 @@ fn undo_notice(ui: &mut Ui<'_>, count: usize, seconds: i64, shown: f32) -> Optio
                     let mut action_theme = theme;
                     action_theme.foreground = link;
                     if ui.with_theme(action_theme, |ui| {
-                        ui.button(zh::UNDO_TRASH)
-                            .aria_label(zh::UNDO_TRASH_LABEL)
+                        ui.button(crate::i18n::label!("undo-trash"))
+                            .aria_label(crate::i18n::label!("undo-trash-label"))
                             .small()
                             .ghost()
                             .clicked()
@@ -291,12 +323,12 @@ fn undo_notice(ui: &mut Ui<'_>, count: usize, seconds: i64, shown: f32) -> Optio
                         return Some(NoticeAction::Undo);
                     }
                     if ui
-                        .button(zh::DISMISS_TRASH)
+                        .button(crate::i18n::label!("dismiss-trash"))
                         .icon(cpui::IconName::Close)
                         .icon_only()
                         .small()
                         .ghost()
-                        .tooltip(zh::DISMISS_TRASH)
+                        .tooltip(crate::i18n::label!("dismiss-trash"))
                         .clicked()
                     {
                         return Some(NoticeAction::Dismiss);
@@ -331,7 +363,7 @@ pub struct Organizer {
     confirm: Vec<(i64, Location)>,
     viewing: Option<i64>,
     since: Option<Instant>,
-    pub summary: String,
+    pub summary: Option<Summary>,
 }
 
 impl Organizer {
@@ -359,7 +391,7 @@ impl Organizer {
         match event {
             Some(NoticeAction::Undo) => {
                 let removed = store.undo_trash(batch)?;
-                self.summary = zh::trash_undone(removed, batch.len());
+                self.summary = Some(Summary::Undone(removed, batch.len()));
                 self.trash_notices.pop();
                 ui.request_repaint();
                 Ok(true)
@@ -449,36 +481,49 @@ impl Organizer {
                     ui.text(format!(
                         "{} · {}",
                         profile.short_name(&profiles),
-                        decode_folder(&task.folder)
+                        zh::folder_name(&decode_folder(&task.folder), profile.pop)
                     ))
                     .truncate();
                     match task.state.as_str() {
                         "preview" => {
                             let suffix = if task.operation == "remove" {
-                                " 并移除文件夹"
+                                crate::i18n::label!("and-remove-folder")
                             } else {
                                 ""
                             };
-                            ui.text(format!("永久删除 {} 封{suffix}？", task.count))
-                                .text_sm();
-                            if ui.button("取消").small().clicked() {
+                            ui.text(
+                                crate::i18n::message("delete-count")
+                                    .arg("count", task.count)
+                                    .arg("suffix", suffix)
+                                    .to_string(),
+                            )
+                            .text_sm();
+                            if ui.button(crate::i18n::label!("cancel")).small().clicked() {
                                 confirmation = Some(false);
                             }
-                            if ui.button("核对并删除").small().danger().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("review-and-delete"))
+                                .small()
+                                .danger()
+                                .clicked()
+                            {
                                 ui.open_dialog("clear-folder");
                             }
                             if ui
                                 .alert_dialog(
                                     "clear-folder",
-                                    format!("永久删除 {} 封{suffix}？", task.count),
+                                    crate::i18n::message("delete-count")
+                                        .arg("count", task.count)
+                                        .arg("suffix", suffix)
+                                        .to_string(),
                                 )
                                 .description(format!(
                                     "{} · {}",
                                     profile.short_name(&profiles),
-                                    decode_folder(&task.folder)
+                                    zh::folder_name(&decode_folder(&task.folder), profile.pop)
                                 ))
-                                .cancel("取消")
-                                .confirm("永久删除")
+                                .cancel(crate::i18n::label!("cancel"))
+                                .confirm(crate::i18n::label!("delete-permanently"))
                                 .danger()
                                 .confirmed()
                             {
@@ -486,13 +531,14 @@ impl Organizer {
                             }
                         }
                         "failed" => {
-                            ui.text("操作中断，请同步后核对").text_sm();
-                            if ui.button("知道了").small().clicked() {
+                            ui.text(crate::i18n::label!("operation-interrupted-sync-and-check"))
+                                .text_sm();
+                            if ui.button(crate::i18n::label!("got-it")).small().clicked() {
                                 confirmation = Some(false);
                             }
                         }
                         _ => {
-                            ui.text("正在核对文件夹…").text_sm();
+                            ui.text(crate::i18n::label!("checking-folders")).text_sm();
                         }
                     }
                 });
@@ -503,11 +549,22 @@ impl Organizer {
             return Ok(false);
         }
         ui.scroll().w_fill().max_h(86).px(12).children(|ui| {
-            if ui.button("收件箱").small().ghost().clicked() {
+            if ui
+                .button(crate::i18n::label!("ui-inbox"))
+                .small()
+                .ghost()
+                .clicked()
+            {
                 self.folder = "INBOX".into();
             }
             for (a, name) in &folders {
-                if a == account && ui.button(decode_folder(name)).small().ghost().clicked() {
+                if a == account
+                    && ui
+                        .button(zh::folder_name(&decode_folder(name), profile.pop))
+                        .small()
+                        .ghost()
+                        .clicked()
+                {
                     self.folder = name.clone();
                 }
             }
@@ -522,9 +579,9 @@ impl Organizer {
             let change = ui.row().w_fill().px(12).gap(4).children(|ui| {
                 if ui
                     .button(if pinned {
-                        "取消固定"
+                        crate::i18n::label!("unpin")
                     } else {
-                        "固定文件夹"
+                        crate::i18n::label!("pin-folder")
                     })
                     .small()
                     .ghost()
@@ -532,7 +589,13 @@ impl Organizer {
                 {
                     return Some(store.pin(account, folder, !pinned));
                 }
-                if pinned && ui.button("置顶").small().ghost().clicked() {
+                if pinned
+                    && ui
+                        .button(crate::i18n::label!("pin-to-top"))
+                        .small()
+                        .ghost()
+                        .clicked()
+                {
                     return Some(store.reorder(None, Some((account, folder))));
                 }
                 None
@@ -556,49 +619,67 @@ impl Organizer {
                 ui.text(format!(
                     "{} · {}",
                     profile.short_name(&profiles),
-                    decode_folder(folder)
+                    zh::folder_name(&decode_folder(folder), profile.pop)
                 ))
                 .truncate()
                 .text_sm();
                 if !profile.pop {
                     self.editing_folder = ui
                         .text_input(&mut self.name)
-                        .placeholder("文件夹名称")
+                        .placeholder(crate::i18n::label!("folder-name"))
                         .w_fill()
                         .response()
                         .focused();
-                    if ui.button("新建").small().clicked() {
+                    if ui.button(crate::i18n::label!("create")).small().clicked() {
                         request = Some("create");
                     }
                     if custom {
-                        if ui.button("重命名").small().clicked() {
+                        if ui.button(crate::i18n::label!("rename")).small().clicked() {
                             request = Some("rename");
                         }
-                        if ui.button("删除文件夹").small().disabled(!precise).clicked() {
+                        if ui
+                            .button(crate::i18n::label!("delete-folder"))
+                            .small()
+                            .disabled(!precise)
+                            .clicked()
+                        {
                             request = Some("remove");
                         }
                     }
                 }
-                if clearable && ui.button("清空").small().disabled(!precise).clicked() {
+                if clearable
+                    && ui
+                        .button(crate::i18n::label!("ui-clear"))
+                        .small()
+                        .disabled(!precise)
+                        .clicked()
+                {
                     request = Some("clear");
                 }
             });
         if !precise {
-            ui.text("服务器缺少精确清除能力，已停用永久删除和清空")
+            ui.text(crate::i18n::label!("permanent-deletion-and-emptying-are"))
                 .text_sm()
                 .muted();
         }
         if custom {
             ui.row().w_fill().px(12).gap(6).children(|ui| {
                 for (role, label) in [
-                    ("trash", "回收站"),
-                    ("archive", "归档"),
-                    ("junk", "垃圾邮件"),
-                    ("drafts", "草稿"),
-                    ("sent", "已发送"),
+                    ("trash", crate::i18n::label!("trash-folder")),
+                    ("archive", crate::i18n::label!("archive")),
+                    ("junk", crate::i18n::label!("junk")),
+                    ("drafts", crate::i18n::label!("draft")),
+                    ("sent", crate::i18n::label!("sent")),
                 ] {
                     if store.role(account, role).is_err()
-                        && ui.button(format!("设为{label}")).small().clicked()
+                        && ui
+                            .button(
+                                crate::i18n::message("assign-role")
+                                    .arg("label", label)
+                                    .to_string(),
+                            )
+                            .small()
+                            .clicked()
                     {
                         map = Some(role);
                     }
@@ -658,34 +739,53 @@ impl Organizer {
             }
         }
         self.editing_folder = false;
-        if self.expanded || self.folder_panel || !self.issues.is_empty() || !self.summary.is_empty()
-        {
+        if self.expanded || self.folder_panel || !self.issues.is_empty() || self.summary.is_some() {
             ui.row()
                 .w_fill()
                 .items_center()
                 .px(12)
                 .gap(6)
                 .children(|ui| {
-                    if self.expanded && ui.button("收起整理").small().ghost().clicked() {
+                    if self.expanded
+                        && ui
+                            .button(crate::i18n::label!("hide-organization-tools"))
+                            .small()
+                            .ghost()
+                            .clicked()
+                    {
                         self.expanded = false;
                         self.clear_selection();
-                        self.summary.clear();
+                        self.summary = None;
                     }
-                    if self.folder_panel && ui.button("收起文件夹").small().ghost().clicked() {
+                    if self.folder_panel
+                        && ui
+                            .button(crate::i18n::label!("collapse-folders"))
+                            .small()
+                            .ghost()
+                            .clicked()
+                    {
                         self.folder_panel = false;
                     }
                     if !self.issues.is_empty()
                         && ui
-                            .button(format!("同步冲突 {}", self.issues.len()))
+                            .button(
+                                crate::i18n::message("sync-conflicts")
+                                    .arg("count", self.issues.len())
+                                    .to_string(),
+                            )
                             .small()
                             .clicked()
                     {
                         self.conflicts = !self.conflicts;
                     }
-                    if !self.summary.is_empty() {
-                        ui.text(&self.summary).w_fill().truncate().text_sm().muted();
-                        if super::action(ui, cpui::IconName::Close, "关闭操作提示") {
-                            self.summary.clear();
+                    if let Some(summary) = &self.summary {
+                        ui.text(summary).w_fill().truncate().text_sm().muted();
+                        if super::action(
+                            ui,
+                            cpui::IconName::Close,
+                            crate::i18n::label!("dismiss-action-notice"),
+                        ) {
+                            self.summary = None;
                         }
                     }
                 });
@@ -699,24 +799,35 @@ impl Organizer {
                     ui.row().w_fill().gap(5).items_center().children(|ui| {
                         ui.text(subject).w_fill().truncate();
                         ui.text(match phase.as_str() {
-                            "copy_only" => "服务器仅支持复制",
-                            "unsupported" => "服务器无法精确删除",
-                            "unmapped" => "已移动，目标位置待核对",
-                            "copied" => "已复制，原件待处理",
-                            _ => "原信或操作结果待核对",
+                            "copy_only" => crate::i18n::label!("server-only-supports-copying"),
+                            "unsupported" => {
+                                crate::i18n::label!("server-cannot-selectively-delete-messages")
+                            }
+                            "unmapped" => crate::i18n::label!("moved-check-destination"),
+                            "copied" => crate::i18n::label!("copied-original-pending"),
+                            _ => crate::i18n::label!("check-the-original-or-operation"),
                         })
                         .text_sm();
-                        if phase == "copy_only" && ui.button("仅复制，保留原件").small().clicked()
+                        if phase == "copy_only"
+                            && ui
+                                .button(crate::i18n::label!("copy-and-keep-original"))
+                                .small()
+                                .clicked()
                         {
                             resolve = Some((*id, true));
                         }
                         if phase == "conflict"
                             && let Some(key) = key
-                            && ui.button("对选中邮件重做标记").small().clicked()
+                            && ui
+                                .button(crate::i18n::label!("reapply-flag-to-selected-messages"))
+                                .small()
+                                .clicked()
                         {
                             redo = Some((*id, key));
                         }
-                        if phase != "copied" && ui.button("忽略").small().clicked() {
+                        if phase != "copied"
+                            && ui.button(crate::i18n::label!("ignore")).small().clicked()
+                        {
                             resolve = Some((*id, false));
                         }
                     });
@@ -733,11 +844,12 @@ impl Organizer {
             ui.column().w_fill().px(12).pb(6).gap(4).children(|ui| {
                 let tool = selection.controls(ui, store, false)?;
                 ui.row().w_fill().gap(6).items_center().children(|ui| {
-                    ui.text("自动已读").text_sm();
+                    ui.text(crate::i18n::label!("mark-as-read-automatically"))
+                        .text_sm();
                     ui.segmented(auto).small().children(|s| {
-                        s.item(255, "关闭");
-                        s.item(0, "立即");
-                        s.item(2, "2 秒");
+                        s.item(255, crate::i18n::label!("close"));
+                        s.item(0, crate::i18n::label!("immediately"));
+                        s.item(2, crate::i18n::label!("label-2-seconds"));
                     });
                 });
                 Ok::<_, Error>(tool)
@@ -796,7 +908,7 @@ impl Organizer {
             for key in keys {
                 let location = store.locate(key)?;
                 if delete && !store.precise(&location.account)? {
-                    self.summary = "服务器不支持精确清除".into();
+                    self.summary = Some(Summary::Unsupported);
                     return Ok(changed);
                 }
                 targets.push((key, location));
@@ -818,14 +930,22 @@ impl Organizer {
                     .filter(|(_, a)| a.account == profile.id)
                     .count();
                 if count > 0 {
-                    names.push(format!("{} {count} 封", profile.short_name(&profiles)));
+                    names.push(
+                        crate::i18n::message("account-count")
+                            .arg("account", profile.short_name(&profiles))
+                            .arg("count", count)
+                            .to_string(),
+                    );
                 }
             }
             if ui
-                .alert_dialog("delete-mail", "永久删除所选邮件？")
+                .alert_dialog(
+                    "delete-mail",
+                    crate::i18n::label!("permanently-delete-selected-messages"),
+                )
                 .description(names.join("、"))
-                .cancel("取消")
-                .confirm("永久删除")
+                .cancel(crate::i18n::label!("cancel"))
+                .confirm(crate::i18n::label!("delete-permanently"))
                 .danger()
                 .confirmed()
             {
@@ -899,26 +1019,64 @@ impl Organizer {
             && !self.expanded
             && matches!(change, Some(Change::Read(true)))
             && counts.values().all(|(_, failed)| *failed == 0);
-        self.summary = counts
-            .iter()
-            .map(|(id, (ok, failed))| {
-                let name = profiles
-                    .iter()
-                    .find(|p| p.id == *id)
-                    .map(|p| p.short_name(&profiles))
-                    .unwrap_or(id);
-                format!("{name} 已受理 {ok} 封，失败 {failed} 封")
-            })
-            .collect::<Vec<_>>()
-            .join(" · ");
-        if automatic || show_trash_only {
-            self.summary.clear();
-        }
-        if missing {
-            self.folder_panel = true;
-            self.summary.insert_str(0, "请先指定特殊文件夹 · ");
-        }
+        let results = if automatic || show_trash_only {
+            Vec::new()
+        } else {
+            counts
+                .into_iter()
+                .map(|(id, (accepted, failed))| {
+                    let name = profiles
+                        .iter()
+                        .find(|p| p.id == id)
+                        .map(|profile| profile.short_name(&profiles).to_owned())
+                        .unwrap_or(id);
+                    (name, accepted, failed)
+                })
+                .collect::<Vec<_>>()
+        };
+        self.summary =
+            (missing || !results.is_empty()).then_some(Summary::Results { missing, results });
+        self.folder_panel |= missing;
         self.clear_selection();
         Ok(true)
+    }
+}
+
+pub enum Summary {
+    Undone(usize, usize),
+    Unsupported,
+    Results {
+        missing: bool,
+        results: Vec<(String, usize, usize)>,
+    },
+}
+
+impl std::fmt::Display for Summary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Undone(count, total) => f.write_str(&zh::trash_undone(*count, *total)),
+            Self::Unsupported => f.write_str(crate::i18n::label!(
+                "server-cannot-selectively-expunge-messages"
+            )),
+            Self::Results { missing, results } => {
+                if *missing {
+                    f.write_str(crate::i18n::label!("assign-special-folder-first"))?;
+                }
+                for (index, (name, accepted, failed)) in results.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(" · ")?;
+                    }
+                    write!(
+                        f,
+                        "{}",
+                        crate::i18n::message("action-result")
+                            .arg("name", name)
+                            .arg("ok", *accepted)
+                            .arg("failed", *failed)
+                    )?;
+                }
+                Ok(())
+            }
+        }
     }
 }

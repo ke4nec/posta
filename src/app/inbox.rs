@@ -19,9 +19,9 @@ pub use crate::components::library::{Filter, Folder};
 impl Folder {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Inbox => zh::INBOX,
-            Self::Starred => zh::STARS,
-            Self::Account(_) | Self::Server(_) => "邮箱",
+            Self::Inbox => crate::i18n::label!("inbox"),
+            Self::Starred => crate::i18n::label!("stars"),
+            Self::Account(_) | Self::Server(_) => crate::i18n::label!("mailbox"),
         }
     }
 }
@@ -97,7 +97,7 @@ impl Inbox {
         inbox
     }
 
-    pub fn title(&self) -> &str {
+    pub fn title(&self, accounts: &[crate::account::Account]) -> &str {
         if self.library.active() {
             if let Some(id) = self.library.smart
                 && let Some((_, name, _)) = self.library.catalog.searches.iter().find(|v| v.0 == id)
@@ -105,13 +105,16 @@ impl Inbox {
                 return name;
             }
             if !self.library.criteria.contact.is_empty() {
-                return "往来邮件";
+                return crate::i18n::label!("contact-mail");
             }
-            return "搜索结果";
+            return crate::i18n::label!("search-results");
         }
         match self.folder {
             Folder::Account(i) => &self.labels[i],
-            Folder::Server(i) => &self.folders[i].1,
+            Folder::Server(i) => {
+                let (owner, name) = &self.folders[i];
+                zh::folder_name(name, accounts.iter().any(|a| a.id == *owner && a.pop))
+            }
             other => other.title(),
         }
     }

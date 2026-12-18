@@ -32,14 +32,18 @@ fn attachment_notice(ui: &mut Ui<'_>, files: &[Attachment], limit: Option<usize>
         maximum = format!("{limit} B");
     }
     let level = match encoded.cmp(&limit) {
-        std::cmp::Ordering::Less => "接近",
-        std::cmp::Ordering::Equal => "达到",
-        std::cmp::Ordering::Greater => "超过",
+        std::cmp::Ordering::Less => crate::i18n::label!("near"),
+        std::cmp::Ordering::Equal => crate::i18n::label!("at"),
+        std::cmp::Ordering::Greater => crate::i18n::label!("above"),
     };
-    let notice = ui.alert(format!(
-        "附件 {}，预计传输 {expected}，{level}服务器 {maximum} 限制。",
-        file_size(total)
-    ));
+    let notice = ui.alert(
+        crate::i18n::message("size-notice")
+            .arg("size", file_size(total))
+            .arg("expected", expected)
+            .arg("level", level)
+            .arg("maximum", maximum)
+            .to_string(),
+    );
     if exceeded {
         notice.danger();
     } else {
@@ -80,48 +84,57 @@ impl SenderPicker {
         }
         let mut choice = None;
         let palette = super::Palette::for_theme(ui.theme());
-        ui.dialog(KEY).title(zh::CHOOSE_SENDER).children(|ui| {
-            ui.text(zh::NO_DEFAULT_SENDER).muted();
-            ui.scroll().w_fill().max_h(320).gap(4).children(|ui| {
-                for (index, account) in accounts.iter().enumerate() {
-                    let color = account.color.unwrap_or(index) % palette.accounts.len();
-                    ui.row().w_fill().items_center().gap(10).children(|ui| {
-                        ui.row()
-                            .size(8, 8)
-                            .rounded_full()
-                            .bg(palette.accounts[color]);
-                        ui.column().w_fill().gap(2).children(|ui| {
-                            if !account.label.is_empty() && account.label != account.email {
-                                ui.text(&account.label).font_semibold().truncate();
+        ui.dialog(KEY)
+            .title(crate::i18n::label!("choose-sender"))
+            .children(|ui| {
+                ui.text(crate::i18n::label!("no-default-sender")).muted();
+                ui.scroll().w_fill().max_h(320).gap(4).children(|ui| {
+                    for (index, account) in accounts.iter().enumerate() {
+                        let color = account.color.unwrap_or(index) % palette.accounts.len();
+                        ui.row().w_fill().items_center().gap(10).children(|ui| {
+                            ui.row()
+                                .size(8, 8)
+                                .rounded_full()
+                                .bg(palette.accounts[color]);
+                            ui.column().w_fill().gap(2).children(|ui| {
+                                if !account.label.is_empty() && account.label != account.email {
+                                    ui.text(&account.label).font_semibold().truncate();
+                                }
+                                ui.text(&account.email)
+                                    .text_sm()
+                                    .muted()
+                                    .truncate()
+                                    .tooltip(&account.email);
+                            });
+                            if ui
+                                .button(crate::i18n::label!("use-sender"))
+                                .aria_label(format!(
+                                    "{} {}",
+                                    crate::i18n::label!("use-sender"),
+                                    account.email
+                                ))
+                                .ghost()
+                                .clicked()
+                            {
+                                choice = Some(SenderChoice::Use(index));
                             }
-                            ui.text(&account.email)
-                                .text_sm()
-                                .muted()
-                                .truncate()
-                                .tooltip(&account.email);
                         });
-                        if ui
-                            .button(zh::USE_SENDER)
-                            .aria_label(format!("{} {}", zh::USE_SENDER, account.email))
-                            .ghost()
-                            .clicked()
-                        {
-                            choice = Some(SenderChoice::Use(index));
-                        }
-                    });
+                    }
+                });
+                if let Some(error) = self.error {
+                    ui.alert(error).danger();
                 }
+                ui.row().items_center().w_fill().children(|ui| {
+                    ui.checkbox(
+                        &mut self.remember,
+                        crate::i18n::label!("make-default-sender"),
+                    );
+                    ui.spacer();
+                    if ui.button(crate::i18n::label!("cancel")).clicked() {
+                        choice = Some(SenderChoice::Cancel);
+                    }
+                });
             });
-            if let Some(error) = self.error {
-                ui.alert(error).danger();
-            }
-            ui.row().items_center().w_fill().children(|ui| {
-                ui.checkbox(&mut self.remember, zh::MAKE_DEFAULT_SENDER);
-                ui.spacer();
-                if ui.button(zh::CANCEL).clicked() {
-                    choice = Some(SenderChoice::Cancel);
-                }
-            });
-        });
         if let Some(SenderChoice::Use(index)) = choice
             && self.remember
         {
@@ -155,7 +168,7 @@ pub struct Editor {
     dirty: Option<Instant>,
     saved: bool,
     editing: bool,
-    warning: Option<&'static str>,
+    warning: Option<crate::i18n::Notice>,
     confirmation: Option<Confirmation>,
     recipients: super::recipients::Recipients,
     pub restore: bool,
@@ -287,7 +300,7 @@ impl Editor {
                 .position(|p| p.id == self.draft.content.account)
         };
         if !sample && accounts.is_empty() {
-            ui.text(zh::NO_ACCOUNT).muted();
+            ui.text(crate::i18n::label!("no-account")).muted();
             return;
         }
         if let Some(index) = current {
@@ -305,7 +318,7 @@ impl Editor {
             }
         } else {
             if current.is_none() {
-                choices.push((None, zh::CHOOSE_SENDER.into()));
+                choices.push((None, crate::i18n::label!("choose-sender").into()));
             }
             for (index, account) in accounts.iter().enumerate() {
                 choices.push((Some(index), account.sender_label()));
@@ -315,7 +328,7 @@ impl Editor {
             ui.text(&choices[0].1).w_fill().truncate();
         } else if ui
             .select(&mut current, &choices)
-            .aria_label(zh::CHANGE_ACCOUNT)
+            .aria_label(crate::i18n::label!("change-account"))
             .disabled_options(&[None])
             .w_fill()
             .changed()
@@ -328,6 +341,10 @@ impl Editor {
                 self.switch_sender(accounts, index, false);
             }
         }
+    }
+
+    pub fn confirming(&self) -> bool {
+        self.confirmation.is_some() && !self.collapsed
     }
 
     pub fn request_discard(&mut self) {
@@ -355,7 +372,7 @@ impl Editor {
                 true
             }
             Err(error) => {
-                self.warning = Some(error.message());
+                self.warning = Some(crate::i18n::Notice::Error(error));
                 self.dirty = None;
                 self.collapsed = false;
                 false
@@ -380,7 +397,7 @@ impl Editor {
                     ));
                     self.changed();
                 }
-                Err(_) => self.warning = Some("附件无法读取，请重新选择文件"),
+                Err(_) => self.warning = Some(crate::i18n::Notice::AttachmentRead),
             }
         }
     }
@@ -436,12 +453,13 @@ impl Editor {
                 .and_then(|paths| paths.first())
             {
                 self.warning = Some(if self.draft.export(path).is_ok() {
-                    "已另存草稿和附件"
+                    crate::i18n::Notice::ExportedDraft
                 } else {
-                    "另存失败，请检查磁盘空间和权限"
+                    crate::i18n::Notice::DraftSaveFailed
                 });
             }
         }
+        let field_width = if crate::i18n::english() { 70. } else { 44. };
         let full = !self.collapsed && width < super::MailLayout::TWO_PANE_WIDTH;
         let right = if full { 0.0 } else { 18.0 };
         let bottom = if full || self.collapsed { 0.0 } else { 16.0 };
@@ -482,7 +500,7 @@ impl Editor {
                             .size(16)
                             .text_color(super::Palette::for_theme(theme).accent);
                         ui.text(if self.subject.is_empty() {
-                            zh::NEW
+                            crate::i18n::label!("compose-new")
                         } else {
                             &self.subject
                         })
@@ -490,20 +508,20 @@ impl Editor {
                         .w_fill()
                         .truncate();
                         if self.collapsed {
-                            if action(ui, IconName::Expand, zh::RESUME) {
+                            if action(ui, IconName::Expand, crate::i18n::label!("resume")) {
                                 self.collapsed = false;
                                 self.restore = true;
                             }
-                        } else if action(ui, IconName::Minus, zh::MINIMIZE) {
+                        } else if action(ui, IconName::Minus, crate::i18n::label!("minimize")) {
                             self.collapsed = true;
                         }
                         if !self.collapsed
                             && store.is_some()
-                            && action(ui, IconName::Close, "保存并关闭")
+                            && action(ui, IconName::Close, crate::i18n::label!("save-and-close"))
                         {
                             save_close = true;
                         }
-                        if action(ui, IconName::Trash, zh::DISCARD) {
+                        if action(ui, IconName::Trash, crate::i18n::label!("discard")) {
                             self.request_discard();
                         }
                     });
@@ -513,17 +531,21 @@ impl Editor {
                 rule(ui);
                 ui.column().fill().px(18).pb(14).gap(4).children(|ui| {
                     if self.from_mailto {
-                        super::Banner::Info.show(ui, zh::MAILTO_NOTICE, None);
+                        super::Banner::Info.show(ui, crate::i18n::label!("mailto-notice"), None);
                     }
                     let large =
                         attachment_notice(ui, &self.draft.files, profile.and_then(|p| p.size));
                     if let Some(text) = self.warning {
                         ui.row().w_fill().items_center().gap(5).children(|ui| {
                             ui.text(text).w_fill().text_sm();
-                            if ui.button("另存本地").ghost().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("save-locally"))
+                                .ghost()
+                                .clicked()
+                            {
                                 ui.show_file_dialog("save-draft", FileDialog::open_folder());
                             }
-                            if ui.button("重试保存").clicked()
+                            if ui.button(crate::i18n::label!("retry-saving")).clicked()
                                 && let Some(db) = store.as_deref_mut()
                             {
                                 self.save(db);
@@ -535,12 +557,16 @@ impl Editor {
                             accounts.iter().enumerate().find(|(_, p)| p.id == *id)
                         {
                             ui.row().w_fill().items_center().gap(6).children(|ui| {
-                                ui.text(format!("改用 {} 发送并替换签名？", next.email))
-                                    .w_fill();
-                                if ui.button("取消").clicked() {
+                                ui.text(
+                                    crate::i18n::message("switch-sender-confirm")
+                                        .arg("email", &next.email)
+                                        .to_string(),
+                                )
+                                .w_fill();
+                                if ui.button(crate::i18n::label!("cancel")).clicked() {
                                     self.confirmation = None;
                                 }
-                                if ui.button("确认切换").clicked() {
+                                if ui.button(crate::i18n::label!("confirm-switch")).clicked() {
                                     self.switch_sender(accounts, index, true);
                                 }
                             });
@@ -551,17 +577,18 @@ impl Editor {
                     if let Some(p) = profile
                         && (p.paused || !p.can_send)
                     {
-                        ui.text("账户已暂停或发信待配置，草稿可保存在本机")
+                        ui.text(crate::i18n::label!("account-paused-or-outgoing-mail"))
                             .text_sm();
                     }
                     if matches!(self.confirmation, Some(Confirmation::EmptySubject)) {
                         ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text("主题为空，仍要发送吗？").w_fill();
-                            if ui.button("取消").clicked() {
+                            ui.text(crate::i18n::label!("send-without-a-subject"))
+                                .w_fill();
+                            if ui.button(crate::i18n::label!("cancel")).clicked() {
                                 self.confirmation = None;
                             }
                             if ui
-                                .button("确认发送")
+                                .button(crate::i18n::label!("confirm-send"))
                                 .primary()
                                 .disabled(composing || large)
                                 .clicked()
@@ -572,15 +599,15 @@ impl Editor {
                     }
                     if matches!(self.confirmation, Some(Confirmation::Discard)) {
                         ui.row().w_fill().items_center().gap(5).children(|ui| {
-                            ui.text(zh::DISCARD_CONFIRM).w_fill();
-                            if ui.button(zh::KEEP).clicked() {
+                            ui.text(crate::i18n::label!("discard-confirm")).w_fill();
+                            if ui.button(crate::i18n::label!("keep")).clicked() {
                                 self.confirmation = None;
                             }
-                            if ui.button(zh::DISCARD).danger().clicked() {
+                            if ui.button(crate::i18n::label!("discard")).danger().clicked() {
                                 if let Some(db) = store.as_deref_mut()
                                     && let Err(e) = db.discard(&self.draft.id)
                                 {
-                                    self.warning = Some(e.message());
+                                    self.warning = Some(crate::i18n::Notice::Error(e));
                                 } else {
                                     remove = true;
                                 }
@@ -595,7 +622,7 @@ impl Editor {
                             .items_center()
                             .gap(8)
                             .children(|ui| {
-                                ui.text(zh::FROM).w(44).muted();
+                                ui.text(crate::i18n::label!("from")).w(field_width).muted();
                                 self.sender_field(ui, accounts, store.is_none());
                             });
                         rule(ui);
@@ -604,10 +631,10 @@ impl Editor {
                                 self.recipients.show(ui, &mut self.draft.content, entries);
                         } else {
                             ui.row().w_fill().items_center().gap(8).children(|ui| {
-                                ui.text(zh::TO).w(44).muted();
+                                ui.text(crate::i18n::label!("to")).w(field_width).muted();
                                 ui.textarea(&mut self.to)
-                                    .aria_label(zh::TO)
-                                    .placeholder(zh::PASTE)
+                                    .aria_label(crate::i18n::label!("to"))
+                                    .placeholder(crate::i18n::label!("paste"))
                                     .multiline(1)
                                     .max_rows(3)
                                     .unframed()
@@ -616,11 +643,13 @@ impl Editor {
                             rule(ui);
                         }
                         ui.row().w_fill().items_center().gap(8).children(|ui| {
-                            ui.text(zh::SUBJECT).w(44).muted();
+                            ui.text(crate::i18n::label!("compose-subject"))
+                                .w(field_width)
+                                .muted();
                             self.editing |= ui
                                 .text_input(&mut self.subject)
-                                .aria_label(zh::SUBJECT)
-                                .placeholder(zh::SUBJECT)
+                                .aria_label(crate::i18n::label!("compose-subject"))
+                                .placeholder(crate::i18n::label!("compose-subject"))
                                 .unframed()
                                 .w_fill()
                                 .response()
@@ -629,7 +658,7 @@ impl Editor {
                         rule(ui);
                         let edit = ui.column().fill().min_h(152).children(|ui| {
                             ui.textarea(&mut self.body)
-                                .aria_label(zh::BODY)
+                                .aria_label(crate::i18n::label!("body"))
                                 .unframed()
                                 .h_fill()
                                 .w_fill()
@@ -647,10 +676,12 @@ impl Editor {
                         }
                         if store.is_some() {
                             ui.row().w_fill().items_center().gap(8).children(|ui| {
-                                ui.text("签名").w(44).muted();
+                                ui.text(crate::i18n::label!("signature"))
+                                    .w(field_width)
+                                    .muted();
                                 self.editing |= ui
                                     .text_input(&mut self.signature)
-                                    .aria_label("签名")
+                                    .aria_label(crate::i18n::label!("signature"))
                                     .unframed()
                                     .w_fill()
                                     .response()
@@ -665,12 +696,16 @@ impl Editor {
                                         ui.icon(IconName::Paperclip).size(14);
                                         ui.text(format!(
                                             "{}  ·  {}",
-                                            file.name,
+                                            file.display_name(),
                                             file_size(file.data.len())
                                         ))
                                         .w_fill()
                                         .truncate();
-                                        if action(ui, IconName::Close, zh::REMOVE) {
+                                        if action(
+                                            ui,
+                                            IconName::Close,
+                                            crate::i18n::label!("remove"),
+                                        ) {
                                             delete = Some(i);
                                         }
                                     });
@@ -692,7 +727,7 @@ impl Editor {
                                 !p.paused && p.can_send && p.id == self.draft.content.account
                             });
                         if ui
-                            .button(zh::SEND)
+                            .button(crate::i18n::label!("send"))
                             .primary()
                             .icon(IconName::Send)
                             .disabled(!can_send)
@@ -705,23 +740,33 @@ impl Editor {
                                 send = true;
                             }
                         }
-                        if action(ui, IconName::Paperclip, zh::ATTACH) {
+                        if action(ui, IconName::Paperclip, crate::i18n::label!("attach")) {
                             ui.show_file_dialog("attach", FileDialog::open_files());
                         }
                         ui.spacer();
                         if store.is_some() {
                             if !self.draft.files.is_empty() {
-                                ui.text(format!("共 {}", file_size(size))).text_sm().muted();
+                                ui.text(
+                                    crate::i18n::message("attachment-total")
+                                        .arg("size", file_size(size))
+                                        .to_string(),
+                                )
+                                .text_sm()
+                                .muted();
                             }
                             if ui
-                                .button(if self.saved { "已保存" } else { "存草稿" })
+                                .button(if self.saved {
+                                    crate::i18n::label!("ui-saved")
+                                } else {
+                                    crate::i18n::label!("save-draft")
+                                })
                                 .ghost()
                                 .clicked()
                             {
                                 save_requested = true;
                             }
                         } else {
-                            ui.text(zh::TEMP).text_sm().muted();
+                            ui.text(crate::i18n::label!("temp")).text_sm().muted();
                         }
                     });
                 });
@@ -754,7 +799,7 @@ impl Editor {
                 match result {
                     Ok(()) => return true,
                     Err(error) => {
-                        self.warning = Some(error.message());
+                        self.warning = Some(crate::i18n::Notice::Error(error));
                         self.confirmation = None;
                     }
                 }

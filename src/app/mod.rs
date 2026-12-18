@@ -49,7 +49,6 @@ pub fn options() -> Options {
         .integrated_title_bar(true)
         .icon(platform::logo())
         .app_id("Posta.Desktop")
-        .locale(cpui::Locale::zh_cn())
         .font(FontSpec::Name("Segoe UI".into()))
         .mono_font(FontSpec::Name("Consolas".into()))
         .themes(Palette::theme(false), Palette::theme(true));
@@ -80,18 +79,19 @@ pub struct Posta {
     live: Option<live::Live>,
     settings: crate::settings::Settings,
     save_settings: bool,
+    saved: crate::settings::SavedSettings,
     art: Artwork,
     inbox: Option<Inbox>,
     samples: Option<Receiver<Inbox>>,
     incoming: Option<Receiver<Vec<Header>>>,
-    loading: Option<Receiver<Result<Letter, &'static str>>>,
+    loading: Option<Receiver<Result<Letter, crate::i18n::Notice>>>,
     local: Option<LocalMail>,
     reader: Reader,
     transfers: crate::components::transfer::Transfers,
     contact_transfers: crate::components::transfer::ContactTransfers,
     editor: Option<Editor>,
     sender_picker: Option<SenderPicker>,
-    message: Option<&'static str>,
+    message: Option<crate::i18n::Notice>,
     nav: f32,
     list: Option<f32>,
     collapsed: bool,
@@ -121,6 +121,7 @@ impl Default for Posta {
             live: None,
             settings: Default::default(),
             save_settings: false,
+            saved: Default::default(),
             art: Artwork::default(),
             inbox: None,
             samples: None,
@@ -167,8 +168,9 @@ impl Posta {
             list: settings.list,
             collapsed: settings.collapsed,
             reader: Reader::new(&settings),
+            saved: crate::settings::SavedSettings::new(&settings),
             settings,
-            message: (!available).then_some(zh::SETTINGS_FAILED),
+            message: (!available).then_some(crate::i18n::Notice::SettingsFailed),
             save_settings: available,
             ..Self::default()
         };
@@ -267,7 +269,7 @@ impl Posta {
 
     fn compose(&mut self, mut editor: Editor) {
         if self.sender_picker.is_some() {
-            self.message = Some(zh::CONFLICT);
+            self.message = Some(crate::i18n::Notice::Conflict);
             return;
         }
         if let Some(live) = &mut self.live {
@@ -296,7 +298,7 @@ impl Posta {
         } else if let Some(current) = &mut self.editor {
             current.collapsed = false;
             current.restore = true;
-            self.message = Some(zh::CONFLICT);
+            self.message = Some(crate::i18n::Notice::Conflict);
             return;
         }
         self.preferences.suspend();
@@ -363,7 +365,7 @@ impl Posta {
                         Err(e) => {
                             self.back();
                             if self.preferences.open {
-                                self.preferences.message = e.into();
+                                self.preferences.message = Some(e.into());
                             } else {
                                 self.message = Some(e);
                             }
@@ -375,7 +377,7 @@ impl Posta {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.back();
-                    self.message = Some(zh::READ_FAILED);
+                    self.message = Some(crate::i18n::Notice::ReadFailed);
                 }
             }
         }
@@ -499,7 +501,7 @@ impl App for Posta {
             return;
         }
         if let Err(e) = self.system_tick(app) {
-            self.message = Some(e.message());
+            self.message = Some(crate::i18n::Notice::Error(e));
         }
         if let Some(desktop) = &mut self.desktop {
             for event in desktop.poll(app) {
@@ -516,7 +518,7 @@ impl App for Posta {
                         if let Some(live) = &mut self.live
                             && let Err(error) = live.set_paused(paused)
                         {
-                            self.message = Some(error.message());
+                            self.message = Some(crate::i18n::Notice::Error(error));
                             app.show_window(Window::MAIN);
                             app.focus_window(Window::MAIN);
                         }
@@ -552,7 +554,7 @@ impl App for Posta {
     fn close_requested(&mut self, _: Window) -> bool {
         if self.transfers.busy() || self.contact_transfers.busy() || self.preferences.busy.is_some()
         {
-            self.message = Some(zh::SAVING);
+            self.message = Some(crate::i18n::Notice::Saving);
             self.confirmed = false;
             return false;
         }
@@ -578,7 +580,7 @@ impl App for Posta {
                         let paused = match live.store.pause_holds(crate::outbox::millis()) {
                             Ok(count) => count,
                             Err(e) => {
-                                self.message = Some(e.message());
+                                self.message = Some(crate::i18n::Notice::Error(e));
                                 return false;
                             }
                         };
@@ -592,7 +594,7 @@ impl App for Posta {
                         return false;
                     }
                     Err(e) => {
-                        self.message = Some(e.message());
+                        self.message = Some(crate::i18n::Notice::Error(e));
                         return false;
                     }
                     _ => {}
@@ -603,22 +605,90 @@ impl App for Posta {
             return false;
         }
         if self.save_settings
-            && let Some(root) = platform::data_root()
-            && self.settings.save(&root).is_err()
+            && let Some(root) = self
+                .live
+                .as_ref()
+                .map(|live| live.root.clone())
+                .or_else(platform::data_root)
+            && self.saved.save_on_exit(&root, &self.settings).is_err()
         {
             self.confirmed = false;
-            self.save_settings = false;
-            self.message = Some(zh::SETTINGS_FAILED);
+            self.message = Some(crate::i18n::Notice::SettingsFailed);
             return false;
         }
         true
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.preferences.quick.blocked = self.editor.as_ref().is_some_and(|e| e.confirming());
+        self.preferences.quick.composing = self.editor.as_ref().is_some_and(|e| !e.collapsed);
+        let cancel_menu = self.preferences.quick.active()
+            && ui.input().preedit.is_empty()
+            && ui.take_key(Key::Escape);
+        self.frame(ui);
+        let quick = &mut self.preferences.quick;
+        quick.menus(ui, cancel_menu);
+        if let Some(choice) = quick.selected.take() {
+            use crate::settings::Choice;
+            choice.apply(&mut self.settings);
+            match choice {
+                Choice::Language(language) => {
+                    crate::i18n::change(ui, language);
+                    if let Some(desktop) = &self.desktop {
+                        desktop.refresh_tray_text();
+                    }
+                }
+                Choice::Theme(mode) => ui.set_appearance(mode.appearance()),
+            }
+            quick.failed = if self.save_settings {
+                self.live
+                    .as_ref()
+                    .is_none_or(|live| self.saved.select(&live.root, choice).is_err())
+            } else {
+                self.desktop.is_some()
+            };
+            ui.request_repaint();
+        }
+        if quick.failed {
+            let width = (ui.window_size().0 - 24.).min(520.);
+            ui.overlay(cpui::Place::At(12., 54.))
+                .w(width)
+                .children(|ui| {
+                    let background = ui.theme().background;
+                    ui.row()
+                        .w_fill()
+                        .bg(background)
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(crate::i18n::label!("settings-save-failed"))
+                                .w_fill();
+                            if crate::components::action(
+                                ui,
+                                cpui::IconName::Close,
+                                crate::i18n::label!("close"),
+                            ) {
+                                quick.failed = false;
+                            }
+                        });
+                });
+        }
+    }
+}
+
+impl Posta {
+    fn frame(&mut self, ui: &mut Ui<'_>) {
         // CPUI would blur the focused field or submit a form before the IME finishes.
         if !ui.input().preedit.is_empty() {
-            ui.take_key(Key::Escape);
-            ui.take_key(Key::Enter);
+            for key in [
+                Key::Escape,
+                Key::Enter,
+                Key::Up,
+                Key::Down,
+                Key::Home,
+                Key::End,
+            ] {
+                ui.take_key(key);
+            }
         }
         if std::mem::take(&mut self.dismiss_mail_panels) {
             for &panel in MAIL_PANELS {
@@ -665,7 +735,7 @@ impl App for Posta {
                 .is_some_and(|inbox| inbox.library.files_open)
             {
                 self.message = Some(status);
-            } else if self.message == Some(zh::SAVING) {
+            } else if self.message == Some(crate::i18n::Notice::Saving) {
                 self.message = None;
             }
         }
@@ -690,6 +760,7 @@ impl App for Posta {
             live.reload = true;
         }
         if !self.preferences.open
+            && !self.preferences.quick.active()
             && self
                 .live
                 .as_ref()
@@ -721,7 +792,7 @@ impl App for Posta {
                         live.refresh();
                     }
                     Ok(false) => {}
-                    Err(error) => self.message = Some(error.message()),
+                    Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),
                 }
             }
             if self.desktop.is_some() {
@@ -731,7 +802,7 @@ impl App for Posta {
             }
         } else {
             ui.column().fill().center().children(|ui| {
-                ui.text(zh::OPENING);
+                ui.text(crate::i18n::label!("opening"));
             });
         }
         if self.live.as_ref().is_some_and(|live| live.exit.is_some()) {
@@ -756,6 +827,7 @@ impl App for Posta {
             return;
         }
         if let Some(editor) = &mut self.editor {
+            editor.restore |= std::mem::take(&mut self.preferences.quick.return_to_body);
             let close = if let Some(live) = &mut self.live {
                 let result = editor.show(ui, Some(&mut live.store), &live.accounts, &live.entries);
                 if result {

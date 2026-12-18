@@ -176,28 +176,40 @@ fn server(
     ui.text(title).font_semibold();
     ui.row().w_fill().gap(10).children(|ui| {
         ui.column().w_fill().gap(4).children(|ui| {
-            ui.text(zh::SERVER_NAME).muted().text_sm();
+            ui.text(crate::i18n::label!("server-name"))
+                .muted()
+                .text_sm();
             ui.text_input(&mut endpoint.host)
-                .aria_label(format!("{title} · {}", zh::SERVER_NAME))
+                .aria_label(format!("{title} · {}", crate::i18n::label!("server-name")))
                 .w_fill();
         });
         ui.column().w(84).gap(4).children(|ui| {
-            ui.text(zh::SERVER_PORT).muted().text_sm();
+            ui.text(crate::i18n::label!("server-port"))
+                .muted()
+                .text_sm();
             ui.text_input(port)
-                .aria_label(format!("{title} · {}", zh::SERVER_PORT))
+                .aria_label(format!("{title} · {}", crate::i18n::label!("server-port")))
                 .w_fill();
         });
     });
     ui.row().w_fill().gap(10).children(|ui| {
         ui.column().w(204).gap(4).children(|ui| {
-            ui.text(zh::SERVER_SECURITY).muted().text_sm();
+            ui.text(crate::i18n::label!("server-security"))
+                .muted()
+                .text_sm();
             let label = zh::starttls(upgrade);
             if ui
                 .select(
                     &mut endpoint.starttls,
-                    &[(false, zh::IMPLICIT_TLS), (true, label.as_str())],
+                    &[
+                        (false, crate::i18n::label!("implicit-tls")),
+                        (true, label.as_str()),
+                    ],
                 )
-                .aria_label(format!("{title} · {}", zh::SERVER_SECURITY))
+                .aria_label(format!(
+                    "{title} · {}",
+                    crate::i18n::label!("server-security")
+                ))
                 .w_fill()
                 .changed()
             {
@@ -205,11 +217,13 @@ fn server(
             }
         });
         ui.column().w_fill().gap(4).children(|ui| {
-            ui.text(zh::SERVER_LOGIN).muted().text_sm();
+            ui.text(crate::i18n::label!("server-login"))
+                .muted()
+                .text_sm();
             if ui
                 .text_input(&mut endpoint.user)
-                .aria_label(format!("{title} · {}", zh::SERVER_LOGIN))
-                .placeholder(zh::ACCOUNT_EMAIL)
+                .aria_label(format!("{title} · {}", crate::i18n::label!("server-login")))
+                .placeholder(crate::i18n::label!("account-email"))
                 .w_fill()
                 .changed()
             {
@@ -230,32 +244,40 @@ fn connection_row(
     let palette = Palette::for_theme(ui.theme());
     let (label, color, description) = match result {
         Some(Ok(())) => (
-            zh::CONNECTED,
+            crate::i18n::label!("connected"),
             palette.success,
             if outgoing {
-                zh::SMTP_VERIFIED
+                crate::i18n::label!("smtp-verified")
             } else {
-                zh::RECEIVE_VERIFIED
+                crate::i18n::label!("receive-verified")
             },
         ),
-        Some(Err(Error::Uidl)) => (zh::UIDL_SHORT, palette.warning, zh::UIDL_REASON),
+        Some(Err(Error::Uidl)) => (
+            crate::i18n::label!("uidl-short"),
+            palette.warning,
+            crate::i18n::label!("uidl-reason"),
+        ),
         Some(Err(error)) => (
             if outgoing {
-                zh::SMTP_PENDING
+                crate::i18n::label!("smtp-pending")
             } else {
-                zh::CONNECTION_FAILED
+                crate::i18n::label!("connection-failed")
             },
             palette.danger,
             error.message(),
         ),
-        None if waiting => (zh::WAITING_TO_TEST, ui.theme().muted_foreground, ""),
+        None if waiting => (
+            crate::i18n::label!("waiting-to-test"),
+            ui.theme().muted_foreground,
+            "",
+        ),
         None => (
-            zh::TESTING_CONNECTION,
+            crate::i18n::label!("testing-connection"),
             palette.accent,
             if outgoing {
-                zh::CHECKING_SMTP
+                crate::i18n::label!("checking-smtp")
             } else {
-                zh::CHECKING_RECEIVE
+                crate::i18n::label!("checking-receive")
             },
         ),
     };
@@ -472,7 +494,11 @@ impl Wizard {
     }
 
     fn address_field(&mut self, ui: &mut Ui<'_>) {
-        if field(ui, zh::ACCOUNT_EMAIL, &mut self.profile.email) {
+        if field(
+            ui,
+            crate::i18n::label!("account-email"),
+            &mut self.profile.email,
+        ) {
             self.address_changed();
         }
     }
@@ -514,16 +540,20 @@ impl Wizard {
 
     fn preset_fields(&mut self, ui: &mut Ui<'_>) {
         self.address_field(ui);
-        if field(ui, zh::ACCOUNT_LABEL, &mut self.profile.label) {
+        if field(
+            ui,
+            crate::i18n::label!("account-label"),
+            &mut self.profile.label,
+        ) {
             self.custom_label = !self.profile.label.trim().is_empty();
         }
     }
 
     fn setup(&mut self, ui: &mut Ui<'_>) {
         let title = if self.manual {
-            zh::MANUAL_SETUP.to_owned()
+            crate::i18n::label!("manual-setup").to_owned()
         } else if self.profile.incoming.host.is_empty() {
-            zh::ADD_MAILBOX.to_owned()
+            crate::i18n::label!("add-mailbox").to_owned()
         } else {
             let domain = self
                 .profile
@@ -538,17 +568,19 @@ impl Wizard {
         };
         ui.text(title).text_size(23).font_semibold();
         if self.origin == Origin::FromPop {
-            ui.text(zh::POP_KEEP).muted().text_sm();
+            ui.text(crate::i18n::label!("pop-keep")).muted().text_sm();
         }
         if self.manual {
             if self.origin == Origin::New {
                 ui.row().w_fill().gap(10).children(|ui| {
                     ui.column().w(126).gap(4).children(|ui| {
-                        ui.text(zh::RECEIVE_PROTOCOL).muted().text_sm();
+                        ui.text(crate::i18n::label!("receive-protocol"))
+                            .muted()
+                            .text_sm();
                         let mut pop = self.profile.pop;
                         if ui
                             .select(&mut pop, &[(false, "IMAP"), (true, "POP3")])
-                            .aria_label(zh::RECEIVE_PROTOCOL)
+                            .aria_label(crate::i18n::label!("receive-protocol"))
                             .w_fill()
                             .changed()
                         {
@@ -562,9 +594,9 @@ impl Wizard {
             }
             let profile = &mut self.profile;
             let (incoming, ports) = if profile.pop {
-                (zh::POP_RECEIVE, (995, 110))
+                (crate::i18n::label!("pop-receive"), (995, 110))
             } else {
-                (zh::IMAP_RECEIVE, (993, 143))
+                (crate::i18n::label!("imap-receive"), (993, 143))
             };
             server(
                 ui,
@@ -576,7 +608,7 @@ impl Wizard {
             );
             server(
                 ui,
-                zh::SMTP_SEND,
+                crate::i18n::label!("smtp-send"),
                 &mut profile.outgoing,
                 &mut self.ports[1],
                 &mut self.custom_login[1],
@@ -592,9 +624,9 @@ impl Wizard {
                 .children(|ui| self.preset_fields(ui));
         }
         let password_label = if self.manual {
-            zh::INCOMING_PASSWORD
+            crate::i18n::label!("incoming-password")
         } else {
-            zh::PRESET_PASSWORD
+            crate::i18n::label!("preset-password")
         };
         ui.column().w_fill().gap(4).children(|ui| {
             ui.text(password_label).muted().text_sm();
@@ -604,78 +636,114 @@ impl Wizard {
                 .aria_label(password_label)
                 .w_fill();
             if !self.manual {
-                input.placeholder(zh::PRESET_PASSWORD_HINT);
+                input.placeholder(crate::i18n::label!("preset-password-hint"));
             }
         });
         if self.manual {
             ui.column().w_fill().gap(4).children(|ui| {
-                ui.text(zh::SMTP_PASSWORD).muted().text_sm();
+                ui.text(crate::i18n::label!("smtp-password"))
+                    .muted()
+                    .text_sm();
                 ui.text_input(&mut self.passwords.outgoing)
                     .password()
-                    .aria_label(zh::SMTP_PASSWORD)
-                    .placeholder(zh::SAME_AS_RECEIVE)
+                    .aria_label(crate::i18n::label!("smtp-password"))
+                    .placeholder(crate::i18n::label!("same-as-receive"))
                     .w_fill();
             });
         } else {
             let matched = !self.profile.incoming.host.is_empty();
             if matched {
-                ui.alert(zh::SETUP_HINT).primary();
+                ui.alert(crate::i18n::label!("setup-hint")).primary();
             } else {
-                ui.alert(zh::NO_PRESET).warning();
+                ui.alert(crate::i18n::label!("no-preset")).warning();
             }
             ui.row().w_fill().items_center().children(|ui| {
                 if matched {
                     ui.column().w_fill().children(|ui| {
                         ui.text("IMAP + SMTP").font_semibold();
-                        ui.text(zh::PRESET_SECURITY).text_sm().muted();
+                        ui.text(crate::i18n::label!("preset-security"))
+                            .text_sm()
+                            .muted();
                     });
                 } else {
                     ui.spacer();
                 }
-                if ui.button(zh::MANUAL_SETUP).link().clicked() {
+                if ui
+                    .button(crate::i18n::label!("manual-setup"))
+                    .link()
+                    .clicked()
+                {
                     self.manual = true;
                 }
             });
         }
-        ui.checkbox(&mut self.remember, zh::REMEMBER_PASSWORD);
+        ui.checkbox(&mut self.remember, crate::i18n::label!("remember-password"));
         if !self.remember {
-            ui.text(zh::SESSION_PASSWORD).muted().text_sm();
+            ui.text(crate::i18n::label!("session-password"))
+                .muted()
+                .text_sm();
         }
         let profile = &mut self.profile;
         rule(ui);
         if self.manual {
-            field(ui, zh::ACCOUNT_LABEL, &mut profile.label);
+            field(ui, crate::i18n::label!("account-label"), &mut profile.label);
         }
-        ui.text("账户识别色").muted().text_sm();
+        ui.text(crate::i18n::label!("account-color"))
+            .muted()
+            .text_sm();
         ui.segmented(&mut profile.color)
             .small()
             .w_fill()
             .children(|tabs| {
-                tabs.item(None, "自动");
-                tabs.item(Some(0), "绿色");
-                tabs.item(Some(1), "蓝色");
-                tabs.item(Some(2), "橙色");
+                tabs.item(None, crate::i18n::label!("automatic"));
+                tabs.item(Some(0), crate::i18n::label!("green"));
+                tabs.item(Some(1), crate::i18n::label!("blue"));
+                tabs.item(Some(2), crate::i18n::label!("orange"));
             });
         rule(ui);
-        ui.text(crate::zh::NETWORK_PROXY).font_semibold();
+        ui.text(crate::i18n::label!("network-proxy"))
+            .font_semibold();
         self.proxy.show(ui);
-        field(ui, "账户排序（数字小的在前）", &mut self.order);
-        field(ui, "发件显示名", &mut profile.display);
-        field(ui, "签名", &mut profile.signature);
-        ui.checkbox(&mut profile.sign_new, "新邮件自动附加签名");
-        ui.checkbox(&mut profile.sign_reply, "回复和转发自动附加签名");
-        ui.checkbox(&mut profile.notify, "接收新邮件通知");
+        field(
+            ui,
+            crate::i18n::label!("account-order-lower-numbers-first"),
+            &mut self.order,
+        );
+        field(
+            ui,
+            crate::i18n::label!("display-name"),
+            &mut profile.display,
+        );
+        field(ui, crate::i18n::label!("signature"), &mut profile.signature);
+        ui.checkbox(
+            &mut profile.sign_new,
+            crate::i18n::label!("add-signature-to-new-messages"),
+        );
+        ui.checkbox(
+            &mut profile.sign_reply,
+            crate::i18n::label!("add-signature-to-replies-and"),
+        );
+        ui.checkbox(
+            &mut profile.notify,
+            crate::i18n::label!("notify-me-of-new-mail"),
+        );
         if profile.notify {
-            ui.checkbox(&mut profile.preview, "在通知中预览发件人和主题");
+            ui.checkbox(
+                &mut profile.preview,
+                crate::i18n::label!("preview-sender-and-subject-in"),
+            );
         }
         if ui
-            .checkbox(&mut profile.auto_sent, "服务器自动保存已发送副本")
+            .checkbox(
+                &mut profile.auto_sent,
+                crate::i18n::label!("server-saves-sent-copies-automatically"),
+            )
             .changed()
         {
             self.custom_auto_sent = true;
         }
         if !profile.auto_sent {
-            field(ui, "已发送文件夹", &mut profile.sent);
+            field(ui, crate::i18n::label!("sent-folder"), &mut profile.sent);
         }
         self.buffer.show(ui);
     }
@@ -687,19 +755,21 @@ impl Wizard {
             .or_else(|| self.testing.as_ref()?.state.lock().unwrap().received);
         let send = self.results.map(|r| r.1);
         let incoming = if self.profile.pop {
-            zh::POP_RECEIVE
+            crate::i18n::label!("pop-receive")
         } else {
-            zh::IMAP_RECEIVE
+            crate::i18n::label!("imap-receive")
         };
         let tls_failed = receive == Some(Err(Error::Tls)) || send == Some(Err(Error::Tls));
         let title = match self.results {
-            None => zh::TEST_CONNECTION_TITLE,
-            Some((Err(Error::Uidl), _)) => zh::UIDL_MISSING,
-            Some(_) if tls_failed => zh::TLS_FAILED,
-            Some((Err(_), _)) => zh::RECEIVE_FAILED,
-            Some((Ok(Some(_)), _)) if self.origin == Origin::New => zh::POP_FIRST,
-            Some((Ok(_), Err(_))) => zh::RECEIVE_CONNECTED,
-            Some(_) => zh::MAILBOX_READY,
+            None => crate::i18n::label!("test-connection-title"),
+            Some((Err(Error::Uidl), _)) => crate::i18n::label!("uidl-missing"),
+            Some(_) if tls_failed => crate::i18n::label!("tls-failed"),
+            Some((Err(_), _)) => crate::i18n::label!("receive-failed"),
+            Some((Ok(Some(_)), _)) if self.origin == Origin::New => {
+                crate::i18n::label!("pop-first")
+            }
+            Some((Ok(_), Err(_))) => crate::i18n::label!("receive-connected"),
+            Some(_) => crate::i18n::label!("mailbox-ready"),
         };
         ui.text(title).text_size(23).font_semibold();
         connection_row(
@@ -714,14 +784,18 @@ impl Wizard {
         connection_row(
             ui,
             IconName::Send,
-            zh::SMTP_SEND,
+            crate::i18n::label!("smtp-send"),
             send.map(|r| r.map(|_| ())),
             receive.is_none(),
             true,
         );
         for (name, endpoint, result) in [
             (incoming, &self.profile.incoming, receive),
-            (zh::SMTP_SEND, &self.profile.outgoing, send),
+            (
+                crate::i18n::label!("smtp-send"),
+                &self.profile.outgoing,
+                send,
+            ),
         ] {
             if result == Some(Err(Error::Tls)) {
                 ui.alert(zh::connection_tls_target(
@@ -756,27 +830,27 @@ impl Wizard {
         super::preferences::group(ui, |ui| {
             if !profile.pop {
                 ui.row().w_fill().items_center().children(|ui| {
-                    ui.text(zh::SYNC_RANGE).w_fill();
-                    ui.select(&mut profile.days, &zh::SYNC_RANGES)
-                        .aria_label(zh::SYNC_RANGE);
+                    ui.text(crate::i18n::label!("sync-range")).w_fill();
+                    ui.select(&mut profile.days, &zh::sync_ranges())
+                        .aria_label(crate::i18n::label!("sync-range"));
                 });
                 rule(ui);
             }
             ui.row().w_fill().items_center().children(|ui| {
-                ui.text(zh::AUTO_RECEIVE).w_fill();
+                ui.text(crate::i18n::label!("auto-receive")).w_fill();
                 let mut interval = if profile.pop && profile.interval == 0 {
                     5
                 } else {
                     profile.interval
                 };
                 let choices = if profile.pop {
-                    &zh::RECEIVE_INTERVALS[1..]
+                    &zh::receive_intervals()[1..]
                 } else {
-                    &zh::RECEIVE_INTERVALS[..]
+                    &zh::receive_intervals()[..]
                 };
                 if ui
                     .select(&mut interval, choices)
-                    .aria_label(zh::AUTO_RECEIVE)
+                    .aria_label(crate::i18n::label!("auto-receive"))
                     .changed()
                 {
                     profile.interval = interval;
@@ -784,8 +858,11 @@ impl Wizard {
             });
         });
         if can_send {
-            ui.checkbox(&mut profile.primary, zh::MAKE_DEFAULT_SENDER)
-                .disabled(first_account);
+            ui.checkbox(
+                &mut profile.primary,
+                crate::i18n::label!("make-default-sender"),
+            )
+            .disabled(first_account);
         }
     }
 
@@ -793,21 +870,28 @@ impl Wizard {
         let received = self.show_connections(ui);
         let Some((receive, send)) = self.results else {
             ui.progress(received.then_some(0.5)).w_fill();
-            ui.text(zh::PROBE_ONLY).text_sm().muted();
+            ui.text(crate::i18n::label!("probe-only")).text_sm().muted();
             return;
         };
-        if ui.button(zh::CONNECTION_DETAILS).ghost().clicked() {
+        if ui
+            .button(crate::i18n::label!("connection-details"))
+            .ghost()
+            .clicked()
+        {
             self.details = !self.details;
         }
         if let Ok(count) = receive {
             if let Some(count) = count {
                 ui.text(zh::pop_pending(count)).font_semibold();
-                ui.text(zh::POP_LOCAL_ONLY).muted().text_sm().w_fill();
+                ui.text(crate::i18n::label!("pop-local-only"))
+                    .muted()
+                    .text_sm()
+                    .w_fill();
             }
             self.sync_options(ui, first_account, send.is_ok());
         }
         if receive.is_ok() && send.is_err() {
-            ui.alert(zh::SAVE_RECEIVE_HELP).warning();
+            ui.alert(crate::i18n::label!("save-receive-help")).warning();
         }
     }
 
@@ -872,7 +956,7 @@ impl Wizard {
                     if action(ui, IconName::Minus, "最小化") {
                         ui.minimize_window();
                     }
-                    if action(ui, IconName::Close, "关闭") {
+                    if action(ui, IconName::Close, crate::i18n::label!("close")) {
                         ui.request_close();
                     }
                 });
@@ -913,11 +997,15 @@ impl Wizard {
                                 .gap(10)
                                 .children(|ui| match self.stage {
                                     Stage::Welcome => {
-                                        ui.text(zh::ADD_MAILBOX).text_size(24).font_semibold();
-                                        ui.text("选择你的邮箱服务商，或直接输入邮箱地址。").muted();
-                                        ui.text(zh::ACCOUNT_EMAIL).font_semibold();
+                                        ui.text(crate::i18n::label!("add-mailbox"))
+                                            .text_size(24)
+                                            .font_semibold();
+                                        ui.text(crate::i18n::label!("choose-a-provider-or-enter"))
+                                            .muted();
+                                        ui.text(crate::i18n::label!("account-email"))
+                                            .font_semibold();
                                         ui.text_input(&mut self.profile.email)
-                                            .aria_label(zh::ACCOUNT_EMAIL)
+                                            .aria_label(crate::i18n::label!("account-email"))
                                             .placeholder("name@example.com")
                                             .w_fill();
                                         let columns = if narrow { 2 } else { 3 };
@@ -972,10 +1060,15 @@ impl Wizard {
                             .items_center()
                             .children(|ui| match self.stage {
                                 Stage::Welcome => {
-                                    if !first_account && ui.button("取消").ghost().clicked() {
+                                    if !first_account
+                                        && ui
+                                            .button(crate::i18n::label!("cancel"))
+                                            .ghost()
+                                            .clicked()
+                                    {
                                         outcome = Some(Outcome::Close);
                                     }
-                                    if ui.button("打开本地邮件").link().clicked() {
+                                    if ui.button(crate::i18n::label!("files")).link().clicked() {
                                         ui.show_file_dialog(
                                             "eml",
                                             FileDialog::open_file().filter("EML", &["eml"]),
@@ -985,7 +1078,11 @@ impl Wizard {
                                     if ui.button(zh::MANUAL_PROTOCOLS).outline().clicked() {
                                         self.configure(true);
                                     }
-                                    if ui.button("继续").primary().clicked() {
+                                    if ui
+                                        .button(crate::i18n::label!("continue"))
+                                        .primary()
+                                        .clicked()
+                                    {
                                         self.configure(false);
                                     }
                                 }
@@ -993,9 +1090,9 @@ impl Wizard {
                                     ui.spacer();
                                     if ui
                                         .button(if self.origin != Origin::New {
-                                            "取消"
+                                            crate::i18n::label!("cancel")
                                         } else {
-                                            "上一步"
+                                            crate::i18n::label!("wizard-previous")
                                         })
                                         .clicked()
                                     {
@@ -1009,7 +1106,7 @@ impl Wizard {
                                         }
                                     }
                                     if ui
-                                        .button("测试连接")
+                                        .button(crate::i18n::label!("test-connection"))
                                         .primary()
                                         .disabled(
                                             self.proxy.value().is_none()
@@ -1023,7 +1120,7 @@ impl Wizard {
                                 }
                                 Stage::Testing => {
                                     ui.spacer();
-                                    if ui.button("取消测试").clicked() {
+                                    if ui.button(crate::i18n::label!("cancel-test")).clicked() {
                                         self.testing = None;
                                         self.stage = Stage::Setup;
                                     }
@@ -1036,9 +1133,9 @@ impl Wizard {
                                     ui.spacer();
                                     if ui
                                         .button(if uidl_missing || pop_preview {
-                                            "取消"
+                                            crate::i18n::label!("cancel")
                                         } else {
-                                            "返回修改"
+                                            crate::i18n::label!("back-to-edit")
                                         })
                                         .clicked()
                                     {
@@ -1046,7 +1143,7 @@ impl Wizard {
                                         self.error = None;
                                     }
                                     if uidl_missing || pop_preview {
-                                        let switch = ui.button(zh::SWITCH_IMAP);
+                                        let switch = ui.button(crate::i18n::label!("switch-imap"));
                                         let switch = if uidl_missing {
                                             switch.primary()
                                         } else {
@@ -1060,7 +1157,10 @@ impl Wizard {
                                         self.results,
                                         Some((Err(_), _)) | Some((_, Err(Error::Tls)))
                                     ) && !uidl_missing
-                                        && ui.button(zh::RETEST).outline().clicked()
+                                        && ui
+                                            .button(crate::i18n::label!("retest"))
+                                            .outline()
+                                            .clicked()
                                     {
                                         self.error = self.test(store).err();
                                     }
@@ -1068,16 +1168,16 @@ impl Wizard {
                                         let session = self.error == Some(Error::Vault);
                                         if ui
                                             .button(if session {
-                                                "仅本次使用"
+                                                crate::i18n::label!("this-session-only")
                                             } else if pop_preview
                                                 && send.is_ok()
                                                 && self.origin == Origin::New
                                             {
-                                                zh::START_POP
+                                                crate::i18n::label!("start-pop")
                                             } else if send.is_ok() {
-                                                "保存并同步"
+                                                crate::i18n::label!("save-and-sync")
                                             } else {
-                                                "仅保存收信"
+                                                crate::i18n::label!("save-incoming-only")
                                             })
                                             .primary()
                                             .clicked()

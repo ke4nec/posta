@@ -6,7 +6,6 @@ use crate::components::{
     queue::{Folder as LocalFolder, Queue},
     wizard::Wizard,
 };
-use crate::settings::Mode;
 use crate::{
     components::{
         MailLayout, Palette, action,
@@ -22,26 +21,26 @@ use crate::{
 use cpui::{FileDialog, IconName as I, Key, Side, Ui};
 
 fn window_controls(ui: &mut Ui<'_>) {
-    if action(ui, I::Minus, zh::MIN) {
+    if action(ui, I::Minus, crate::i18n::label!("min")) {
         ui.minimize_window();
     }
     let maximized = ui.window_maximized();
     if ui
-        .button(zh::EXPAND)
+        .button(crate::i18n::label!("expand"))
         .icon(if maximized {
             I::WindowRestore
         } else {
             I::WindowMaximize
         })
         .icon_only()
-        .tooltip(zh::EXPAND)
+        .tooltip(crate::i18n::label!("expand"))
         .ghost()
         .maximize_button()
         .clicked()
     {
         ui.set_window_maximized(!maximized);
     }
-    if action(ui, I::Close, zh::CLOSE) {
+    if action(ui, I::Close, crate::i18n::label!("close")) {
         ui.request_close();
     }
 }
@@ -113,10 +112,10 @@ impl Posta {
                     ui.text(zh::APP).font_semibold().text_size(19);
                     ui.spacer();
                     if drawer {
-                        if action(ui, I::Close, zh::CLOSE_NAV) {
+                        if action(ui, I::Close, crate::i18n::label!("close-nav")) {
                             ui.close_dialog("nav");
                         }
-                    } else if action(ui, I::Sidebar, zh::HIDE_NAV) {
+                    } else if action(ui, I::Sidebar, crate::i18n::label!("hide-nav")) {
                         self.collapsed = true;
                     }
                 });
@@ -134,14 +133,22 @@ impl Posta {
             let mut current = previous;
             ui.with_theme(theme, |ui| {
                 ui.scroll().fill().px(10).gap(2).children(|ui| {
-                    ui.sidebar_item(&mut current, Some(Folder::Inbox), zh::INBOX)
-                        .icon(I::Inbox)
-                        .badge(count_label(inbox.unread.iter().sum()));
-                    ui.sidebar_item(&mut current, Some(Folder::Starred), zh::STARS)
-                        .icon(I::Star);
+                    ui.sidebar_item(
+                        &mut current,
+                        Some(Folder::Inbox),
+                        crate::i18n::label!("inbox"),
+                    )
+                    .icon(I::Inbox)
+                    .badge(count_label(inbox.unread.iter().sum()));
+                    ui.sidebar_item(
+                        &mut current,
+                        Some(Folder::Starred),
+                        crate::i18n::label!("stars"),
+                    )
+                    .icon(I::Star);
                     if let Some(live) = &mut self.live {
                         let mut reminders = false;
-                        ui.sidebar_item(&mut reminders, true, "提醒")
+                        ui.sidebar_item(&mut reminders, true, crate::i18n::label!("reminders"))
                             .icon(I::Bell)
                             .badge(count_label(self.center.due.len()));
                         if reminders {
@@ -185,7 +192,7 @@ impl Posta {
                         }
                     } else if let Some(editor) = &mut self.editor
                         && ui
-                            .button(zh::DRAFT)
+                            .button(crate::i18n::label!("draft"))
                             .ghost()
                             .icon(I::FileText)
                             .w_fill()
@@ -227,7 +234,7 @@ impl Posta {
                         self.jump = Some(0);
                         ui.close_dialog("nav");
                     }
-                    ui.sidebar_label(zh::ACCOUNTS);
+                    ui.sidebar_label(crate::i18n::label!("accounts"));
                     for (i, name) in inbox.labels.iter().enumerate() {
                         ui.sidebar_item(&mut current, Some(Folder::Account(i)), name)
                             .icon(I::Mail)
@@ -239,8 +246,8 @@ impl Posta {
                                 let status = live
                                     .workers
                                     .get(&profile.id)
-                                    .map(|w| w.status)
-                                    .unwrap_or("本地邮件");
+                                    .map(|w| w.status.text())
+                                    .unwrap_or(crate::i18n::label!("local-mail"));
                                 ui.row()
                                     .size(7, 7)
                                     .rounded_full()
@@ -254,24 +261,33 @@ impl Posta {
                                 if action(
                                     ui,
                                     if profile.paused { I::Refresh } else { I::Pause },
-                                    if profile.paused { "恢复" } else { "暂停" },
+                                    if profile.paused {
+                                        crate::i18n::label!("restore-mail")
+                                    } else {
+                                        crate::i18n::label!("pause")
+                                    },
                                 ) && let Err(error) = super::system::toggle_pause(
                                     profile,
                                     &live.store,
                                     &mut live.workers,
                                 ) {
-                                    self.message = Some(error.message());
+                                    self.message = Some(crate::i18n::Notice::Error(error));
                                 }
-                                edit_account = action(ui, I::Edit, "账户设置");
+                                edit_account =
+                                    action(ui, I::Edit, crate::i18n::label!("ui-account-settings"));
                             });
                             let worker = live.workers.get(&profile.id);
                             let mut switch = false;
                             if worker.is_some_and(|w| w.uidl_missing) {
                                 ui.column().w_fill().px(10).gap(3).pb(4).children(|ui| {
-                                    ui.text(zh::UIDL_MISSING)
+                                    ui.text(crate::i18n::label!("uidl-missing"))
                                         .text_sm()
                                         .text_color(palette.warning);
-                                    switch = ui.button(zh::SWITCH_IMAP).small().outline().clicked();
+                                    switch = ui
+                                        .button(crate::i18n::label!("switch-imap"))
+                                        .small()
+                                        .outline()
+                                        .clicked();
                                 });
                             }
                             if edit_account || switch {
@@ -295,35 +311,45 @@ impl Posta {
                             if last.is_some() || !profile.can_send {
                                 ui.column().w_fill().gap(2).px(10).pb(4).children(|ui| {
                                     if let Some(last) = last {
-                                        ui.text(format_args!("上次同步 {last}")).text_sm().muted();
+                                        ui.text(
+                                            crate::i18n::message("last-sync")
+                                                .arg("last", last)
+                                                .to_string(),
+                                        )
+                                        .text_sm()
+                                        .muted();
                                     }
                                     if !profile.can_send {
-                                        ui.text("发信待配置").text_sm().text_color(palette.warning);
+                                        ui.text(crate::i18n::label!("smtp-pending"))
+                                            .text_sm()
+                                            .text_color(palette.warning);
                                     }
                                 });
                             }
                             if inbox.folders.iter().any(|(owner, _)| *owner == profile.id) {
                                 ui.key(("folders", &profile.id), |ui| {
-                                    ui.collapsible("文件夹").children(|ui| {
-                                        for (j, (owner, folder)) in inbox.folders.iter().enumerate()
-                                        {
-                                            if *owner == profile.id {
-                                                ui.sidebar_item(
-                                                    &mut current,
-                                                    Some(Folder::Server(j)),
-                                                    folder,
-                                                )
-                                                .icon(I::FolderOpen);
+                                    ui.collapsible(crate::i18n::label!("folders"))
+                                        .children(|ui| {
+                                            for (j, (owner, folder)) in
+                                                inbox.folders.iter().enumerate()
+                                            {
+                                                if *owner == profile.id {
+                                                    ui.sidebar_item(
+                                                        &mut current,
+                                                        Some(Folder::Server(j)),
+                                                        zh::folder_name(folder, profile.pop),
+                                                    )
+                                                    .icon(I::FolderOpen);
+                                                }
                                             }
-                                        }
-                                    })
+                                        })
                                 });
                             }
                         }
                     }
                     if let Some(live) = &mut self.live {
                         if ui
-                            .button("管理文件夹")
+                            .button(crate::i18n::label!("manage-folders"))
                             .icon(I::Folder)
                             .ghost()
                             .w_fill()
@@ -338,7 +364,12 @@ impl Posta {
                             self.local = None;
                             ui.close_dialog("nav");
                         }
-                        if ui.button("添加邮箱").ghost().w_fill().clicked() {
+                        if ui
+                            .button(crate::i18n::label!("add-account"))
+                            .ghost()
+                            .w_fill()
+                            .clicked()
+                        {
                             if let Some(editor) = &mut self.editor
                                 && !editor.save(&mut live.store)
                             {
@@ -349,10 +380,10 @@ impl Posta {
                             ui.close_dialog("nav");
                         }
                     } else {
-                        ui.sidebar_label(zh::DEMO);
+                        ui.sidebar_label(crate::i18n::label!("demo"));
                     }
                     if ui
-                        .button(zh::FILES)
+                        .button(crate::i18n::label!("files"))
                         .icon(I::FolderOpen)
                         .ghost()
                         .w_fill()
@@ -403,24 +434,6 @@ impl Posta {
                         self.local = None;
                         ui.close_dialog("nav");
                         ui.request_repaint();
-                    } else {
-                        if action(
-                            ui,
-                            if theme.is_dark() { I::Sun } else { I::Moon },
-                            zh::THEME,
-                        ) {
-                            self.settings.mode = if theme.is_dark() {
-                                Mode::Light
-                            } else {
-                                Mode::Dark
-                            };
-                            ui.set_appearance(self.settings.mode.appearance());
-                        }
-                        ui.spacer();
-                        if action(ui, I::Monitor, zh::FOLLOW_SYSTEM) {
-                            self.settings.mode = Mode::System;
-                            ui.set_appearance(self.settings.mode.appearance());
-                        }
                     }
                 });
             if current != previous
@@ -462,14 +475,14 @@ impl Posta {
                 .drag_window()
                 .children(|ui| {
                     if !bar.sidebar {
-                        if action(ui, I::Menu, zh::SHOW_NAV) {
+                        if action(ui, I::Menu, crate::i18n::label!("show-nav")) {
                             if width >= MailLayout::SIDEBAR_WIDTH {
                                 self.collapsed = false;
                             } else {
                                 ui.open_dialog("nav");
                             }
                         }
-                        if action(ui, I::Edit, zh::NEW) {
+                        if action(ui, I::Edit, crate::i18n::label!("compose-new")) {
                             self.compose(Editor::default());
                         }
                     }
@@ -491,8 +504,8 @@ impl Posta {
                         .children(|ui| {
                             let input = ui
                                 .text_input(&mut inbox.query)
-                                .placeholder(zh::SEARCH)
-                                .aria_label(zh::SEARCH)
+                                .placeholder(crate::i18n::label!("search"))
+                                .aria_label(crate::i18n::label!("search"))
                                 .unframed()
                                 .icon(I::Search)
                                 .clearable()
@@ -530,13 +543,19 @@ impl Posta {
                             if width >= MailLayout::SIDEBAR_WIDTH && inbox.query.is_empty() {
                                 ui.text("Ctrl K").text_sm().muted();
                             }
-                            if self.live.is_some() && action(ui, I::List, "高级搜索") {
+                            if self.live.is_some()
+                                && action(ui, I::List, crate::i18n::label!("advanced-search"))
+                            {
                                 inbox.library.advanced = true;
                             }
                         });
                     ui.spacer();
                     if width > 820.0 {
-                        let status = self.live.as_ref().map(|l| l.status()).unwrap_or(zh::DEMO);
+                        let status = self
+                            .live
+                            .as_ref()
+                            .map(|l| l.status())
+                            .unwrap_or(crate::i18n::label!("demo"));
                         ui.text(status)
                             .w_fill()
                             .truncate()
@@ -545,11 +564,11 @@ impl Posta {
                             .tooltip(status);
                     }
                     let (icon, label) = if self.live.is_some() {
-                        (I::Refresh, zh::REFRESH)
+                        (I::Refresh, crate::i18n::label!("refresh"))
                     } else if self.incoming.is_some() {
-                        (I::Pause, zh::SYNCING)
+                        (I::Pause, crate::i18n::label!("syncing"))
                     } else {
-                        (I::Refresh, zh::SYNC)
+                        (I::Refresh, crate::i18n::label!("sync"))
                     };
                     if action(ui, icon, label) {
                         self.toggle_sync(ui);
@@ -564,16 +583,20 @@ impl Posta {
                     .is_some_and(|inbox| inbox.library.files_open)
             {
                 ui.row().w_fill().px(12).items_center().children(|ui| {
-                    ui.text(zh::SAVING).w_fill();
-                    if ui.button(zh::CANCEL_CONTACT_SAVE).ghost().clicked() {
+                    ui.text(crate::i18n::label!("saving")).w_fill();
+                    if ui
+                        .button(crate::i18n::label!("cancel-contact-save"))
+                        .ghost()
+                        .clicked()
+                    {
                         self.contact_transfers.cancel();
                     }
                 });
             }
             if self.transfers.busy() {
                 ui.row().w_fill().px(12).items_center().children(|ui| {
-                    ui.text(zh::SAVING).w_fill();
-                    if ui.button(zh::CANCEL).ghost().clicked() {
+                    ui.text(crate::i18n::label!("saving")).w_fill();
+                    if ui.button(crate::i18n::label!("cancel")).ghost().clicked() {
                         self.transfers.cancel();
                     }
                 });
@@ -581,7 +604,7 @@ impl Posta {
             if let Some(text) = self.message {
                 ui.row().w_fill().px(12).items_center().children(|ui| {
                     ui.text(text).w_fill();
-                    if action(ui, I::Close, zh::CLEAR) {
+                    if action(ui, I::Close, crate::i18n::label!("clear")) {
                         self.message = None;
                     }
                 });
@@ -657,7 +680,7 @@ impl Posta {
                         ui.spacer();
                         if ui.window_size().0 < MailLayout::TWO_PANE_WIDTH
                             && ui
-                                .button(zh::BATCH_ACTIONS)
+                                .button(crate::i18n::label!("batch-actions"))
                                 .primary()
                                 .disabled(live.actions.keys.is_empty())
                                 .clicked()
@@ -667,7 +690,8 @@ impl Posta {
                         }
                         return;
                     }
-                    ui.text(inbox.title())
+                    let accounts = self.live.as_ref().map_or(&[][..], |live| &live.accounts);
+                    ui.text(inbox.title(accounts))
                         .font_semibold()
                         .text_size(17)
                         .truncate();
@@ -675,43 +699,55 @@ impl Posta {
                     if let Some(live) = &mut self.live {
                         let sort = inbox.library.criteria.sort;
                         if ui
-                            .button(["时间", "星标优先", "优先级"][sort.clamp(0, 2) as usize])
+                            .button(
+                                [
+                                    crate::i18n::label!("time"),
+                                    crate::i18n::label!("starred-first"),
+                                    crate::i18n::label!("mail-priority"),
+                                ][sort.clamp(0, 2) as usize],
+                            )
                             .ghost()
                             .small()
                             .clicked()
                         {
                             let mode = (sort + 1) % 3;
                             if let Err(error) = inbox.change_sort(live, mode) {
-                                self.message = Some(error.message());
+                                self.message = Some(crate::i18n::Notice::Error(error));
                             }
                         }
                     }
                     if let Some(live) = &mut self.live {
                         let trigger = ui
-                            .button("列表操作")
+                            .button(crate::i18n::label!("list-actions"))
                             .ghost()
                             .icon(I::More)
                             .icon_only()
-                            .tooltip("列表操作")
+                            .tooltip(crate::i18n::label!("list-actions"))
                             .response();
                         ui.dropdown_menu(&trigger).children(|ui| {
-                            if ui.menu_item("移动与批量操作").clicked() {
+                            if ui
+                                .menu_item(crate::i18n::label!("move-bulk-actions"))
+                                .clicked()
+                            {
                                 live.actions.expanded = true;
                             }
-                            if ui.menu_item("管理文件夹").clicked() {
+                            if ui
+                                .menu_item(crate::i18n::label!("manage-folders"))
+                                .clicked()
+                            {
                                 live.actions.toggle_folders(
                                     inbox
                                         .selected
                                         .and_then(|id| inbox.records.get(inbox.headers[id].sample)),
                                 );
                             }
-                            if ui.menu_item("标签与优先级").clicked() {
+                            if ui.menu_item(crate::i18n::label!("tags-priority")).clicked() {
                                 inbox.library.tags_open = true;
                                 ui.open_dialog("tags");
                             }
                         });
                     }
-                    if action(ui, I::List, zh::COMPACT) {
+                    if action(ui, I::List, crate::i18n::label!("compact")) {
                         self.settings.compact = !self.settings.compact;
                         self.restore_list = true;
                     }
@@ -729,7 +765,12 @@ impl Posta {
                         let mut theme = ui.theme();
                         theme.foreground = Palette::for_theme(theme).accent;
                         ui.with_theme(theme, |ui| {
-                            if ui.button(zh::SELECT_ALL).small().ghost().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("select-all"))
+                                .small()
+                                .ghost()
+                                .clicked()
+                            {
                                 live.actions.keys = (0..inbox.visible.len())
                                     .filter_map(|row| inbox.row_key(row))
                                     .collect();
@@ -737,7 +778,12 @@ impl Posta {
                             }
                         });
                         ui.spacer();
-                        if ui.button(zh::CANCEL_SELECTION).small().ghost().clicked() {
+                        if ui
+                            .button(crate::i18n::label!("cancel-selection"))
+                            .small()
+                            .ghost()
+                            .clicked()
+                        {
                             live.actions.clear_selection();
                             ui.request_repaint();
                         }
@@ -748,9 +794,9 @@ impl Posta {
                         .small()
                         .w_fill()
                         .children(|tabs| {
-                            tabs.item(Filter::All, zh::ALL);
-                            tabs.item(Filter::Unread, zh::UNREAD);
-                            tabs.item(Filter::Attachment, zh::WITH_FILES);
+                            tabs.item(Filter::All, crate::i18n::label!("all"));
+                            tabs.item(Filter::Unread, crate::i18n::label!("unread"));
+                            tabs.item(Filter::Attachment, crate::i18n::label!("with-files"));
                         })
                     {
                         inbox.refresh();
@@ -760,10 +806,10 @@ impl Posta {
                     if let Some(live) = &mut self.live
                         && self.local.is_none()
                         && ui
-                            .button(zh::SELECT_MAIL)
+                            .button(crate::i18n::label!("select-mail"))
                             .icon(I::SquareCheck)
                             .icon_only()
-                            .tooltip(zh::SELECT_MAIL)
+                            .tooltip(crate::i18n::label!("select-mail"))
                             .small()
                             .ghost()
                             .clicked()
@@ -775,7 +821,11 @@ impl Posta {
                 });
             if inbox.pending > 0
                 && ui
-                    .button(format_args!("有 {} {}", inbox.pending, zh::NEW_MAIL))
+                    .button(
+                        crate::i18n::message("new-message-count")
+                            .arg("count", inbox.pending)
+                            .to_string(),
+                    )
                     .w_fill()
                     .clicked()
             {
@@ -787,7 +837,7 @@ impl Posta {
                 self.jump = Some(0);
             }
             if inbox.visible.is_empty() {
-                ui.text(zh::EMPTY).muted().self_center();
+                ui.text(crate::i18n::label!("empty")).muted().self_center();
                 return;
             }
             let mut select = None;
@@ -807,7 +857,7 @@ impl Posta {
                         if let Some(r) = inbox.records.get(h.sample) {
                             (
                                 &r.name,
-                                &r.subject,
+                                zh::subject(&r.subject),
                                 if r.body_hit {
                                     r.snippet.as_str()
                                 } else {
@@ -821,7 +871,7 @@ impl Posta {
                             let letter = &inbox.samples[h.sample];
                             (
                                 &letter.name,
-                                &letter.subject,
+                                zh::subject(&letter.subject),
                                 zh::SAMPLE_PREVIEW[h.sample],
                                 h.time,
                                 Some(h.sample),
@@ -954,7 +1004,7 @@ impl Posta {
                         && !self.live.as_ref().is_some_and(|l| l.actions.selecting)
                     {
                         if record.is_some_and(|r| !r.star_writable) {
-                            self.message = Some(zh::STAR_LOCKED);
+                            self.message = Some(crate::i18n::Notice::StarLocked);
                         } else {
                             toggle = Some(id);
                         }
@@ -988,7 +1038,7 @@ impl Posta {
                         live.reload = true;
                         live.refresh();
                     }
-                    Err(error) => self.message = Some(error.message()),
+                    Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),
                 }
             } else if let Some(id) = toggle {
                 inbox.headers[id].starred = !inbox.headers[id].starred;
@@ -1059,8 +1109,8 @@ impl Posta {
         let inbox = self.inbox.as_ref().unwrap();
         if self.loading.is_some() {
             ui.column().fill().center().children(|ui| {
-                ui.text(zh::OPENING);
-                if ui.button(zh::CANCEL).clicked() {
+                ui.text(crate::i18n::label!("opening"));
+                if ui.button(crate::i18n::label!("cancel")).clicked() {
                     self.back();
                 }
             });
@@ -1099,20 +1149,22 @@ impl Posta {
                 .and_then(|l| l.body_error);
             ui.column().fill().center().children(|ui| {
                 let hint = match error {
-                    Some(crate::outbox::Error::Network) => zh::BODY_OFFLINE,
+                    Some(crate::outbox::Error::Network) => crate::i18n::label!("body-offline"),
                     Some(error) => error.message(),
-                    None if empty => zh::EMPTY,
-                    None => zh::OPENING,
+                    None if empty => crate::i18n::label!("empty"),
+                    None => crate::i18n::label!("opening"),
                 };
                 ui.text(hint).muted();
                 if error.is_some()
                     && let Some(live) = &mut self.live
-                    && ui.button("重试读取正文").clicked()
+                    && ui
+                        .button(crate::i18n::label!("retry-loading-message"))
+                        .clicked()
                 {
                     live.loaded = None;
                     ui.request_repaint();
                 }
-                if narrow && ui.button(zh::BACK).clicked() {
+                if narrow && ui.button(crate::i18n::label!("back")).clicked() {
                     self.back_to_list();
                 }
             });
@@ -1230,7 +1282,7 @@ impl Posta {
             Some(Command::Back) => self.back(),
             Some(Command::DownloadComplete) => {
                 if let (Some(live), Some(key), Some(owner)) = (&mut self.live, inbox.key(), owner) {
-                    if self.message == Some(zh::NEED_COMPLETE) {
+                    if self.message == Some(crate::i18n::Notice::NeedComplete) {
                         self.message = None;
                     }
                     live.download_complete(key, owner);
@@ -1241,7 +1293,7 @@ impl Posta {
                 if mail.missing == Some(crate::cache::Missing::Body)
                     || mail.missing.is_some() && matches!(command, Some(Command::Forward))
                 {
-                    self.message = Some(zh::NEED_COMPLETE);
+                    self.message = Some(crate::i18n::Notice::NeedComplete);
                     return;
                 }
                 let profile = self
@@ -1249,7 +1301,7 @@ impl Posta {
                     .as_ref()
                     .and_then(|l| owner.and_then(|i| l.accounts.get(i)));
                 if sent_account.is_some() && profile.is_none() {
-                    self.message = Some("原发件账户不可用，请先检查账户设置");
+                    self.message = Some(crate::i18n::Notice::NoSender);
                     return;
                 }
                 let mut editor = Editor::reply(
@@ -1263,7 +1315,11 @@ impl Posta {
             }
             Some(Command::Save(files)) => self.transfers.choose(ui, files),
             Some(Command::Open(file)) => self.transfers.open(file),
-            Some(Command::Visit(url)) => self.message = platform::browse(&url).err(),
+            Some(Command::Visit(url)) => {
+                self.message = platform::browse(&url)
+                    .err()
+                    .map(|_| crate::i18n::Notice::BadLink)
+            }
             None => {}
         }
     }

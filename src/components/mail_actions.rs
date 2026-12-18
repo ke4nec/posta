@@ -1,5 +1,5 @@
 use super::{Palette, action};
-use crate::{sync::Record, zh};
+use crate::sync::Record;
 use cpui::{IconName as Icon, Key, Response, Shortcut, Ui};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -101,11 +101,11 @@ pub(super) fn star_button(ui: &mut Ui<'_>, starred: bool, writable: bool, small:
         theme.font_size = 19.;
     }
     let label = if !writable {
-        zh::STAR_LOCKED
+        crate::i18n::label!("star-locked")
     } else if starred {
-        zh::REMOVE_STAR
+        crate::i18n::label!("remove-star")
     } else {
-        zh::ADD_STAR
+        crate::i18n::label!("add-star")
     };
     ui.with_theme(theme, |ui| {
         let button = ui
@@ -132,7 +132,9 @@ impl MailActions<'_> {
             if r.reminder.is_some() {
                 theme.foreground = palette.accent;
             }
-            if ui.with_theme(theme, |ui| action(ui, Icon::Bell, "稍后提醒")) {
+            if ui.with_theme(theme, |ui| {
+                action(ui, Icon::Bell, crate::i18n::label!("remind-later"))
+            }) {
                 return Some(MailAction::Remind);
             }
         }
@@ -146,13 +148,13 @@ impl MailActions<'_> {
             (
                 Icon::Inbox,
                 if r.junk {
-                    zh::NOT_JUNK
+                    crate::i18n::label!("not-junk")
                 } else {
-                    zh::RESTORE_MAIL
+                    crate::i18n::label!("restore-mail")
                 },
             )
         } else {
-            (Icon::Archive, "归档")
+            (Icon::Archive, crate::i18n::label!("archive"))
         };
         let mut chosen = None;
         if !(restore && r.restoring) && action(ui, icon, label) {
@@ -166,9 +168,9 @@ impl MailActions<'_> {
             ui,
             Icon::Trash,
             if r.trash {
-                "永久删除"
+                crate::i18n::label!("delete-permanently")
             } else {
-                "移至回收站"
+                crate::i18n::label!("move-to-trash")
             },
         ) {
             chosen = Some(if r.trash {
@@ -182,11 +184,11 @@ impl MailActions<'_> {
 
     pub fn organize(self, ui: &mut Ui<'_>) -> Option<MailAction> {
         let trigger = ui
-            .button("整理")
+            .button(crate::i18n::label!("organize"))
             .ghost()
             .icon(Icon::Tag)
             .icon_only()
-            .tooltip("整理")
+            .tooltip(crate::i18n::label!("organize"))
             .response();
         ui.dropdown_menu(&trigger)
             .children(|ui| self.items(ui, false, false))
@@ -204,7 +206,7 @@ impl MailActions<'_> {
         if ui.is_dialog_open(popup) {
             return ui
                 .dialog(popup)
-                .title("邮件操作")
+                .title(crate::i18n::label!("message-actions"))
                 .children(|ui| {
                     let selected = ui
                         .scroll()
@@ -230,7 +232,11 @@ impl MailActions<'_> {
         let r = self.record;
         let mut item = |label: &str, act| {
             let locked = matches!(act, Star(_)) && !r.star_writable;
-            let label = if locked { zh::STAR_LOCKED } else { label };
+            let label = if locked {
+                crate::i18n::label!("star-locked")
+            } else {
+                label
+            };
             let clicked = if keyboard {
                 ui.button(label)
                     .small()
@@ -246,55 +252,55 @@ impl MailActions<'_> {
             }
         };
         if context {
-            item(zh::REPLY, Reply);
-            item("全部回复", ReplyAll);
-            item(zh::FORWARD, Forward);
+            item(crate::i18n::label!("reply"), Reply);
+            item(crate::i18n::label!("reply-all"), ReplyAll);
+            item(crate::i18n::label!("forward"), Forward);
             item(
                 if r.unread {
-                    "标记为已读"
+                    crate::i18n::label!("mark-as-read")
                 } else {
-                    "标记为未读"
+                    crate::i18n::label!("ui-mark-unread")
                 },
                 Read(r.unread),
             );
             item(
                 if r.starred {
-                    zh::REMOVE_STAR
+                    crate::i18n::label!("remove-star")
                 } else {
-                    zh::ADD_STAR
+                    crate::i18n::label!("add-star")
                 },
                 Star(!r.starred),
             );
             if !r.junk && !r.trash {
-                item("稍后提醒", Remind);
+                item(crate::i18n::label!("remind-later"), Remind);
             }
         }
-        item("标签与优先级", Tags);
-        item("移动与批量操作", Organize);
-        item("往来邮件", Contacts);
-        item("往来附件", Files);
+        item(crate::i18n::label!("tags-priority"), Tags);
+        item(crate::i18n::label!("move-bulk-actions"), Organize);
+        item(crate::i18n::label!("contact-mail"), Contacts);
+        item(crate::i18n::label!("contact-files"), Files);
         if !context {
             item(
                 if self.pinned {
-                    "取消固定"
+                    crate::i18n::label!("unpin")
                 } else {
-                    "固定文件夹"
+                    crate::i18n::label!("pin-folder")
                 },
                 Pin(!self.pinned),
             );
             if self.pinned {
-                item("置顶", PinFirst);
+                item(crate::i18n::label!("pin-to-top"), PinFirst);
             }
         } else {
             if !r.trash && !r.junk {
-                item("归档", Archive);
+                item(crate::i18n::label!("archive"), Archive);
             } else if !r.restoring {
-                item("移回收件箱", Restore);
+                item(crate::i18n::label!("move-to-inbox"), Restore);
             }
             if r.trash {
-                item("永久删除", Delete);
+                item(crate::i18n::label!("delete-permanently"), Delete);
             } else {
-                item("移至回收站", Trash);
+                item(crate::i18n::label!("move-to-trash"), Trash);
             }
         }
         selected

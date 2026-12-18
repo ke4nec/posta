@@ -87,8 +87,8 @@ impl Posta {
                 return;
             }
             Ok(Some(PreferencesAction::Close)) => {
-                if self.save_settings && self.settings.save(&live.root).is_err() {
-                    self.message = Some(crate::zh::SETTINGS_FAILED);
+                if self.save_settings && self.saved.save_form(&live.root, &self.settings).is_err() {
+                    self.message = Some(crate::i18n::Notice::SettingsFailed);
                 }
                 self.preferences.open = false;
                 ui.request_repaint();
@@ -98,7 +98,7 @@ impl Posta {
                 if let Err(error) =
                     toggle_pause(&mut live.accounts[index], &live.store, &mut live.workers)
                 {
-                    self.preferences.message = error.message().into();
+                    self.preferences.message = Some(crate::i18n::Notice::Error(error).into());
                 }
                 ui.request_repaint();
                 return;
@@ -132,7 +132,10 @@ impl Posta {
                 if let Some(inbox) = &mut self.inbox {
                     match inbox.change_sort(live, mode) {
                         Ok(()) => self.preferences.sort = mode,
-                        Err(error) => self.preferences.message = error.message().into(),
+                        Err(error) => {
+                            self.preferences.message =
+                                Some(crate::i18n::Notice::Error(error).into())
+                        }
                     }
                 }
                 return;
@@ -141,7 +144,7 @@ impl Posta {
                 if let Err(error) =
                     crate::account::Account::move_up(&mut live.accounts, &live.store, index)
                 {
-                    self.preferences.message = error.message().into();
+                    self.preferences.message = Some(crate::i18n::Notice::Error(error).into());
                     return;
                 }
                 if let Some(inbox) = &mut self.inbox {
@@ -159,7 +162,7 @@ impl Posta {
                 return;
             }
             Err(e) => {
-                self.message = Some(e.message());
+                self.message = Some(crate::i18n::Notice::Error(e));
                 return;
             }
             _ => return,
@@ -170,7 +173,7 @@ impl Posta {
             || self.contact_transfers.busy()
             || self.preferences.busy.is_some()
         {
-            self.preferences.message = "请先关闭编辑器，等待收发或本机操作结束后再移除".into();
+            self.preferences.message = Some(crate::i18n::Notice::CloseEditor.into());
             return;
         }
         let Some(profile) = live.accounts.iter().find(|a| a.id == id) else {
@@ -178,7 +181,7 @@ impl Posta {
         };
         if let Err(e) = live.store.remove_account(profile, &usage) {
             self.preferences.open = true;
-            self.preferences.message = e.message().into();
+            self.preferences.message = Some(crate::i18n::Notice::Error(e).into());
             return;
         }
         live.discard_snapshot();
@@ -210,7 +213,7 @@ impl Posta {
         live.refresh_entries();
         ui.request_repaint();
         if let Err(e) = live.store.clean_vault() {
-            self.message = Some(e.message());
+            self.message = Some(crate::i18n::Notice::Error(e));
         }
     }
 
@@ -254,7 +257,7 @@ impl Posta {
             .center
             .refresh_due(&live.store, now(), self.desktop.as_ref())
         {
-            self.message = Some(error.message());
+            self.message = Some(crate::i18n::Notice::Error(error));
             return false;
         }
         let Some(members) = self.center.notice(token) else {
@@ -278,7 +281,7 @@ impl Posta {
         if key < 0 {
             match live.store.sent_source(key) {
                 Ok((account, wire)) => self.open_sent(account, &wire),
-                Err(error) => self.message = Some(error.message()),
+                Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),
             }
             return;
         }
@@ -287,7 +290,7 @@ impl Posta {
             .iter()
             .position(|h| inbox.records[h.sample].key == key)
         else {
-            self.message = Some("原邮件待定位");
+            self.message = Some(crate::i18n::Notice::MissingMail);
             return;
         };
         let record = &inbox.records[inbox.headers[i].sample];
@@ -297,7 +300,7 @@ impl Posta {
             &record.account,
             &record.folder,
         ) else {
-            self.message = Some("原邮件待定位");
+            self.message = Some(crate::i18n::Notice::MissingMail);
             return;
         };
         self.show_folder(folder, Some(i));
@@ -353,23 +356,9 @@ impl Posta {
                 ..live.tray_status()
             });
             if let Some((token, due)) = notice {
-                let first = &due[0];
-                let account = live.accounts.iter().find(|a| a.id == first.account);
-                let label = account.map(|a| a.label.as_str()).unwrap_or("Posta");
-                let (title, body) = if due.len() == 1 {
-                    let body = if first.missing {
-                        "原邮件待定位".into()
-                    } else if account.is_some_and(|a| a.preview) {
-                        first.subject.clone()
-                    } else {
-                        "1 封邮件提醒到期".into()
-                    };
-                    (label, body)
-                } else {
-                    ("Posta", format!("{} 封邮件提醒到期", due.len()))
-                };
+                let (title, body) = reminder_text(&live.accounts, &due);
                 if desktop.toast(app.waker(), &token, title, &body).is_err() {
-                    self.message = Some("系统通知不可用，请在提醒中查看");
+                    self.message = Some(crate::i18n::Notice::ReminderFailed);
                 }
             }
         }
@@ -404,7 +393,35 @@ impl Posta {
                     self.locate_mail(key);
                 }
             }
-            Err(e) => self.message = Some(e.message()),
+            Err(e) => self.message = Some(crate::i18n::Notice::Error(e)),
         }
+    }
+}
+
+pub(super) fn reminder_text<'a>(
+    accounts: &'a [crate::account::Account],
+    due: &[crate::reminders::Reminder],
+) -> (&'a str, String) {
+    let first = &due[0];
+    let account = accounts.iter().find(|a| a.id == first.account);
+    let label = account.map(|a| a.label.as_str()).unwrap_or("Posta");
+    if due.len() == 1 {
+        let body = if first.missing {
+            crate::i18n::label!("missing-mail").into()
+        } else if account.is_some_and(|a| a.preview) {
+            crate::zh::subject(&first.subject).to_owned()
+        } else {
+            crate::i18n::message("due-reminder-count")
+                .arg("count", 1)
+                .to_string()
+        };
+        (label, body)
+    } else {
+        (
+            "Posta",
+            crate::i18n::message("due-reminder-count")
+                .arg("count", due.len())
+                .to_string(),
+        )
     }
 }

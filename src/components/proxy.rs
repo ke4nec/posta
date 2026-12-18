@@ -1,7 +1,4 @@
-use crate::{
-    platform::transport::{ManualProxy, ProxyProtocol},
-    zh,
-};
+use crate::platform::transport::{ManualProxy, ProxyProtocol};
 use cpui::Ui;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,38 +51,48 @@ impl ProxyEditor {
 
     pub(super) fn show(&mut self, ui: &mut Ui<'_>) {
         ui.row().w_fill().items_center().children(|ui| {
-            ui.text(zh::CONNECTION_MODE).w_fill();
+            ui.text(crate::i18n::label!("connection-mode")).w_fill();
             ui.select(
                 &mut self.mode,
                 &[
-                    (Mode::System, zh::PROXY_SYSTEM),
-                    (Mode::Direct, zh::PROXY_DIRECT),
-                    (Mode::Manual(ProxyProtocol::Http), zh::PROXY_HTTP),
-                    (Mode::Manual(ProxyProtocol::Socks5), zh::PROXY_SOCKS),
+                    (Mode::System, crate::i18n::label!("proxy-system")),
+                    (Mode::Direct, crate::i18n::label!("proxy-direct")),
+                    (
+                        Mode::Manual(ProxyProtocol::Http),
+                        crate::i18n::label!("proxy-http"),
+                    ),
+                    (
+                        Mode::Manual(ProxyProtocol::Socks5),
+                        crate::i18n::label!("proxy-socks"),
+                    ),
                 ],
             )
-            .aria_label(zh::CONNECTION_MODE);
+            .aria_label(crate::i18n::label!("connection-mode"));
         });
         if let Mode::Manual(_) = self.mode {
             ui.row().w_fill().gap(12).children(|ui| {
                 ui.column().w_fill().gap(4).children(|ui| {
-                    ui.text(zh::PROXY_SERVER).text_sm().muted();
+                    ui.text(crate::i18n::label!("proxy-server"))
+                        .text_sm()
+                        .muted();
                     ui.text_input(&mut self.host)
-                        .aria_label(zh::PROXY_SERVER)
+                        .aria_label(crate::i18n::label!("proxy-server"))
                         .placeholder("proxy.example")
                         .w_fill();
                 });
                 ui.column().w(96).gap(4).children(|ui| {
-                    ui.text(zh::PROXY_PORT).text_sm().muted();
+                    ui.text(crate::i18n::label!("proxy-port")).text_sm().muted();
                     ui.text_input(&mut self.port)
-                        .aria_label(zh::PROXY_PORT)
+                        .aria_label(crate::i18n::label!("proxy-port"))
                         .placeholder("1080")
                         .w_fill();
                 });
             });
             if self.value().is_none() {
                 let danger = ui.theme().danger;
-                ui.text(zh::INVALID_PROXY).text_sm().text_color(danger);
+                ui.text(crate::i18n::label!("invalid-proxy"))
+                    .text_sm()
+                    .text_color(danger);
             }
         }
     }

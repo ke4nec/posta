@@ -23,17 +23,20 @@ pub struct TrayStatus {
 impl TrayStatus {
     pub fn menu(self) -> TrayMenu {
         let (key, label) = match self.sync {
-            SyncMode::Paused => ("resume", zh::TRAY_RESUME),
-            _ => ("pause", zh::TRAY_PAUSE),
+            SyncMode::Paused => ("resume", crate::i18n::label!("tray-resume")),
+            _ => ("pause", crate::i18n::label!("tray-pause")),
         };
         TrayMenu::new()
             .item(TrayItem::new("summary", zh::tray_summary(self.unread)).disabled(true))
-            .item(TrayItem::new("open", zh::OPEN))
-            .item(TrayItem::new("compose", zh::NEW))
-            .item(TrayItem::new("sync", zh::TRAY_SYNC).disabled(self.sync != SyncMode::Running))
+            .item(TrayItem::new("open", crate::i18n::label!("open")))
+            .item(TrayItem::new("compose", crate::i18n::label!("compose-new")))
+            .item(
+                TrayItem::new("sync", crate::i18n::label!("tray-sync"))
+                    .disabled(self.sync != SyncMode::Running),
+            )
             .item(TrayItem::new(key, label).disabled(self.sync == SyncMode::NoAccounts))
             .separator()
-            .item(TrayItem::new("quit", zh::TRAY_QUIT))
+            .item(TrayItem::new("quit", crate::i18n::label!("tray-quit")))
     }
 
     pub fn tooltip(self) -> String {

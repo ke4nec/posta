@@ -31,24 +31,30 @@ impl PendingNotice {
             && account.preview
             && let Some(preview) =
                 db.0.query_row(
-                    "SELECT sender || ' · ' || subject FROM messages m
+                    "SELECT sender, subject FROM messages m
                  JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
                  WHERE m.key=?1 AND m.account=?2 AND m.folder='INBOX'",
                     rusqlite::params![self.first, account.id],
-                    |row| row.get(0),
+                    |row| {
+                        let sender: String = row.get(0)?;
+                        let subject: String = row.get(1)?;
+                        Ok(format!("{sender} · {}", crate::zh::subject(&subject)))
+                    },
                 )
                 .optional()?
         {
             return Ok(preview);
         }
-        Ok(format!("{} 封新邮件", self.count))
+        Ok(crate::i18n::message("new-message-count")
+            .arg("count", self.count)
+            .to_string())
     }
 }
 
 pub(super) struct Worker {
     cancel_sync: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub passwords: Option<vault::Passwords>,
-    pub status: &'static str,
+    pub status: crate::i18n::Notice,
     pub progress: Option<crate::sync::SyncProgress>,
     pub last_success: Option<String>,
     pub completed_sync: bool,
@@ -93,7 +99,7 @@ impl Worker {
         let passwords = account.vault.as_deref().and_then(vault::read);
         Self {
             passwords,
-            status: "本地邮件",
+            status: crate::i18n::Notice::LocalMail,
             progress: None,
             last_success: None,
             completed_sync: false,
@@ -180,7 +186,7 @@ impl Worker {
                         changed = true;
                         self.completed_sync = true;
                         self.uidl_missing = false;
-                        self.status = "已同步";
+                        self.status = crate::i18n::Notice::Synced;
                         self.progress = None;
                         self.last_success = Some(db.0.query_row(
                             "SELECT strftime('%m-%d %H:%M', ?1, 'unixepoch', 'localtime')",
@@ -202,7 +208,7 @@ impl Worker {
                         if error == Error::Uidl {
                             self.uidl_missing = true;
                         }
-                        self.status = error.message();
+                        self.status = crate::i18n::Notice::Error(error);
                         self.next_sync = match error {
                             Error::Auth | Error::OAuth | Error::Uidl => i64::MAX,
                             _ if account.interval == u32::MAX => i64::MAX,
@@ -228,7 +234,7 @@ impl Worker {
             self.next_send = match result {
                 Ok(()) => 0,
                 Err(e) => {
-                    self.status = e.message();
+                    self.status = crate::i18n::Notice::Error(e);
                     if matches!(e, Error::Auth | Error::OAuth) {
                         i64::MAX
                     } else {
@@ -242,11 +248,11 @@ impl Worker {
         {
             self.copying = None;
             if let Err(error) = result {
-                self.status = error.message();
+                self.status = crate::i18n::Notice::Error(error);
             }
         }
         if account.paused {
-            self.status = "已暂停";
+            self.status = crate::i18n::Notice::Paused;
             self.progress = None;
             if self.idle.is_some() {
                 self.stop();
@@ -254,11 +260,11 @@ impl Worker {
             return Ok(changed);
         }
         let Some(passwords) = self.passwords.as_ref() else {
-            self.status = "请更新授权码";
+            self.status = crate::i18n::Notice::UpdateCredentials;
             return Ok(changed);
         };
         if self.sync.is_none() && stamp >= self.next_sync {
-            self.status = "正在同步…";
+            self.status = crate::i18n::Notice::Syncing;
             let (tx, rx) = mpsc::channel();
             self.sync = Some(rx);
             self.cancel_sync = Default::default();
@@ -535,6 +541,44 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "AC-29 changes the process-wide language."]
+    fn ac29_notifications_resolve_language_at_delivery_and_preserve_preview() {
+        use crate::settings::Language;
+        crate::i18n::init(Language::Chinese);
+        let temp = tempfile::tempdir().unwrap();
+        let mut profile = Account::preset("inbox@example.org");
+        profile.preview = false;
+        profile
+            .save(&Store::open(temp.path()).unwrap(), None)
+            .unwrap();
+        let mut live = Live::open(temp.path().to_owned()).unwrap();
+        deliver_header(&mut live, &profile, 9, 10);
+        assert!(notifications(&mut live, 1, true).is_empty());
+        deliver_header(&mut live, &profile, 9, 11);
+        assert!(notifications(&mut live, 2, true).is_empty());
+        crate::i18n::init(Language::English);
+        let sent = notifications(&mut live, 8, true);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1, "1 new message");
+        assert!(notifications(&mut live, 9, true).is_empty());
+        live.accounts[0].preview = true;
+        deliver_header(&mut live, &profile, 9, 12);
+        live.store
+            .0
+            .execute(
+                "UPDATE messages SET sender='归档',subject='设置' WHERE uid=12",
+                [],
+            )
+            .unwrap();
+        assert!(notifications(&mut live, 10, true).is_empty());
+        let sent = notifications(&mut live, 16, true);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1, "归档 · 设置");
+        crate::i18n::init(Language::Chinese);
+        assert!(notifications(&mut live, 17, true).is_empty());
+    }
+
+    #[test]
     fn notifications_discard_muted_arrivals_and_pending_batches() {
         let dir = tempfile::tempdir().unwrap();
         let mut a = Account::preset("a@example.org");
@@ -642,7 +686,7 @@ mod tests {
             &mut live,
             &account,
             Event::Index(crate::sync::SyncProgress {
-                folder: "收件箱".into(),
+                folder: "INBOX".into(),
                 processed: 1,
                 total: Some(2),
             }),
@@ -705,7 +749,7 @@ mod tests {
             peer.join().unwrap();
             assert_eq!(worker.uidl_missing, rejected);
             if rejected {
-                assert_eq!(worker.status, Error::Uidl.message());
+                assert_eq!(worker.status.text(), Error::Uidl.message());
                 assert_eq!(worker.next_sync, i64::MAX);
                 assert!(db.index().unwrap().is_empty());
             } else {
@@ -751,7 +795,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(10));
             }
             peer.join().unwrap();
-            assert_eq!(worker.status, "已同步");
+            assert_eq!(worker.status.text(), "已同步");
             assert_eq!(worker.next_sync, start + 300);
             assert_eq!(db.index().unwrap().len(), total as usize);
             let arrivals = db.collect_arrivals(&account.id, true).unwrap();
@@ -812,10 +856,10 @@ mod tests {
             server.join().unwrap();
         }
         let auth = &live.workers[&live.accounts[0].id];
-        assert_eq!(auth.status, Error::Auth.message());
+        assert_eq!(auth.status.text(), Error::Auth.message());
         assert_eq!(auth.next_sync, i64::MAX);
         let timeout = &live.workers[&live.accounts[1].id];
-        assert_eq!(timeout.status, Error::Network.message());
+        assert_eq!(timeout.status.text(), Error::Network.message());
         assert!(timeout.next_sync > now());
         let first = notifications(&mut live, 6, true);
         assert_eq!(first.len(), 8);
@@ -852,7 +896,7 @@ mod tests {
         for server in servers {
             server.join().unwrap();
         }
-        assert!(live.workers.values().all(|w| w.status == "已同步"));
+        assert!(live.workers.values().all(|w| w.status.text() == "已同步"));
         let recovered = notifications(&mut live, 105, true);
         assert_eq!(recovered.len(), 10);
         for (index, (notice, account)) in recovered.iter().zip(&live.accounts).enumerate() {
@@ -898,7 +942,7 @@ mod tests {
                 assert_eq!(worker.next_sync, i64::MAX);
             }
             if i >= 2 {
-                assert_eq!(worker.status, "已同步");
+                assert_eq!(worker.status.text(), "已同步");
                 assert!(worker.last_success.is_some());
                 assert!(worker.completed_sync);
             }
@@ -963,7 +1007,7 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(5));
             thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(worker.status, Error::Proxy.message());
+        assert_eq!(worker.status.text(), Error::Proxy.message());
         let log =
             std::fs::read_to_string(dir.path().join("cache").join(diagnostics::LOGS[0])).unwrap();
         assert!(log.contains("ImapSync") && log.contains("Proxy"));

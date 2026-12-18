@@ -100,9 +100,9 @@ impl Live {
             [profile] => self
                 .workers
                 .get(&profile.id)
-                .map(|worker| worker.status)
-                .unwrap_or("本地邮件"),
-            _ => "全部账户",
+                .map(|worker| worker.status.text())
+                .unwrap_or(crate::i18n::label!("local-mail")),
+            _ => crate::i18n::label!("all-accounts"),
         }
     }
 
@@ -364,7 +364,7 @@ impl Live {
             {
                 let body = batch.body(&self.store, account)?;
                 if toast(account, &body).is_err() {
-                    worker.status = "系统通知不可用";
+                    worker.status = crate::i18n::Notice::NotifyFailed;
                 }
             }
             if worker.poll(&self.root, account, &self.store, self.exit.is_some())? {
@@ -398,7 +398,7 @@ impl Posta {
                 Ok(())
             });
         if let Err(e) = result {
-            self.message = Some(e.message());
+            self.message = Some(crate::i18n::Notice::Error(e));
             self.inbox = Some(Inbox::live(&[], vec![], vec![]));
         }
     }
@@ -454,7 +454,7 @@ impl Posta {
                     .library
                     .load(&live.store, &live.accounts, &next.folders)
                 {
-                    self.message = Some(e.message());
+                    self.message = Some(crate::i18n::Notice::Error(e));
                 }
                 next.selected = next
                     .headers
@@ -487,10 +487,10 @@ impl Posta {
             Ok(None) if check_date => match inbox.library.update_calendar(&live.store) {
                 Ok(true) => inbox.refresh(),
                 Ok(false) => {}
-                Err(e) => self.message = Some(e.message()),
+                Err(e) => self.message = Some(crate::i18n::Notice::Error(e)),
             },
             Ok(None) => {}
-            Err(e) => self.message = Some(e.message()),
+            Err(e) => self.message = Some(crate::i18n::Notice::Error(e)),
         }
     }
 
@@ -521,7 +521,7 @@ impl Posta {
                             self.inbox = Some(index);
                         }
                     }
-                    Err(e) => self.message = Some(e.message()),
+                    Err(e) => self.message = Some(crate::i18n::Notice::Error(e)),
                 },
                 None => {}
             }
@@ -614,7 +614,7 @@ impl Posta {
                 live.reload = true;
                 live.refresh();
             }
-            Err(error) => self.message = Some(error.message()),
+            Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),
             _ => {}
         }
     }
@@ -644,7 +644,7 @@ impl Posta {
                     Open::Back => {}
                 }
             }
-            Err(e) => self.message = Some(e.message()),
+            Err(e) => self.message = Some(crate::i18n::Notice::Error(e)),
             _ => {}
         }
         true
@@ -673,7 +673,7 @@ impl Posta {
             }
         };
         if let Err(error) = result {
-            prompt.error = Some(error.message());
+            prompt.error = Some(crate::i18n::Notice::Error(error));
             ui.request_repaint();
             return;
         }
@@ -721,7 +721,7 @@ impl Posta {
             live.refresh_entries();
             match result {
                 Ok(draft) => self.compose(Editor::resume(draft)),
-                Err(error) => self.message = Some(error.message()),
+                Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),
             }
         }
     }

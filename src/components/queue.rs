@@ -14,9 +14,9 @@ pub enum Folder {
 impl Folder {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Drafts => "草稿箱",
-            Self::Outbox => "发件箱",
-            Self::Sent => "已发送",
+            Self::Drafts => crate::i18n::label!("queue-drafts"),
+            Self::Outbox => crate::i18n::label!("outbox"),
+            Self::Sent => crate::i18n::label!("sent"),
         }
     }
 
@@ -53,24 +53,30 @@ impl Prompt {
         const KEY: &str = "queue-confirm";
         let (title, detail, button) = match &self.action {
             Confirmation::Discard(subject) => (
-                "放弃这封草稿？",
-                format!("“{subject}”的正文和草稿中的附件副本将从本机移除。"),
-                crate::zh::DISCARD,
+                crate::i18n::label!("discard-this-draft"),
+                crate::i18n::message("delete-draft-confirm")
+                    .arg("subject", subject)
+                    .to_string(),
+                crate::i18n::label!("discard"),
             ),
             Confirmation::Resend(address) => (
-                "此地址可能收到重复邮件",
-                format!("上次发送的最终结果未知。确认再次向 {address} 提交吗？"),
-                "确认重发",
+                crate::i18n::label!("this-recipient-may-get-a"),
+                crate::i18n::message("resend-confirm")
+                    .arg("address", address)
+                    .to_string(),
+                crate::i18n::label!("confirm-resend"),
             ),
             Confirmation::Cancel(Some(address)) => (
-                "取消向此地址发送？",
-                format!("将取消向 {address} 发送这封邮件。"),
-                "确认取消",
+                crate::i18n::label!("cancel-sending-to-this-address"),
+                crate::i18n::message("cancel-address")
+                    .arg("address", address)
+                    .to_string(),
+                crate::i18n::label!("confirm-cancellation"),
             ),
             Confirmation::Cancel(None) => (
-                "取消未提交的发送任务？",
-                "仅取消结果明确且尚未提交的地址。已提交和待确认的记录将保留。".to_owned(),
-                "确认取消",
+                crate::i18n::label!("cancel-unsent-tasks"),
+                crate::i18n::label!("only-confirmed-unsent-addresses-will").to_owned(),
+                crate::i18n::label!("confirm-cancellation"),
             ),
         };
         if !ui.is_dialog_open(KEY) {
@@ -79,7 +85,7 @@ impl Prompt {
         let confirmed = ui
             .alert_dialog(KEY, title)
             .description(detail)
-            .cancel("返回")
+            .cancel(crate::i18n::label!("ui-back"))
             .confirm(button)
             .danger()
             .confirmed();
@@ -104,15 +110,15 @@ impl Prompt {
 
 fn status(recipient: &Recipient, hold: Option<i64>, now: i64) -> &'static str {
     match recipient.state.as_str() {
-        "submitted" => "已提交",
-        "unknown" => "发送结果待确认",
-        "cancelled" => "已取消",
-        "failed" => "失败",
-        "queued" if hold == Some(-1) => "待确认发送",
-        "queued" if hold.is_some_and(|end| end > now) => "缓冲中",
-        "queued" if recipient.attempts > 0 => "待重试",
-        "queued" => "排队中",
-        _ => "提交中",
+        "submitted" => crate::i18n::label!("submitted"),
+        "unknown" => crate::i18n::label!("delivery-needs-review"),
+        "cancelled" => crate::i18n::label!("canceled"),
+        "failed" => crate::i18n::label!("connection-failed"),
+        "queued" if hold == Some(-1) => crate::i18n::label!("awaiting-confirmation"),
+        "queued" if hold.is_some_and(|end| end > now) => crate::i18n::label!("undo-window"),
+        "queued" if recipient.attempts > 0 => crate::i18n::label!("retry-pending"),
+        "queued" => crate::i18n::label!("queued"),
+        _ => crate::i18n::label!("submitting"),
     }
 }
 
@@ -135,30 +141,42 @@ fn summary(entry: &Entry, now: i64) -> String {
 
 fn reason(recipient: &Recipient) -> Option<String> {
     if recipient.state == "unknown" {
-        return Some("最终响应丢失，请先核对收件情况。自动重试已暂停。".into());
+        return Some(crate::i18n::label!("final-response-lost-check-delivery").into());
     }
     if recipient.state == "queued" && recipient.attempts > 0 {
         let seconds = recipient.due.saturating_sub(outbox::now());
         let timing = if seconds > 0 {
-            format!("{seconds} 秒后")
+            crate::i18n::message("retry-delay")
+                .arg("seconds", seconds)
+                .to_string()
         } else {
-            "等待".into()
+            crate::i18n::label!("waiting").into()
         };
         let code = recipient
             .code
-            .map(|n| format!("{n} · 临时拒绝 · "))
+            .map(|n| {
+                crate::i18n::message("temporary-rejection")
+                    .arg("n", n)
+                    .to_string()
+            })
             .unwrap_or_default();
-        return Some(format!("{code}{timing}第 {}/3 次重试", recipient.attempts));
+        return Some(
+            crate::i18n::message("retry-count")
+                .arg("code", code)
+                .arg("timing", timing)
+                .arg("attempt", recipient.attempts)
+                .to_string(),
+        );
     }
     if recipient.state != "failed" {
         return None;
     }
     let code = recipient.code?;
     let message = match code {
-        400..=499 => "自动重试次数已用完",
-        552 => "存储或邮件大小超限",
-        550..=553 => "请核对收件地址或邮箱状态",
-        _ => "服务器拒绝提交",
+        400..=499 => crate::i18n::label!("automatic-retries-exhausted"),
+        552 => crate::i18n::label!("storage-or-message-size-limit"),
+        550..=553 => crate::i18n::label!("check-the-recipient-address-or"),
+        _ => crate::i18n::label!("server-rejected-submission"),
     };
     Some(format!("{code} · {message}"))
 }
@@ -214,13 +232,21 @@ impl Queue {
                     .find(|a| self.account.as_ref() == Some(&a.id))
                 {
                     ui.text(account.sender_label()).w_fill().truncate().muted();
-                    if ui.button(crate::zh::ALL_TASKS).ghost().clicked() {
+                    if ui
+                        .button(crate::i18n::label!("all-tasks"))
+                        .ghost()
+                        .clicked()
+                    {
                         self.account = None;
                         ui.request_repaint();
                     }
                 }
                 ui.spacer();
-                if ui.button("返回邮箱").ghost().clicked() {
+                if ui
+                    .button(crate::i18n::label!("return-mail"))
+                    .ghost()
+                    .clicked()
+                {
                     event = Some(Ok(Open::Back));
                 }
             });
@@ -228,15 +254,20 @@ impl Queue {
         ui.scroll().fill().px(18).gap(10).children(|ui| {
             if count == 0 {
                 ui.text(match folder {
-                    Folder::Outbox => "没有待处理的发送任务",
-                    Folder::Sent => "暂无已发送的邮件",
-                    Folder::Drafts => "暂无本机草稿",
+                    Folder::Outbox => crate::i18n::label!("no-pending-sends"),
+                    Folder::Sent => crate::i18n::label!("no-sent-messages"),
+                    Folder::Drafts => crate::i18n::label!("no-local-drafts"),
                 })
                 .muted();
                 return;
             }
             if folder == Folder::Drafts {
-                ui.text(format!("本机草稿 · {count}")).muted();
+                ui.text(
+                    crate::i18n::message("local-drafts-count")
+                        .arg("count", count)
+                        .to_string(),
+                )
+                .muted();
             }
             if folder == Folder::Outbox {
                 let unknown = visible
@@ -245,10 +276,19 @@ impl Queue {
                     .filter(|r| r.state == "unknown")
                     .count();
                 if unknown > 0 {
-                    ui.alert(format!("{unknown} 个地址需要核对，其他待发邮件将继续。"))
-                        .warning();
+                    ui.alert(
+                        crate::i18n::message("verify-recipients")
+                            .arg("unknown", unknown)
+                            .to_string(),
+                    )
+                    .warning();
                 }
-                ui.text(format!("待处理 · {count} 个任务")).muted();
+                ui.text(
+                    crate::i18n::message("pending-tasks")
+                        .arg("count", count)
+                        .to_string(),
+                )
+                .muted();
             }
             for entry in visible {
                 if let Some(result) = self.card(ui, store, entry, accounts, now) {
@@ -299,11 +339,7 @@ impl Queue {
                                 .size(16)
                                 .text_color(theme.muted_foreground);
                         }
-                        let subject = if entry.subject.is_empty() {
-                            "（无主题）"
-                        } else {
-                            entry.subject.as_str()
-                        };
+                        let subject = crate::zh::subject(&entry.subject);
                         ui.text(subject).w_fill().font_semibold().truncate();
                         if let Some((index, account)) = identity {
                             super::account(
@@ -316,21 +352,21 @@ impl Queue {
                             if super::action(
                                 ui,
                                 cpui::IconName::Trash,
-                                &format!("{} · {subject}", crate::zh::DISCARD),
+                                &format!("{} · {subject}", crate::i18n::label!("discard")),
                             ) {
                                 self.prompt = Some(Prompt {
                                     id: id.clone(),
                                     action: Confirmation::Discard(subject.to_owned()),
                                 });
                             }
-                            if ui.button("继续编辑").clicked() {
+                            if ui.button(crate::i18n::label!("keep")).clicked() {
                                 event = Some(store.draft(id).map(Box::new).map(Open::Draft));
                             }
                         } else if ui
                             .button(if expanded {
-                                "收起结果"
+                                crate::i18n::label!("hide-results")
                             } else {
-                                "查看结果"
+                                crate::i18n::label!("view-results")
                             })
                             .small()
                             .ghost()
@@ -342,7 +378,7 @@ impl Queue {
                     if let Some(info) = &entry.draft {
                         ui.row().w_fill().items_center().gap(8).children(|ui| {
                             let to = if info.to.trim().is_empty() {
-                                "尚未填写收件人"
+                                crate::i18n::label!("no-recipients-yet")
                             } else {
                                 &info.to
                             };
@@ -351,40 +387,58 @@ impl Queue {
                                 ui.icon(cpui::IconName::Paperclip)
                                     .size(14)
                                     .text_color(theme.muted_foreground);
-                                ui.text(format!("{} 个附件", info.attachments))
-                                    .text_sm()
-                                    .muted();
+                                ui.text(
+                                    crate::i18n::message("attachments-count")
+                                        .arg("count", info.attachments)
+                                        .to_string(),
+                                )
+                                .text_sm()
+                                .muted();
                             }
                         });
                         return;
                     }
                     ui.text(summary(entry, now)).w_fill().muted();
                     if recovering && folder == Folder::Outbox {
-                        ui.alert("上次发送前倒计时中断，请确认立即发出或退回编辑。")
+                        ui.alert(crate::i18n::label!("countdown-interrupted-send-now-or"))
                             .warning();
                     }
                     match entry.copy.as_str() {
                         "pending" if entry.retry_copy > 0 => {
-                            ui.alert("邮件已提交，已发送副本保存失败。重试仅补存副本。")
+                            ui.alert(crate::i18n::label!("submitted-but-the-sent-copy"))
                                 .warning();
-                            if ui.button("重试保存").small().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("retry-saving"))
+                                .small()
+                                .clicked()
+                            {
                                 event = Some(store.retry_copy(id).map(|_| Open::Updated));
                             }
                         }
                         "pending" | "appending" => {
-                            ui.text("本地副本已保存，等待补存到服务器").muted();
+                            ui.text(crate::i18n::label!("local-copy-saved-waiting-to"))
+                                .muted();
                         }
                         "uncertain" => {
-                            ui.alert("服务器副本待核对，请检查已发送文件夹。").warning();
+                            ui.alert(crate::i18n::label!("check-the-sent-folder-for"))
+                                .warning();
                         }
                         _ => {}
                     }
                     if folder == Folder::Sent {
                         ui.row().w_fill().gap(8).children(|ui| {
-                            if ui.button("稍后提醒").small().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("remind-later"))
+                                .small()
+                                .clicked()
+                            {
                                 event = Some(store.sent_target(id).map(Open::Remind));
                             }
-                            if ui.button("打开副本").small().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("open-copy"))
+                                .small()
+                                .clicked()
+                            {
                                 event = Some(store.sent(id).map(|wire| Open::Sent {
                                     account: entry.account.clone(),
                                     wire,
@@ -394,9 +448,13 @@ impl Queue {
                     }
                     if expanded {
                         if let Some((_, account)) = identity {
-                            ui.text(format!("发件人 · {}", account.email))
-                                .w_fill()
-                                .muted();
+                            ui.text(
+                                crate::i18n::message("queue-sender")
+                                    .arg("email", &account.email)
+                                    .to_string(),
+                            )
+                            .w_fill()
+                            .muted();
                         }
                         for recipient in &entry.recipients {
                             ui.key(&recipient.address, |ui| {
@@ -442,16 +500,37 @@ impl Queue {
         let editable = has_failed || entry.recipients.iter().any(|r| r.state == "queued");
         if editable {
             ui.row().w_fill().items_center().gap(8).children(|ui| {
-                if held && ui.button("立即发出").primary().small().clicked() {
+                if held
+                    && ui
+                        .button(crate::i18n::label!("send-now"))
+                        .primary()
+                        .small()
+                        .clicked()
+                {
                     event = Some(store.release(id).map(|_| Open::Updated));
                 }
-                if has_failed && ui.button("仅重试失败地址").small().clicked() {
+                if has_failed
+                    && ui
+                        .button(crate::i18n::label!("retry-failed-addresses"))
+                        .small()
+                        .clicked()
+                {
                     event = Some(store.retry_failed(id).map(|_| Open::Updated));
                 }
-                if !busy && ui.button("退回编辑").small().clicked() {
+                if !busy
+                    && ui
+                        .button(crate::i18n::label!("return-to-editor"))
+                        .small()
+                        .clicked()
+                {
                     event = Some(store.undo(id).map(Box::new).map(Open::Draft));
                 }
-                if ui.button("取消发送").ghost().small().clicked() {
+                if ui
+                    .button(crate::i18n::label!("cancel-send"))
+                    .ghost()
+                    .small()
+                    .clicked()
+                {
                     self.prompt = Some(Prompt {
                         id: id.clone(),
                         action: Confirmation::Cancel(None),
@@ -497,20 +576,35 @@ impl Queue {
         let mut action = None;
         ui.row().w_fill().gap(8).items_center().children(|ui| {
             if r.state == "unknown" {
-                if ui.button("选择重发").small().clicked() {
+                if ui
+                    .button(crate::i18n::label!("select-for-resend"))
+                    .small()
+                    .clicked()
+                {
                     self.prompt = Some(Prompt {
                         id: entry.id.clone(),
                         action: Confirmation::Resend(r.address.clone()),
                     });
                 }
-                if ui.button("确认已发").primary().small().clicked() {
+                if ui
+                    .button(crate::i18n::label!("mark-as-sent"))
+                    .primary()
+                    .small()
+                    .clicked()
+                {
                     action = Some(Decision::Confirm);
                 }
             } else {
-                if r.state == "failed" && ui.button("重试").small().clicked() {
+                if r.state == "failed" && ui.button(crate::i18n::label!("retry")).small().clicked()
+                {
                     action = Some(Decision::Retry);
                 }
-                if ui.button("取消此地址").small().ghost().clicked() {
+                if ui
+                    .button(crate::i18n::label!("cancel-for-this-address"))
+                    .small()
+                    .ghost()
+                    .clicked()
+                {
                     self.prompt = Some(Prompt {
                         id: entry.id.clone(),
                         action: Confirmation::Cancel(Some(r.address.clone())),

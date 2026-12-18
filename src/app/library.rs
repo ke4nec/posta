@@ -84,7 +84,7 @@ impl Posta {
                 }
                 MailAction::CompleteReminder(due) => {
                     if let Err(error) = live.store.complete_due(target, due) {
-                        self.message = Some(error.message());
+                        self.message = Some(crate::i18n::Notice::Error(error));
                     }
                     live.reload = true;
                     self.last_tick = 0;
@@ -100,7 +100,7 @@ impl Posta {
                     };
                     match result {
                         Ok(()) => live.reload = true,
-                        Err(error) => self.message = Some(error.message()),
+                        Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),
                     }
                 }
                 MailAction::Reply | MailAction::ReplyAll | MailAction::Forward => {
@@ -119,9 +119,9 @@ impl Posta {
                 .side(cpui::Side::Right)
                 .size(385)
                 .title(if lib.contact_files {
-                    "往来附件"
+                    crate::i18n::label!("contact-files")
                 } else {
-                    "往来邮件"
+                    crate::i18n::label!("contact-mail")
                 })
                 .children(|ui| {
                     ui.scroll().fill().gap(6).children(|ui| {
@@ -167,7 +167,7 @@ impl Posta {
                 key.into_iter().collect()
             };
             if let Err(e) = lib.tags(ui, &mut live.store, &inbox.records, &keys) {
-                self.message = Some(e.message());
+                self.message = Some(crate::i18n::Notice::Error(e));
             }
             lib.tags_open = ui.is_dialog_open("tags");
             live.reload |= std::mem::take(&mut lib.needs_reload);
@@ -179,14 +179,19 @@ impl Posta {
                 .px(12)
                 .gap(5)
                 .children(|ui| {
-                    if ui.button(crate::zh::EXIT_SEARCH).small().ghost().clicked() {
+                    if ui
+                        .button(crate::i18n::label!("exit-search"))
+                        .small()
+                        .ghost()
+                        .clicked()
+                    {
                         lib.restore = true;
                     }
                     if ui
                         .button(if lib.smart.is_some() {
-                            "编辑条件"
+                            crate::i18n::label!("edit-filters")
                         } else {
-                            "保存搜索"
+                            crate::i18n::label!("save-search")
                         })
                         .small()
                         .clicked()
@@ -194,35 +199,49 @@ impl Posta {
                         lib.advanced = true;
                     }
                     if !lib.criteria.contact.is_empty() {
-                        if ui.button("全部账户").small().clicked() {
+                        if ui
+                            .button(crate::i18n::label!("all-accounts"))
+                            .small()
+                            .clicked()
+                        {
                             lib.criteria.accounts.clear();
                             refresh = true;
                         }
                         open_files |= ui
-                            .button("往来附件")
+                            .button(crate::i18n::label!("contact-files"))
                             .small()
                             .disabled(self.contact_transfers.busy())
                             .clicked();
                     }
                     if lib.invalid {
-                        ui.text("条件已失效，请编辑范围或标签").text_sm();
+                        ui.text(crate::i18n::label!("invalid-filters-edit-the-scope"))
+                            .text_sm();
                     } else {
                         let cached = inbox.records.iter().filter(|r| r.cached).count();
                         let incomplete = cached < inbox.records.len()
                             || live.accounts.iter().any(|a| !a.pop && a.days != 0);
                         if incomplete && inbox.visible.is_empty() {
-                            ui.text("本机无匹配，正文或历史尚未补齐").muted().text_sm();
+                            ui.text(crate::i18n::label!("no-local-matches-message-bodies"))
+                                .muted()
+                                .text_sm();
                         }
-                        ui.text(format!(
-                            "本机索引 · {} 封 · 正文 {cached}/{}",
-                            inbox.visible.len(),
-                            inbox.records.len()
-                        ))
+                        ui.text(
+                            crate::i18n::message("index-summary")
+                                .arg("matches", inbox.visible.len())
+                                .arg("cached", cached)
+                                .arg("total", inbox.records.len())
+                                .to_string(),
+                        )
                         .w_fill()
                         .truncate()
                         .text_sm()
                         .muted();
-                        if ui.button("补同步").small().ghost().clicked() {
+                        if ui
+                            .button(crate::i18n::label!("sync-missing-mail"))
+                            .small()
+                            .ghost()
+                            .clicked()
+                        {
                             lib.backfill = true;
                         }
                     }
@@ -234,9 +253,9 @@ impl Posta {
         }
         if open_files {
             if self.contact_transfers.busy() {
-                self.message = Some(crate::zh::SAVING);
+                self.message = Some(crate::i18n::Notice::Saving);
             } else {
-                if self.message == Some(crate::zh::PARTIAL_SAVE) {
+                if self.message == Some(crate::i18n::Notice::PartialSave) {
                     self.message = None;
                 }
                 self.contact_transfers
@@ -287,7 +306,7 @@ impl Posta {
                     }
                     refresh = true;
                 }
-                Err(e) => self.message = Some(e.message()),
+                Err(e) => self.message = Some(crate::i18n::Notice::Error(e)),
                 _ => {}
             }
         }
@@ -326,12 +345,14 @@ impl Posta {
         if refresh {
             lib.validate(&live.accounts, &inbox.folders);
         }
-        if !lib.notice.is_empty() && !ui.is_dialog_open("advanced") {
-            ui.text(&lib.notice).text_sm().muted();
+        if let Some(notice) = lib.notice
+            && !ui.is_dialog_open("advanced")
+        {
+            ui.text(notice).text_sm().muted();
         }
         match lib.body_search(ui, &live.root, &mut inbox.records) {
             Ok(changed) => refresh |= changed,
-            Err(e) => self.message = Some(e.message()),
+            Err(e) => self.message = Some(crate::i18n::Notice::Error(e)),
         }
         if refresh {
             inbox.refresh();
@@ -376,10 +397,10 @@ impl Posta {
         }
         let next = std::mem::take(&mut inbox.library.next_unread);
         let wrap = ui
-            .alert_dialog("wrap", "已到列表末尾")
-            .description("从头继续查找未读邮件？")
-            .cancel("取消")
-            .confirm("从头查找")
+            .alert_dialog("wrap", crate::i18n::label!("end-of-list"))
+            .description(crate::i18n::label!("find-unread-messages-from-the"))
+            .cancel(crate::i18n::label!("cancel"))
+            .confirm(crate::i18n::label!("start-over"))
             .confirmed();
         if next || wrap {
             let start = if wrap {
@@ -400,7 +421,7 @@ impl Posta {
             } else if inbox.unread_from(0).is_some() {
                 ui.open_dialog("wrap");
             } else {
-                self.message = Some("当前范围内没有未读邮件");
+                self.message = Some(crate::i18n::Notice::NoUnread);
             }
         }
     }

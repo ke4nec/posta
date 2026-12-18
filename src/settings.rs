@@ -143,7 +143,7 @@ pub struct Settings {
     #[serde(skip)]
     pub autostart: bool,
     #[serde(skip)]
-    pub startup_issue: Option<&'static str>,
+    pub startup_issue: Option<crate::i18n::Notice>,
     pub silent: bool,
 }
 
@@ -194,9 +194,9 @@ impl Settings {
                 None
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                Some(crate::zh::STARTUP_CONFLICT)
+                Some(crate::i18n::Notice::StartupConflict)
             }
-            Err(_) => Some(crate::zh::STARTUP_READ_FAILED),
+            Err(_) => Some(crate::i18n::Notice::StartupReadFailed),
         };
     }
 
@@ -234,6 +234,9 @@ impl Settings {
         let options = options
             .size(self.size.0, self.size.1)
             .appearance(self.mode.appearance())
+            .locale(
+                cpui::Locale::for_language(self.language.tag()).unwrap_or_else(cpui::Locale::zh_cn),
+            )
             .maximized(self.maximized);
         if let Some((x, y)) = self.position {
             options.position(x, y)
@@ -438,7 +441,10 @@ mod tests {
         assert!(settings.autostart && settings.silent);
         settings.apply_startup(Err(io::ErrorKind::AlreadyExists.into()));
         assert!(!settings.autostart);
-        assert_eq!(settings.startup_issue, Some(crate::zh::STARTUP_CONFLICT));
+        assert_eq!(
+            settings.startup_issue.map(crate::i18n::Notice::text),
+            Some(crate::zh::STARTUP_CONFLICT)
+        );
         settings.save(dir.path()).unwrap();
         let reopened = Settings::load_from(dir.path()).unwrap();
         assert!(reopened.startup_issue.is_none() && reopened.compact);

@@ -79,9 +79,9 @@ impl ReminderTime {
     fn show_zone(&mut self, ui: &mut Ui<'_>, zone: &impl TimeZone) -> bool {
         match self.choices(zone) {
             LocalResult::Ambiguous(first, second) => {
-                ui.text(zh::REMINDER_REPEATED).text_sm();
+                ui.text(crate::i18n::label!("reminder-repeated")).text_sm();
                 ui.segmented(&mut self.instant)
-                    .aria_label(zh::REMINDER_REPEATED)
+                    .aria_label(crate::i18n::label!("reminder-repeated"))
                     .small()
                     .w_fill()
                     .children(|s| {
@@ -91,13 +91,19 @@ impl ReminderTime {
                     })
             }
             LocalResult::Single(value) => {
-                ui.text(format!("UTC{}　{}", value.offset(), zh::REMINDER_LOCAL))
-                    .muted()
-                    .text_sm();
+                ui.text(format!(
+                    "UTC{}　{}",
+                    value.offset(),
+                    crate::i18n::label!("reminder-local")
+                ))
+                .muted()
+                .text_sm();
                 false
             }
             LocalResult::None => {
-                ui.text(zh::REMINDER_LOCAL).muted().text_sm();
+                ui.text(crate::i18n::label!("reminder-local"))
+                    .muted()
+                    .text_sm();
                 false
             }
         }
@@ -145,14 +151,14 @@ impl ReminderEditor {
         let today = Date::new(local.year(), local.month() as u8, local.day() as u8)
             .ok_or(Error::Invalid)?;
         let title = if self.adjusting {
-            zh::ADJUST_REMINDER
+            crate::i18n::label!("adjust-reminder")
         } else {
-            zh::REMIND_LATER
+            crate::i18n::label!("remind-later")
         };
         let confirm = if self.adjusting {
-            zh::CONFIRM_SNOOZE
+            crate::i18n::label!("confirm-snooze")
         } else {
-            zh::SET_REMINDER
+            crate::i18n::label!("set-reminder")
         };
         let mut submit = false;
         let mut remove = false;
@@ -165,7 +171,7 @@ impl ReminderEditor {
                     ui.icon(IconName::Bell).size(20).text_color(accent);
                     ui.column().w_fill().gap(3).children(|ui| {
                         let subject = if self.subject.is_empty() {
-                            zh::UNTITLED
+                            crate::i18n::label!("mail-no-subject")
                         } else {
                             &self.subject
                         };
@@ -178,8 +184,14 @@ impl ReminderEditor {
                     });
                 });
                 ui.row().w_fill().gap(6).children(|ui| {
-                    hour = ui.button(zh::REMINDER_HOUR).icon(IconName::Clock).clicked();
-                    if ui.button(zh::REMINDER_TOMORROW).clicked() {
+                    hour = ui
+                        .button(crate::i18n::label!("reminder-hour"))
+                        .icon(IconName::Clock)
+                        .clicked();
+                    if ui
+                        .button(crate::i18n::label!("reminder-tomorrow"))
+                        .clicked()
+                    {
                         self.clock.date = Some(today.add_days(1));
                         self.clock.time = Time::new(9, 0);
                         edited = true;
@@ -187,18 +199,20 @@ impl ReminderEditor {
                 });
                 ui.row().w_fill().gap(12).children(|ui| {
                     ui.column().w_fill().children(|ui| {
-                        ui.field(zh::REMINDER_DATE).children(|ui| {
-                            edited |= ui
-                                .date_picker(&mut self.clock.date)
-                                .min(today)
-                                .w_fill()
-                                .changed();
-                        });
+                        ui.field(crate::i18n::label!("reminder-date"))
+                            .children(|ui| {
+                                edited |= ui
+                                    .date_picker(&mut self.clock.date)
+                                    .min(today)
+                                    .w_fill()
+                                    .changed();
+                            });
                     });
                     ui.column().w(182).children(|ui| {
-                        ui.field(zh::REMINDER_TIME).children(|ui| {
-                            edited |= ui.time_input(&mut self.clock.time).w_fill().changed();
-                        });
+                        ui.field(crate::i18n::label!("reminder-time"))
+                            .children(|ui| {
+                                edited |= ui.time_input(&mut self.clock.time).w_fill().changed();
+                            });
                     });
                 });
                 if edited {
@@ -209,8 +223,8 @@ impl ReminderEditor {
                     self.error = None;
                 }
                 if !settings.reminder_intro {
-                    ui.alert(zh::REMINDER_INTRO);
-                    ui.checkbox(&mut self.to_tray, zh::TO_TRAY);
+                    ui.alert(crate::i18n::label!("reminder-intro"));
+                    ui.checkbox(&mut self.to_tray, crate::i18n::label!("to-tray"));
                 }
                 if let Some(error) = self.error {
                     ui.alert(error).danger();
@@ -218,10 +232,13 @@ impl ReminderEditor {
                 rule(ui);
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
                     if self.adjusting {
-                        remove = ui.button(zh::CANCEL_REMINDER).ghost().clicked();
+                        remove = ui
+                            .button(crate::i18n::label!("cancel-reminder"))
+                            .ghost()
+                            .clicked();
                     }
                     ui.spacer();
-                    if ui.button(zh::CANCEL).clicked() {
+                    if ui.button(crate::i18n::label!("cancel")).clicked() {
                         ui.close_dialog(PANEL);
                     }
                     submit = ui.button(confirm).primary().clicked();
@@ -250,8 +267,8 @@ impl ReminderEditor {
                 }
                 return Ok(true);
             }
-            Some(_) => self.error = Some(zh::REMINDER_PAST),
-            None => self.error = Some(zh::REMINDER_INVALID),
+            Some(_) => self.error = Some(crate::i18n::label!("reminder-past")),
+            None => self.error = Some(crate::i18n::label!("reminder-invalid")),
         }
         ui.request_repaint();
         Ok(false)
@@ -393,11 +410,16 @@ impl Center {
             ui.sheet(PANEL)
                 .side(cpui::Side::Right)
                 .size(438)
-                .title(zh::REMINDERS)
+                .title(crate::i18n::label!("reminders"))
                 .children(|ui| {
                     ui.scroll().fill().gap(8).children(|ui| {
                         if accounts.len() > 1 {
-                            if ui.button(zh::ALL_ACCOUNTS).ghost().small().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("all-accounts"))
+                                .ghost()
+                                .small()
+                                .clicked()
+                            {
                                 self.filter.clear();
                             }
                             for a in accounts {
@@ -406,7 +428,7 @@ impl Center {
                                 }
                             }
                         }
-                        for (index, title) in zh::REMINDER_GROUPS.iter().enumerate() {
+                        for (index, title) in zh::reminder_groups().iter().enumerate() {
                             let group = |r: &&Reminder| {
                                 let section = if r.done {
                                     3
@@ -432,37 +454,53 @@ impl Center {
                                     ui.text(format!("{} · {}", label, r.display()))
                                         .muted()
                                         .text_sm();
-                                    ui.text(&r.subject).w_fill().truncate();
+                                    ui.text(zh::subject(&r.subject)).w_fill().truncate();
                                     if r.missing {
-                                        ui.text(zh::MISSING_MAIL).text_sm();
+                                        ui.text(crate::i18n::label!("missing-mail")).text_sm();
                                         if let Some(target) = key
-                                            && ui.button(zh::RELINK_MAIL).small().clicked()
+                                            && ui
+                                                .button(crate::i18n::label!("relink-mail"))
+                                                .small()
+                                                .clicked()
                                         {
                                             link = Some((r.key, target));
                                         }
                                     }
                                     ui.row().w_fill().gap(5).children(|ui| {
                                         if !r.missing
-                                            && ui.button(zh::LOCATE_MAIL).ghost().small().clicked()
+                                            && ui
+                                                .button(crate::i18n::label!("locate-mail"))
+                                                .ghost()
+                                                .small()
+                                                .clicked()
                                         {
                                             jump = Some(r.key);
                                         }
                                         if !r.paused
                                             && ui
                                                 .button(if r.done {
-                                                    zh::REPEAT_REMINDER
+                                                    crate::i18n::label!("repeat-reminder")
                                                 } else {
-                                                    zh::SNOOZE
+                                                    crate::i18n::label!("snooze")
                                                 })
                                                 .small()
                                                 .clicked()
                                         {
                                             edit = Some(r.key);
                                         }
-                                        if !r.done && ui.button(zh::COMPLETE).small().clicked() {
+                                        if !r.done
+                                            && ui
+                                                .button(crate::i18n::label!("complete"))
+                                                .small()
+                                                .clicked()
+                                        {
                                             finish = Some((r.key, true));
                                         }
-                                        if ui.button(zh::CANCEL_REMINDER).ghost().small().clicked()
+                                        if ui
+                                            .button(crate::i18n::label!("cancel-reminder"))
+                                            .ghost()
+                                            .small()
+                                            .clicked()
                                         {
                                             finish = Some((r.key, false));
                                         }
@@ -474,10 +512,16 @@ impl Center {
                             .iter()
                             .any(|r| self.filter.is_empty() || r.account == self.filter)
                         {
-                            ui.text(zh::EMPTY_REMINDERS).text_sm().muted();
+                            ui.text(crate::i18n::label!("empty-reminders"))
+                                .text_sm()
+                                .muted();
                         }
                     });
-                    if ui.button(zh::CLOSE_REMINDERS).w_fill().clicked() {
+                    if ui
+                        .button(crate::i18n::label!("close-reminders"))
+                        .w_fill()
+                        .clicked()
+                    {
                         ui.close_dialog(PANEL);
                     }
                 });

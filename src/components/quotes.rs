@@ -1,5 +1,5 @@
 use super::Palette;
-use crate::{mail::document::Paragraph, zh};
+use crate::mail::document::Paragraph;
 use cpui::Ui;
 use std::collections::HashSet;
 
@@ -18,7 +18,11 @@ pub(super) fn show(
             continue;
         };
         let mut open = expanded.contains(&id);
-        let title = if open { zh::UNQUOTE } else { zh::QUOTE };
+        let title = if open {
+            crate::i18n::label!("unquote")
+        } else {
+            crate::i18n::label!("quote")
+        };
         ui.key(("quote", id), |ui| {
             ui.collapsible(title).open(&mut open).children(|ui| {
                 let line = Palette::for_theme(ui.theme()).line;

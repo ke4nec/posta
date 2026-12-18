@@ -408,6 +408,8 @@ fn typing_and_attachment_survive_collapse_and_theme_change() {
     h.frame();
     h.click(Role::Button, zh::MINIMIZE);
     h.click(Role::Button, zh::THEME);
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "黑暗");
     h.click(Role::Button, zh::RESUME);
     h.settle();
     h.type_text("见");
@@ -759,6 +761,8 @@ fn dark_search_marks_repeated_hits_and_distinguishes_the_active_match() {
     h.settle();
     h.click(Role::Button, zh::THEME);
     h.settle();
+    h.click(Role::MenuItemCheckBox, "黑暗");
+    h.settle();
     h.click(Role::TextInput, zh::SEARCH);
     h.type_text("票a1");
     h.settle();
@@ -1020,7 +1024,10 @@ fn invalid_file_can_be_dismissed_and_stale_results_do_not_replace_another_letter
     h.app.loading = Some(rx);
     tx.send(mail::parse(b"")).ok().unwrap();
     h.frame();
-    assert_eq!(h.app.message, Some(zh::BAD_MAIL));
+    assert_eq!(
+        h.app.message.map(crate::i18n::Notice::text),
+        Some(zh::BAD_MAIL)
+    );
     let (tx, rx) = mpsc::channel();
     h.app.loading = Some(rx);
     h.click_at((360.0, 288.0));
@@ -1530,6 +1537,8 @@ fn render_samples() {
     capture(&h, "compose");
     h.click(Role::Button, zh::MINIMIZE);
     h.click(Role::Button, zh::THEME);
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "黑暗");
     h.settle();
     assert!(h.ctx.theme().is_dark());
     assert_eq!(h.snapshot().pixels[20 * 1280 + 800] & 0xffffff, 0x1f2023);
@@ -2278,7 +2287,9 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.click(Role::Button, "设置");
     h.settle();
     capture(&h, "preferences");
-    h.click(Role::RadioButton, "深色");
+    h.click(Role::Button, "主题 · 跟随系统");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "黑暗");
     h.settle();
     assert!(h.ctx.theme().is_dark());
     h.click(Role::RadioButton, "紧凑 · 2 行");
@@ -2299,7 +2310,9 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.click(Role::Link, zh::GENERAL);
     h.settle();
     capture(&h, "preferences-dark");
-    h.click(Role::RadioButton, "浅色");
+    h.click(Role::Button, "主题 · 黑暗");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "明亮");
     h.settle();
     assert!(!h.ctx.theme().is_dark());
     h.click(Role::Button, "保存设置");
@@ -3181,7 +3194,10 @@ fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
             std::thread::sleep(Duration::from_millis(5));
         }
         h.settle();
-        assert_eq!(h.app.preferences.message, "已完成");
+        assert_eq!(
+            h.app.preferences.message.as_ref().unwrap().to_string(),
+            "已完成"
+        );
     };
     click(&mut h, zh::SETTINGS);
     h.click(Role::Link, zh::READING_PRIVACY);
@@ -3500,10 +3516,10 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
     let mut live = live::Live::open(dir.path().to_owned()).unwrap();
     let worker = live.workers.get_mut(&profile.id).unwrap();
     worker.passwords = Some("test".into());
-    worker.status = "正在同步…";
+    worker.status = crate::i18n::Notice::Syncing;
     worker.last_success = Some("12-16 09:25".into());
     worker.progress = Some(crate::sync::SyncProgress {
-        folder: "收件箱".into(),
+        folder: "INBOX".into(),
         processed: 50,
         total: None,
     });
@@ -3544,7 +3560,7 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
         .get_mut(&profile.id)
         .unwrap();
     worker.progress = None;
-    worker.status = crate::outbox::Error::Auth.message();
+    worker.status = crate::i18n::Notice::Error(crate::outbox::Error::Auth);
     h.settle();
     assert!(h.find(Role::Label, "42%").is_none());
     assert_eq!(
@@ -3572,7 +3588,7 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
     live.accounts[0].pop = true;
     let worker = live.workers.get_mut(&profile.id).unwrap();
     worker.uidl_missing = true;
-    worker.status = crate::outbox::Error::Uidl.message();
+    worker.status = crate::i18n::Notice::Error(crate::outbox::Error::Uidl);
     narrow.settle();
     capture(&narrow, "sync-uidl-narrow");
     narrow.click(Role::Button, zh::SWITCH_IMAP);

@@ -408,7 +408,10 @@ fn archived_invoice_reminder_opens_the_same_copy_after_restart() {
     h.settle();
     let inbox = h.app.inbox.as_ref().unwrap();
     assert_eq!(inbox.key(), Some(key));
-    assert_eq!(inbox.title(), "Archive");
+    assert_eq!(
+        inbox.title(&h.app.live.as_ref().unwrap().accounts),
+        "Archive"
+    );
     assert!(h.app.reading);
     let actions = &h.app.live.as_ref().unwrap().actions;
     assert!(!actions.selecting && actions.keys.is_empty() && actions.anchor.is_none());
@@ -1216,6 +1219,40 @@ fn reminder_notification_reveals_the_original_mail_and_preserves_input() {
 }
 
 #[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_exported_mail_reopens_with_its_original_subject_and_bytes() {
+    use crate::settings::Language;
+    for (header, filename, language) in [
+        ("", "message.eml", Language::Chinese),
+        ("Subject:\r\n", "message.eml", Language::English),
+        ("Subject: 无主题\r\n", "无主题.eml", Language::English),
+    ] {
+        crate::i18n::init(language);
+        let raw = format!("From: user@example.org\r\n{header}\r\nBody");
+        let output = tempfile::tempdir().unwrap();
+        let mut h = window(1280);
+        h.app.local = Some(LocalMail::file(mail::parse(raw.as_bytes()).unwrap()));
+        h.app.reading = true;
+        h.settle();
+        let export = if language == Language::Chinese {
+            h.click(Role::Button, zh::EXPORT)
+        } else {
+            h.click(Role::Button, crate::i18n::label!("more"));
+            h.settle();
+            h.click(Role::MenuItem, "Save as EML")
+        };
+        let (dialog, _) = export.file_dialog.unwrap();
+        h.ctx.input.file_dialog = Some((dialog, vec![output.path().to_owned()]));
+        h.settle();
+        wait_until(&mut h, |app| !app.transfers.busy());
+        let path = output.path().join(filename);
+        let reopened = mail::open(&path).unwrap();
+        assert_eq!(reopened.raw.as_ref(), raw.as_bytes());
+    }
+    crate::i18n::init(Language::Chinese);
+}
+
+#[test]
 fn external_eml_opens_above_settings_and_the_outbox_without_losing_a_draft() {
     use crate::components::queue::{Folder, Queue};
 
@@ -1603,7 +1640,10 @@ fn star_controls_respect_read_only_mail_and_local_copies() {
     h.key(Key::Space);
     h.settle();
     assert!(!db.index().unwrap()[0].starred);
-    assert_eq!(h.app.message, Some(zh::STAR_LOCKED));
+    assert_eq!(
+        h.app.message.map(crate::i18n::Notice::text),
+        Some(zh::STAR_LOCKED)
+    );
     h.app.message = None;
     h.settle();
     h.secondary_click_at((351., 177.));
@@ -1635,7 +1675,16 @@ fn star_controls_respect_read_only_mail_and_local_copies() {
     assert!(!button.node.is_disabled());
     h.click_at(button.center());
     h.settle();
-    let summary = &h.app.live.as_ref().unwrap().actions.summary;
+    let summary = h
+        .app
+        .live
+        .as_ref()
+        .unwrap()
+        .actions
+        .summary
+        .as_ref()
+        .unwrap()
+        .to_string();
     assert!(
         summary.contains("已受理 1 封，失败 0 封") && summary.contains("已受理 0 封，失败 1 封"),
         "{summary}"
@@ -2163,7 +2212,10 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
     h.ctx.input.file_dialog = Some((dialog, vec![output.path().to_owned()]));
     h.frame();
     assert!(!h.app.close_requested(Window::MAIN));
-    assert_eq!(h.app.message, Some(zh::SAVING));
+    assert_eq!(
+        h.app.message.map(crate::i18n::Notice::text),
+        Some(zh::SAVING)
+    );
     let wait_for_save = |h: &mut Harness<Posta>, label: &str| {
         let start = Instant::now();
         while h.find(Role::Label, label).is_none() {
@@ -2176,17 +2228,26 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
     h.key(Key::Escape);
     h.settle();
     wait_until(&mut h, |app| !app.contact_transfers.busy());
-    assert_ne!(h.app.message, Some(zh::SAVING));
+    assert_ne!(
+        h.app.message.map(crate::i18n::Notice::text),
+        Some(zh::SAVING)
+    );
     assert!(!h.app.inbox.as_ref().unwrap().library.files_open);
     // 快速磁盘上结果可能早于 Esc 到达。复现面板关闭后才收到的提示。
-    h.app.message = Some(zh::PARTIAL_SAVE);
+    h.app.message = Some(crate::i18n::Notice::PartialSave);
     // Render the completion notice and re-enabled button before sending the next click.
     h.settle();
-    assert_eq!(h.app.message, Some(zh::PARTIAL_SAVE));
+    assert_eq!(
+        h.app.message.map(crate::i18n::Notice::text),
+        Some(zh::PARTIAL_SAVE)
+    );
     h.click(Role::Button, "往来附件");
     h.settle();
     assert!(h.app.inbox.as_ref().unwrap().library.files_open);
-    assert_ne!(h.app.message, Some(zh::PARTIAL_SAVE));
+    assert_ne!(
+        h.app.message.map(crate::i18n::Notice::text),
+        Some(zh::PARTIAL_SAVE)
+    );
     wait_for_save(&mut h, "work (1).pdf · 已保存");
     capture(&h, "contact-offline");
     assert_eq!(
@@ -2206,7 +2267,10 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
     .unwrap();
     h.click(Role::Button, "联网重试 (1)");
     wait_for_save(&mut h, "home.pdf · 已保存");
-    assert_ne!(h.app.message, Some(zh::PARTIAL_SAVE));
+    assert_ne!(
+        h.app.message.map(crate::i18n::Notice::text),
+        Some(zh::PARTIAL_SAVE)
+    );
     capture(&h, "contact-retry");
     assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 3);
     for (file, expected) in [("work (1).pdf", "work.pdf"), ("home.pdf", "home.pdf")] {
@@ -2320,7 +2384,7 @@ fn arrivals_follow_the_view_and_preserve_scroll_and_selection() {
         .iter()
         .position(|header| Some(inbox.records[header.sample].key) == selected);
     h.settle();
-    h.click(Role::Button, "有 1 封新邮件");
+    h.click(Role::Button, "1 封新邮件");
     h.settle();
     assert_eq!(h.app.top.0, 0);
     assert_eq!(h.app.inbox.as_ref().unwrap().pending, 0);

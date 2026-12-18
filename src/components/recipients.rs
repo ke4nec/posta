@@ -5,7 +5,13 @@ use crate::{
 };
 use cpui::{Font, IconName, Key, Ui};
 
-const LABELS: [&str; 3] = [zh::TO, zh::CC, zh::BCC];
+fn labels() -> [&'static str; 3] {
+    [
+        crate::i18n::label!("to"),
+        crate::i18n::label!("cc"),
+        crate::i18n::label!("bcc"),
+    ]
+}
 
 #[derive(Default)]
 pub struct Recipients {
@@ -70,9 +76,9 @@ fn recipient_chip(
                         .w_fill()
                         .aria_label(address)
                         .aria_description(if invalid {
-                            zh::INVALID_ADDRESS
+                            crate::i18n::label!("invalid-address")
                         } else {
-                            zh::MOVE_ADDRESS
+                            crate::i18n::label!("move-address")
                         })
                         .tooltip(address)
                         .response()
@@ -82,19 +88,22 @@ fn recipient_chip(
             close_theme.foreground = color;
             close_theme.control_height_sm = 24.;
             let remove = ui.with_theme(close_theme, |ui| {
-                ui.button(format!("{} {address}", zh::REMOVE_ADDRESS))
-                    .small()
-                    .ghost()
-                    .icon(IconName::Close)
-                    .icon_only()
-                    .tooltip(zh::REMOVE_ADDRESS)
-                    .clicked()
+                ui.button(format!(
+                    "{} {address}",
+                    crate::i18n::label!("remove-address")
+                ))
+                .small()
+                .ghost()
+                .icon(IconName::Close)
+                .icon_only()
+                .tooltip(crate::i18n::label!("remove-address"))
+                .clicked()
             });
             (trigger, remove)
         });
     let mut result = remove.then_some(ChipAction::Remove);
     ui.dropdown_menu(&trigger).children(|ui| {
-        for (target, label) in LABELS.iter().enumerate() {
+        for (target, label) in labels().iter().enumerate() {
             if target != field && ui.menu_item(zh::move_address_to(label)).clicked() {
                 result = Some(ChipAction::Move(target));
             }
@@ -130,12 +139,13 @@ impl Recipients {
             .into_iter()
             .enumerate()
         {
-            let label = LABELS[index];
+            let label = labels()[index];
             ui.key(label, |ui| {
                 let mut blur = false;
                 let field_width = ui.available_width();
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.text(label).w(44).muted();
+                    let field_label = if crate::i18n::english() { 70. } else { 44. };
+                    ui.text(label).w(field_label).muted();
                     let parts: Vec<_> = address_parts(input).collect();
                     if self.active != Some(index) && !parts.is_empty() {
                         let mut change = None;
@@ -147,7 +157,7 @@ impl Recipients {
                                 .items_center()
                                 .children(|ui| {
                                     // Field label, edit button, and the two row gaps.
-                                    let max_width = field_width - 44. - 32. - 2. * 8.;
+                                    let max_width = field_width - field_label - 32. - 2. * 8.;
                                     for (i, address) in parts.iter().enumerate() {
                                         ui.key(i, |ui| {
                                             if let Some(operation) =
@@ -167,7 +177,7 @@ impl Recipients {
                             }
                             *input = remaining.join(", ");
                         }
-                        if action(ui, IconName::Edit, zh::EDIT_ADDRESS) {
+                        if action(ui, IconName::Edit, crate::i18n::label!("edit-address")) {
                             self.active = Some(index);
                             self.focus = Some(index);
                         }
@@ -184,7 +194,11 @@ impl Recipients {
                         let mut field = ui
                             .textarea(input)
                             .aria_label(label)
-                            .placeholder(if index == 0 { zh::PASTE } else { "" })
+                            .placeholder(if index == 0 {
+                                crate::i18n::label!("paste")
+                            } else {
+                                ""
+                            })
                             .multiline(1)
                             .max_rows(3)
                             .unframed()
@@ -209,7 +223,9 @@ impl Recipients {
                             blur = true;
                         }
                         if addresses(input).is_err() {
-                            ui.text(zh::INVALID_ADDRESS).text_color(danger).text_sm();
+                            ui.text(crate::i18n::label!("invalid-address"))
+                                .text_color(danger)
+                                .text_sm();
                         }
                     }
                 });
@@ -310,7 +326,7 @@ fn recent_completion_preserves_preceding_quoted_name() {
     form.content.account = "work".into();
     let mut h = Harness::new(form);
     h.settle();
-    h.click(Role::MultilineTextInput, zh::TO);
+    h.click(Role::MultilineTextInput, crate::i18n::label!("to"));
     h.type_text("\"Chen, Jane\" <jane@example.org>；alex");
     h.settle();
     h.click(Role::Button, "alex-work@example.org");

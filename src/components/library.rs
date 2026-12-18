@@ -13,6 +13,12 @@ use std::{
     time::Duration,
 };
 
+fn scope_folder<'a>(criteria: &'a Criteria, accounts: &[Account]) -> Option<&'a str> {
+    let folder = criteria.folder.as_deref()?;
+    let pop = matches!(criteria.accounts.as_slice(), [id] if accounts.iter().any(|a| a.id == *id && a.pop));
+    Some(zh::folder_name(folder, pop))
+}
+
 pub fn count_label(count: usize) -> String {
     if count == 0 {
         String::new()
@@ -34,7 +40,7 @@ pub fn navigation_footer(ui: &mut Ui<'_>) -> Option<NavigationAction> {
     theme.foreground = theme.muted_foreground;
     ui.with_theme(theme, |ui| {
         if ui
-            .button(crate::zh::SETTINGS)
+            .button(crate::i18n::label!("settings"))
             .ghost()
             .icon(IconName::Gear)
             .clicked()
@@ -43,19 +49,19 @@ pub fn navigation_footer(ui: &mut Ui<'_>) -> Option<NavigationAction> {
         }
         ui.spacer();
         let trigger = ui
-            .button(crate::zh::CREATE)
+            .button(crate::i18n::label!("create"))
             .ghost()
             .icon(IconName::Plus)
             .icon_only()
-            .tooltip(crate::zh::CREATE_HINT)
+            .tooltip(crate::i18n::label!("create-hint"))
             .response();
         ui.dropdown_menu(&trigger)
             .children(|ui| {
-                if ui.menu_item(crate::zh::CREATE_FOLDER).clicked() {
+                if ui.menu_item(crate::i18n::label!("create-folder")).clicked() {
                     Some(NavigationAction::Folder)
-                } else if ui.menu_item(crate::zh::CREATE_TAG).clicked() {
+                } else if ui.menu_item(crate::i18n::label!("create-tag")).clicked() {
                     Some(NavigationAction::Tags)
-                } else if ui.menu_item(crate::zh::CREATE_SMART).clicked() {
+                } else if ui.menu_item(crate::i18n::label!("create-smart")).clicked() {
                     Some(NavigationAction::SmartFolder)
                 } else {
                     None
@@ -137,7 +143,7 @@ pub struct Library {
     pub needs_reload: bool,
     search_name: String,
     tag_name: String,
-    tag_notice: String,
+    tag_notice: Option<TagNotice>,
     group_name: String,
     edit_tag: Option<i64>,
     edit_group: Option<i64>,
@@ -147,7 +153,7 @@ pub struct Library {
     pending: Option<Receiver<Result<BodyHits>>>,
     last: Option<(String, String)>,
     file_filters: FileFilters,
-    pub notice: String,
+    pub notice: Option<crate::i18n::Notice>,
 }
 
 fn toggle<T: PartialEq>(items: &mut Vec<T>, item: T) {
@@ -199,7 +205,7 @@ impl Library {
         self.file_filters = FileFilters::default();
         self.last = None;
         self.pending = None;
-        self.notice.clear();
+        self.notice = None;
     }
 
     pub fn start(&mut self, criteria: Criteria, query: &mut String) {
@@ -244,7 +250,7 @@ impl Library {
         if day == self.today {
             time
         } else if day == self.yesterday {
-            "昨天"
+            crate::i18n::label!("yesterday")
         } else if let Some((year, date)) = day.split_once('-')
             && self.today.starts_with(year)
         {
@@ -275,31 +281,47 @@ impl Library {
                     changed |= clicked;
                     clicked
                 };
-                if c.month && remove("本月") {
+                if c.month && remove(crate::i18n::label!("this-month")) {
                     c.month = false;
                 }
                 for (label, field) in [
-                    ("起始", &mut c.from),
-                    ("截止", &mut c.through),
-                    ("发件人", &mut c.sender),
-                    ("收件人", &mut c.to),
-                    ("抄送", &mut c.cc),
-                    ("主题", &mut c.subject),
-                    ("正文", &mut c.body),
-                    ("附件名", &mut c.filename),
-                    ("往来", &mut c.contact),
-                    ("最小 KB", &mut c.min_kb),
-                    ("最大 KB", &mut c.max_kb),
+                    (crate::i18n::label!("ui-from"), &mut c.from),
+                    (crate::i18n::label!("ui-to"), &mut c.through),
+                    (crate::i18n::label!("from"), &mut c.sender),
+                    (crate::i18n::label!("to"), &mut c.to),
+                    (crate::i18n::label!("cc"), &mut c.cc),
+                    (crate::i18n::label!("compose-subject"), &mut c.subject),
+                    (crate::i18n::label!("body"), &mut c.body),
+                    (crate::i18n::label!("file-name"), &mut c.filename),
+                    (crate::i18n::label!("contact"), &mut c.contact),
+                    (crate::i18n::label!("min-kb"), &mut c.min_kb),
+                    (crate::i18n::label!("max-kb"), &mut c.max_kb),
                 ] {
                     if !field.is_empty() && remove(&format!("{label} {field}")) {
                         field.clear();
                     }
                 }
                 for (value, yes, no) in [
-                    (&mut c.attachment, "有附件", "无附件"),
-                    (&mut c.read, "已读", "未读"),
-                    (&mut c.star, "星标", "未加星"),
-                    (&mut c.reminder, "有提醒", "无提醒"),
+                    (
+                        &mut c.attachment,
+                        crate::i18n::label!("with-files"),
+                        crate::i18n::label!("no-attachments"),
+                    ),
+                    (
+                        &mut c.read,
+                        crate::i18n::label!("read"),
+                        crate::i18n::label!("unread"),
+                    ),
+                    (
+                        &mut c.star,
+                        crate::i18n::label!("stars"),
+                        crate::i18n::label!("unstarred"),
+                    ),
+                    (
+                        &mut c.reminder,
+                        crate::i18n::label!("has-reminder"),
+                        crate::i18n::label!("no-reminder"),
+                    ),
                 ] {
                     if *value != 0 && remove(if *value == 1 { yes } else { no }) {
                         *value = 0;
@@ -307,9 +329,9 @@ impl Library {
                 }
                 c.priorities.retain(|priority| {
                     !remove(match priority {
-                        1 => "高优先级",
-                        -1 => "低优先级",
-                        _ => "普通优先级",
+                        1 => crate::i18n::label!("high-priority"),
+                        -1 => crate::i18n::label!("low-priority"),
+                        _ => crate::i18n::label!("normal-priority"),
                     })
                 });
                 c.tags.retain(|id| {
@@ -318,8 +340,12 @@ impl Library {
                         .tags
                         .iter()
                         .find(|tag| tag.id == *id)
-                        .map_or("失效标签", |tag| tag.label.as_str());
-                    !remove(&format!("标签 {name}"))
+                        .map_or(crate::i18n::label!("missing-tag"), |tag| tag.label.as_str());
+                    !remove(
+                        &crate::i18n::message("filter-tag")
+                            .arg("name", name)
+                            .to_string(),
+                    )
                 });
                 if c.tags.is_empty() {
                     c.all_tags = false;
@@ -330,31 +356,42 @@ impl Library {
                         .groups
                         .iter()
                         .find(|group| group.0 == id)
-                        .map_or("失效分组", |group| group.1.as_str());
-                    if remove(&format!("分组 {group}")) {
+                        .map_or(crate::i18n::label!("missing-group"), |group| {
+                            group.1.as_str()
+                        });
+                    if remove(
+                        &crate::i18n::message("filter-group")
+                            .arg("group", group)
+                            .to_string(),
+                    ) {
                         c.group = None;
                     }
                 }
-                if c.include_deleted && remove("包含垃圾邮件和回收站") {
+                if c.include_deleted && remove(crate::i18n::label!("include-spam-and-trash")) {
                     c.include_deleted = false;
                 }
-                if let Some(folder) = &c.folder {
-                    let name = if folder == "INBOX" {
-                        "收件箱"
-                    } else {
-                        folder
-                    };
-                    if remove(&format!("文件夹 {name}")) {
-                        c.folder = None;
-                    }
+                if let Some(name) = scope_folder(c, accounts)
+                    && remove(
+                        &crate::i18n::message("filter-folder")
+                            .arg("name", name)
+                            .to_string(),
+                    )
+                {
+                    c.folder = None;
                 }
                 let previous_accounts = c.accounts.len();
                 c.accounts.retain(|id| {
                     let name = accounts
                         .iter()
                         .find(|a| a.id == *id)
-                        .map_or("失效账户", |a| a.short_name(accounts));
-                    !remove(&format!("账户 {name}"))
+                        .map_or(crate::i18n::label!("missing-account"), |a| {
+                            a.short_name(accounts)
+                        });
+                    !remove(
+                        &crate::i18n::message("filter-account")
+                            .arg("name", name)
+                            .to_string(),
+                    )
                 });
                 if previous_accounts != c.accounts.len() && c.folder.as_deref() != Some("INBOX") {
                     c.folder = None;
@@ -427,7 +464,7 @@ impl Library {
             return;
         }
         ui.key("pins", |ui| {
-            ui.collapsible("常用文件夹")
+            ui.collapsible(crate::i18n::label!("favorites"))
                 .default_open(true)
                 .children(|ui| {
                     for (id, folder) in &self.catalog.pins {
@@ -438,8 +475,8 @@ impl Library {
                             continue;
                         };
                         let name = match target {
-                            Folder::Server(i) => &folders[i].1,
-                            _ => "收件箱",
+                            Folder::Server(i) => zh::folder_name(&folders[i].1, account.pop),
+                            _ => crate::i18n::label!("ui-inbox"),
                         };
                         let label = account.short_name(accounts);
                         ui.key((id, folder), |ui| {
@@ -460,38 +497,40 @@ impl Library {
         let mut smart = None;
         if !self.catalog.tags.is_empty() || !self.catalog.groups.is_empty() {
             ui.key("tags-group", |ui| {
-                ui.collapsible("标签").default_open(true).children(|ui| {
-                    let palette = super::Palette::for_theme(ui.theme());
-                    for (id, name) in &self.catalog.groups {
-                        if ui.button(name).ghost().w_fill().clicked() {
-                            selected = Some(Criteria {
-                                group: Some(*id),
-                                ..Default::default()
-                            });
+                ui.collapsible(crate::i18n::label!("tags"))
+                    .default_open(true)
+                    .children(|ui| {
+                        let palette = super::Palette::for_theme(ui.theme());
+                        for (id, name) in &self.catalog.groups {
+                            if ui.button(name).ghost().w_fill().clicked() {
+                                selected = Some(Criteria {
+                                    group: Some(*id),
+                                    ..Default::default()
+                                });
+                            }
                         }
-                    }
-                    for tag in &self.catalog.tags {
-                        ui.row()
-                            .w_fill()
-                            .gap(5)
-                            .px(8)
-                            .items_center()
-                            .children(|ui| {
-                                ui.text("●").text_color(palette.accounts[tag.color % 3]);
-                                if ui.button(&tag.label).ghost().w_fill().clicked() {
-                                    selected = Some(Criteria {
-                                        tags: vec![tag.id],
-                                        ..Default::default()
-                                    });
-                                }
-                            });
-                    }
-                })
+                        for tag in &self.catalog.tags {
+                            ui.row()
+                                .w_fill()
+                                .gap(5)
+                                .px(8)
+                                .items_center()
+                                .children(|ui| {
+                                    ui.text("●").text_color(palette.accounts[tag.color % 3]);
+                                    if ui.button(&tag.label).ghost().w_fill().clicked() {
+                                        selected = Some(Criteria {
+                                            tags: vec![tag.id],
+                                            ..Default::default()
+                                        });
+                                    }
+                                });
+                        }
+                    })
             });
         }
         if !self.catalog.searches.is_empty() {
             ui.key("smart", |ui| {
-                ui.collapsible("智能文件夹")
+                ui.collapsible(crate::i18n::label!("smart-folders"))
                     .default_open(true)
                     .children(|ui| {
                         for (id, name, query) in &self.catalog.searches {
@@ -543,23 +582,32 @@ impl Library {
             .side(cpui::Side::Right)
             .size(414)
             .title(if self.create_search {
-                "新建智能文件夹"
+                crate::i18n::label!("create-smart")
             } else {
-                "高级搜索"
+                crate::i18n::label!("advanced-search")
             })
             .children(|ui| {
                 ui.scroll().fill().gap(8).children(|ui| {
                     if self.create_search {
                         ui.text_input(name)
-                            .placeholder("智能文件夹名称")
-                            .aria_label("智能文件夹名称")
+                            .placeholder(crate::i18n::label!("smart-folder-name"))
+                            .aria_label(crate::i18n::label!("smart-folder-name"))
                             .w_fill();
-                        if ui.button("保存智能文件夹").primary().w_fill().clicked() {
+                        if ui
+                            .button(crate::i18n::label!("save-smart-folder"))
+                            .primary()
+                            .w_fill()
+                            .clicked()
+                        {
                             save = true;
                         }
                     }
-                    ui.text("搜索范围").font_semibold();
-                    if choice(ui, "全部账户", c.accounts.is_empty()) {
+                    ui.text(crate::i18n::label!("search-in")).font_semibold();
+                    if choice(
+                        ui,
+                        crate::i18n::label!("all-accounts"),
+                        c.accounts.is_empty(),
+                    ) {
                         c.accounts.clear();
                         c.folder = None;
                     }
@@ -569,25 +617,20 @@ impl Library {
                             c.folder = None;
                         }
                     }
-                    if let Some(f) = c.folder.clone().map(|f| {
-                        if f == "INBOX" {
-                            "收件箱".to_owned()
-                        } else {
-                            f
-                        }
-                    }) && ui.button(format!("{f} ×")).small().clicked()
+                    if let Some(f) = scope_folder(c, accounts)
+                        && ui.button(format!("{f} ×")).small().clicked()
                     {
                         c.folder = None;
                     }
                     for (label, value) in [
-                        ("关键词", &mut c.keyword),
-                        ("发件人", &mut c.sender),
-                        ("收件人", &mut c.to),
-                        ("抄送", &mut c.cc),
-                        ("主题", &mut c.subject),
-                        ("正文", &mut c.body),
-                        ("附件名称", &mut c.filename),
-                        ("往来地址", &mut c.contact),
+                        (crate::i18n::label!("keywords"), &mut c.keyword),
+                        (crate::i18n::label!("from"), &mut c.sender),
+                        (crate::i18n::label!("to"), &mut c.to),
+                        (crate::i18n::label!("cc"), &mut c.cc),
+                        (crate::i18n::label!("compose-subject"), &mut c.subject),
+                        (crate::i18n::label!("body"), &mut c.body),
+                        (crate::i18n::label!("attachment-name"), &mut c.filename),
+                        (crate::i18n::label!("contact-address"), &mut c.contact),
                     ] {
                         ui.text_input(value)
                             .placeholder(label)
@@ -596,30 +639,50 @@ impl Library {
                             .w_fill();
                     }
                     for (value, yes, no) in [
-                        (&mut c.read, "已读", "未读"),
-                        (&mut c.star, "星标", "未加星"),
-                        (&mut c.attachment, "有附件", "无附件"),
-                        (&mut c.reminder, "有提醒", "无提醒"),
+                        (
+                            &mut c.read,
+                            crate::i18n::label!("read"),
+                            crate::i18n::label!("unread"),
+                        ),
+                        (
+                            &mut c.star,
+                            crate::i18n::label!("stars"),
+                            crate::i18n::label!("unstarred"),
+                        ),
+                        (
+                            &mut c.attachment,
+                            crate::i18n::label!("with-files"),
+                            crate::i18n::label!("no-attachments"),
+                        ),
+                        (
+                            &mut c.reminder,
+                            crate::i18n::label!("has-reminder"),
+                            crate::i18n::label!("no-reminder"),
+                        ),
                     ] {
                         ui.segmented(value).w_fill().small().children(|s| {
-                            s.item(0, "不限");
+                            s.item(0, crate::i18n::label!("any-date"));
                             s.item(1, yes);
                             s.item(2, no);
                         });
                     }
                     ui.row().w_fill().items_center().gap(4).children(|ui| {
-                        ui.text("优先级");
-                        for (v, name) in [(1, "高"), (0, "普通"), (-1, "低")] {
+                        ui.text(crate::i18n::label!("mail-priority"));
+                        for (v, name) in [
+                            (1, crate::i18n::label!("high")),
+                            (0, crate::i18n::label!("normal")),
+                            (-1, crate::i18n::label!("low")),
+                        ] {
                             if choice(ui, name, c.priorities.contains(&v)) {
                                 toggle(&mut c.priorities, v);
                             }
                         }
                     });
-                    ui.checkbox(&mut c.month, "本月");
+                    ui.checkbox(&mut c.month, crate::i18n::label!("this-month"));
                     if !c.month {
                         for (label, value) in [
-                            ("起始日期 YYYY-MM-DD", &mut c.from),
-                            ("截止日期 YYYY-MM-DD", &mut c.through),
+                            (crate::i18n::label!("start-date"), &mut c.from),
+                            (crate::i18n::label!("end-date"), &mut c.through),
                         ] {
                             ui.text_input(value)
                                 .placeholder(label)
@@ -630,21 +693,24 @@ impl Library {
                     }
                     ui.row().w_fill().gap(6).children(|ui| {
                         ui.text_input(&mut c.min_kb)
-                            .placeholder("最小 KB")
+                            .placeholder(crate::i18n::label!("min-kb"))
                             .w_fill()
                             .clearable();
                         ui.text_input(&mut c.max_kb)
-                            .placeholder("最大 KB")
+                            .placeholder(crate::i18n::label!("max-kb"))
                             .w_fill()
                             .clearable();
                     });
-                    ui.checkbox(&mut c.include_deleted, "包含垃圾邮件和回收站");
+                    ui.checkbox(
+                        &mut c.include_deleted,
+                        crate::i18n::label!("include-spam-and-trash"),
+                    );
                     ui.segmented(&mut c.all_tags)
                         .small()
                         .w_fill()
                         .children(|s| {
-                            s.item(false, "包含任一");
-                            s.item(true, "同时包含");
+                            s.item(false, crate::i18n::label!("match-any"));
+                            s.item(true, crate::i18n::label!("match-all"));
                         });
                     for t in &self.catalog.tags {
                         if choice(ui, &t.label, c.tags.contains(&t.id)) {
@@ -652,17 +718,22 @@ impl Library {
                         }
                     }
                     if !c.valid(&self.catalog, accounts, folders)
-                        && ui.button("移除失效条件").small().clicked()
+                        && ui
+                            .button(crate::i18n::label!("remove-invalid-conditions"))
+                            .small()
+                            .clicked()
                     {
                         c.remove_invalid(&self.catalog, accounts, folders);
                     }
                     if !self.create_search {
-                        ui.text_input(name).placeholder("智能文件夹名称").w_fill();
+                        ui.text_input(name)
+                            .placeholder(crate::i18n::label!("smart-folder-name"))
+                            .w_fill();
                         if ui
                             .button(if editing_id.is_some() {
-                                "更新智能文件夹"
+                                crate::i18n::label!("update-smart-folder")
                             } else {
-                                "保存搜索"
+                                crate::i18n::label!("save-search")
                             })
                             .w_fill()
                             .clicked()
@@ -670,23 +741,36 @@ impl Library {
                             save = true;
                         }
                         if editing_id.is_some()
-                            && ui.button("删除智能文件夹").danger().w_fill().clicked()
+                            && ui
+                                .button(crate::i18n::label!("delete-smart-folder"))
+                                .danger()
+                                .w_fill()
+                                .clicked()
                         {
                             remove = true;
                         }
                     }
-                    if !self.notice.is_empty() {
-                        ui.text(&self.notice).text_sm();
+                    if let Some(notice) = self.notice {
+                        ui.text(notice).text_sm();
                     }
                 });
                 ui.row().w_fill().items_center().gap(6).children(|ui| {
-                    if ui.button("清空条件").ghost().clicked() {
+                    if ui
+                        .button(crate::i18n::label!("clear-filters"))
+                        .ghost()
+                        .clicked()
+                    {
                         *c = Default::default();
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(crate::i18n::label!("cancel")).clicked() {
                         close = true;
                     }
-                    if !self.create_search && ui.button("搜索").primary().clicked() {
+                    if !self.create_search
+                        && ui
+                            .button(crate::i18n::label!("ui-search"))
+                            .primary()
+                            .clicked()
+                    {
                         apply = true;
                     }
                 });
@@ -705,14 +789,14 @@ impl Library {
                 c.through.clear();
             }
             if !c.validate_input() {
-                self.notice = "请检查日期和大小区间".into();
+                self.notice = Some(crate::i18n::Notice::InvalidDates);
                 return Ok(false);
             }
             if save {
                 match db.save_search(editing_id, name, c) {
                     Ok(id) => self.smart = Some(id),
                     Err(_) => {
-                        self.notice = "请填写唯一的文件夹名称".into();
+                        self.notice = Some(crate::i18n::Notice::UniqueName);
                         return Ok(false);
                     }
                 }
@@ -723,7 +807,7 @@ impl Library {
             }
             self.criteria = c.clone();
             query.clone_from(&self.criteria.keyword);
-            self.notice.clear();
+            self.notice = None;
             close = true;
         }
         if close {
@@ -752,15 +836,23 @@ impl Library {
         ui.sheet("tags")
             .side(cpui::Side::Right)
             .size(414)
-            .title("标签与分组")
+            .title(crate::i18n::label!("tags-and-groups"))
             .children(|ui| {
                 ui.scroll().fill().gap(8).children(|ui| {
-                    ui.text(format!("已选择 {} 封", keys.len()))
-                        .muted()
-                        .text_sm();
+                    ui.text(
+                        crate::i18n::message("library-selected")
+                            .arg("count", keys.len())
+                            .to_string(),
+                    )
+                    .muted()
+                    .text_sm();
                     ui.row().w_fill().items_center().gap(5).children(|ui| {
-                        ui.text("优先级");
-                        for (v, label) in [(1, "高"), (0, "普通"), (-1, "低")] {
+                        ui.text(crate::i18n::label!("mail-priority"));
+                        for (v, label) in [
+                            (1, crate::i18n::label!("high")),
+                            (0, crate::i18n::label!("normal")),
+                            (-1, crate::i18n::label!("low")),
+                        ] {
                             if ui.button(label).small().disabled(keys.is_empty()).clicked() {
                                 result = db.priority(&keys_vec, v);
                                 changed = true;
@@ -770,24 +862,30 @@ impl Library {
                     for t in &self.catalog.tags {
                         let n = counts.get(&t.id).copied().unwrap_or_default();
                         let state = if n == 0 {
-                            zh::NONE_TAGGED
+                            crate::i18n::label!("none-tagged")
                         } else if n == keys.len() {
-                            zh::ALL_TAGGED
+                            crate::i18n::label!("all-tagged")
                         } else {
-                            zh::SOME_TAGGED
+                            crate::i18n::label!("some-tagged")
                         };
                         ui.row().w_fill().gap(4).items_center().children(|ui| {
                             ui.column().w_fill().children(|ui| {
                                 ui.text(&t.label).w_fill().truncate();
                                 let count = if keys.is_empty() {
-                                    format!("{} 封", t.count)
+                                    crate::i18n::message("message-count")
+                                        .arg("count", t.count)
+                                        .to_string()
                                 } else {
-                                    format!("{state} · {n}/{} 封", keys.len())
+                                    crate::i18n::message("tagged-count")
+                                        .arg("state", state)
+                                        .arg("n", n)
+                                        .arg("total", keys.len())
+                                        .to_string()
                                 };
                                 ui.text(count).text_sm().muted();
                             });
                             if ui
-                                .button("添加")
+                                .button(crate::i18n::label!("add"))
                                 .small()
                                 .disabled(n == keys.len())
                                 .clicked()
@@ -795,34 +893,44 @@ impl Library {
                                 result = db.apply_tag(&keys_vec, t.id, true);
                                 changed = true;
                             }
-                            if ui.button("移除").small().disabled(n == 0).clicked() {
+                            if ui
+                                .button(crate::i18n::label!("ui-remove"))
+                                .small()
+                                .disabled(n == 0)
+                                .clicked()
+                            {
                                 result = db.apply_tag(&keys_vec, t.id, false);
                                 changed = true;
                             }
-                            if ui.button("编辑").small().ghost().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("edit"))
+                                .small()
+                                .ghost()
+                                .clicked()
+                            {
                                 edit = Some(t.id);
                             }
                         });
                     }
                     ui.text(if self.edit_tag.is_some() {
-                        "编辑标签"
+                        crate::i18n::label!("edit-tag")
                     } else {
-                        "新建标签"
+                        crate::i18n::label!("new-tag")
                     })
                     .font_semibold();
                     ui.text_input(&mut self.tag_name)
-                        .placeholder("标签名称")
-                        .aria_label("标签名称")
+                        .placeholder(crate::i18n::label!("tag-name"))
+                        .aria_label(crate::i18n::label!("tag-name"))
                         .w_fill();
                     ui.segmented(&mut self.color)
                         .small()
                         .w_fill()
                         .children(|s| {
-                            s.item(0, "绿色");
-                            s.item(1, "蓝色");
-                            s.item(2, "橙色");
+                            s.item(0, crate::i18n::label!("green"));
+                            s.item(1, crate::i18n::label!("blue"));
+                            s.item(2, crate::i18n::label!("orange"));
                         });
-                    if choice(ui, "未分组", self.parent == 0) {
+                    if choice(ui, crate::i18n::label!("ungrouped"), self.parent == 0) {
                         self.parent = 0;
                     }
                     for (id, name) in &self.catalog.groups {
@@ -830,14 +938,24 @@ impl Library {
                             if choice(ui, name, self.parent == *id) {
                                 self.parent = *id;
                             }
-                            if ui.button("编辑组").small().ghost().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("edit-group"))
+                                .small()
+                                .ghost()
+                                .clicked()
+                            {
                                 self.group_name = name.clone();
                                 self.edit_group = Some(*id);
                             }
                         });
                     }
                     ui.row().w_fill().gap(5).children(|ui| {
-                        if ui.button("保存标签").small().primary().clicked() {
+                        if ui
+                            .button(crate::i18n::label!("save-tag"))
+                            .small()
+                            .primary()
+                            .clicked()
+                        {
                             result = db
                                 .tag(self.edit_tag, &self.tag_name, self.parent, self.color)
                                 .map(|_| ());
@@ -848,27 +966,45 @@ impl Library {
                             changed = true;
                         }
                         if let Some(id) = self.edit_tag {
-                            if ui.button("置顶").small().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("pin-to-top"))
+                                .small()
+                                .clicked()
+                            {
                                 result = db.reorder(Some(id), None);
                                 changed = true;
                             }
-                            if ui.button("删除标签").danger().small().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("delete-tag"))
+                                .danger()
+                                .small()
+                                .clicked()
+                            {
                                 self.deleting = Some(id);
                                 ui.open_dialog("drop-tag");
                             }
-                            if ui.button("取消").ghost().small().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("cancel"))
+                                .ghost()
+                                .small()
+                                .clicked()
+                            {
                                 self.edit_tag = None;
                                 self.tag_name.clear();
                             }
                         }
                     });
-                    ui.text("分组").font_semibold();
+                    ui.text(crate::i18n::label!("group")).font_semibold();
                     ui.text_input(&mut self.group_name)
-                        .aria_label(zh::GROUP_NAME)
-                        .placeholder(zh::GROUP_NAME)
+                        .aria_label(crate::i18n::label!("group-name"))
+                        .placeholder(crate::i18n::label!("group-name"))
                         .w_fill();
                     ui.row().w_fill().gap(6).children(|ui| {
-                        if ui.button("保存分组").small().clicked() {
+                        if ui
+                            .button(crate::i18n::label!("save-group"))
+                            .small()
+                            .clicked()
+                        {
                             result = db.group(self.edit_group, &self.group_name).map(|_| ());
                             if result.is_ok() {
                                 self.group_name.clear();
@@ -877,30 +1013,55 @@ impl Library {
                             changed = true;
                         }
                         if let Some(id) = self.edit_group {
-                            if ui.button(zh::DELETE_GROUP).small().danger().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("delete-group"))
+                                .small()
+                                .danger()
+                                .clicked()
+                            {
                                 match db.group_conflict(id) {
-                                    Ok(Some(name)) => self.tag_notice = zh::group_conflict(&name),
+                                    Ok(Some(name)) => {
+                                        self.tag_notice = Some(TagNotice::Conflict(name))
+                                    }
                                     Ok(None) => ui.open_dialog("drop-group"),
-                                    Err(error) => self.tag_notice = error.message().into(),
+                                    Err(error) => {
+                                        self.tag_notice = Some(TagNotice::Status(
+                                            crate::i18n::Notice::Error(error),
+                                        ))
+                                    }
                                 }
                             }
-                            if ui.button(zh::CANCEL).small().ghost().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("cancel"))
+                                .small()
+                                .ghost()
+                                .clicked()
+                            {
                                 self.edit_group = None;
                                 self.group_name.clear();
-                                self.tag_notice.clear();
+                                self.tag_notice = None;
                             }
                         }
                     });
-                    if !self.tag_notice.is_empty() {
-                        super::Banner::Warning.show(ui, &self.tag_notice, None);
+                    if let Some(notice) = &self.tag_notice {
+                        let text = match notice {
+                            TagNotice::Conflict(name) => zh::group_conflict(name),
+                            TagNotice::Status(status) => status.to_string(),
+                        };
+                        super::Banner::Warning.show(ui, &text, None);
                     }
                 });
-                if ui.button("完成").primary().w_fill().clicked() {
+                if ui
+                    .button(crate::i18n::label!("complete"))
+                    .primary()
+                    .w_fill()
+                    .clicked()
+                {
                     ui.close_dialog("tags");
                 }
             });
         if !ui.is_dialog_open("tags") {
-            self.tag_notice.clear();
+            self.tag_notice = None;
         }
         if let Some(id) = edit
             && let Some(t) = self.catalog.tags.iter().find(|t| t.id == id)
@@ -914,9 +1075,9 @@ impl Library {
             && let Some((_, name)) = self.catalog.groups.iter().find(|(group, _)| *group == id)
             && ui
                 .alert_dialog("drop-group", zh::delete_group_title(name))
-                .description(zh::GROUP_DELETE_HELP)
-                .cancel(zh::CANCEL)
-                .confirm(zh::DELETE_GROUP)
+                .description(crate::i18n::label!("group-delete-help"))
+                .cancel(crate::i18n::label!("cancel"))
+                .confirm(crate::i18n::label!("delete-group"))
                 .danger()
                 .confirmed()
         {
@@ -931,10 +1092,19 @@ impl Library {
         if let Some(id) = self.deleting
             && let Some(t) = self.catalog.tags.iter().find(|t| t.id == id)
             && ui
-                .alert_dialog("drop-tag", format!("删除标签“{}”？", t.label))
-                .description(format!("解除 {} 封邮件的标签关联，保留邮件。", t.count))
-                .cancel("取消")
-                .confirm("删除标签")
+                .alert_dialog(
+                    "drop-tag",
+                    crate::i18n::message("delete-tag-confirm")
+                        .arg("name", &t.label)
+                        .to_string(),
+                )
+                .description(
+                    crate::i18n::message("unlink-tag-count")
+                        .arg("count", t.count)
+                        .to_string(),
+                )
+                .cancel(crate::i18n::label!("cancel"))
+                .confirm(crate::i18n::label!("delete-tag"))
                 .danger()
                 .confirmed()
         {
@@ -947,9 +1117,9 @@ impl Library {
         if changed {
             if result.is_ok() {
                 self.needs_reload = true;
-                self.tag_notice.clear();
+                self.tag_notice = None;
             } else {
-                self.tag_notice = "请检查名称是否为空或与同组标签重名".into();
+                self.tag_notice = Some(TagNotice::Status(crate::i18n::Notice::TagName));
             }
         }
         Ok(())
@@ -968,7 +1138,7 @@ impl Library {
         ui.sheet("contact-files")
             .side(cpui::Side::Right)
             .size(460)
-            .title(zh::CONTACT_FILES)
+            .title(crate::i18n::label!("contact-files"))
             .children(|ui| {
                 ui.column().w_fill().gap(8).children(|ui| {
                     ui.text(&self.criteria.contact)
@@ -978,8 +1148,8 @@ impl Library {
                         .muted();
                     let mut files = true;
                     if ui.segmented(&mut files).w_fill().children(|s| {
-                        s.item(false, zh::CONTACT_MAIL);
-                        s.item(true, zh::CONTACT_FILES);
+                        s.item(false, crate::i18n::label!("contact-mail"));
+                        s.item(true, crate::i18n::label!("contact-files"));
                     }) && !files
                     {
                         ui.close_dialog("contact-files");
@@ -994,12 +1164,12 @@ impl Library {
                     let mut all = self.criteria.accounts.is_empty();
                     if ui
                         .segmented(&mut all)
-                        .aria_label(zh::ACCOUNTS)
+                        .aria_label(crate::i18n::label!("accounts"))
                         .small()
                         .w_fill()
                         .children(|s| {
-                            s.item(false, zh::CURRENT_ACCOUNT);
-                            s.item(true, zh::ALL_ACCOUNTS);
+                            s.item(false, crate::i18n::label!("current-account"));
+                            s.item(true, crate::i18n::label!("all-accounts"));
                         })
                     {
                         self.criteria.accounts.clear();
@@ -1016,7 +1186,7 @@ impl Library {
                     if filters.period == Period::Custom
                         && !crate::catalog::valid_dates(&filters.from, &filters.through)
                     {
-                        ui.text(zh::INVALID_DATES).text_sm();
+                        ui.text(crate::i18n::label!("invalid-dates")).text_sm();
                         return;
                     }
                     let needle = filters.name.trim().to_lowercase();
@@ -1032,9 +1202,18 @@ impl Library {
                             .unwrap_or_default();
                         if r.files.is_empty() {
                             found = true;
-                            ui.text(format!("{} · {} · 附件详情待下载", account_name, r.subject))
-                                .text_sm();
-                            if ui.button(zh::LOCATE_RETRY).small().clicked() {
+                            ui.text(
+                                crate::i18n::message("files-pending")
+                                    .arg("account", account_name)
+                                    .arg("subject", crate::zh::subject(&r.subject))
+                                    .to_string(),
+                            )
+                            .text_sm();
+                            if ui
+                                .button(crate::i18n::label!("locate-retry"))
+                                .small()
+                                .clicked()
+                            {
                                 open = Some(r.key);
                             }
                         }
@@ -1044,7 +1223,9 @@ impl Library {
                             }
                             found = true;
                             ui.key((r.key, n), |ui| {
-                                let name = crate::mail::attachment::safe_name(&f.name);
+                                let name = crate::mail::attachment::safe_name(
+                                    crate::zh::attachment_name(&f.name),
+                                );
                                 let mut checked = transfers.selected(r.key, n);
                                 ui.row().w_fill().gap(8).items_center().children(|ui| {
                                     let label = if name.chars().count() <= 18 {
@@ -1065,7 +1246,12 @@ impl Library {
                                         transfers.toggle(r, n);
                                     }
                                     ui.spacer();
-                                    if ui.button(zh::LOCATE).small().ghost().clicked() {
+                                    if ui
+                                        .button(crate::i18n::label!("locate"))
+                                        .small()
+                                        .ghost()
+                                        .clicked()
+                                    {
                                         open = Some(r.key);
                                     }
                                 });
@@ -1079,12 +1265,12 @@ impl Library {
                                     account_name,
                                     r.day,
                                     r.time,
-                                    r.subject,
+                                    crate::zh::subject(&r.subject),
                                     super::file_size(f.bytes),
                                     if r.files_cached {
-                                        zh::CACHED
+                                        crate::i18n::label!("cached")
                                     } else {
-                                        zh::NOT_DOWNLOADED
+                                        crate::i18n::label!("not-downloaded")
                                     }
                                 ))
                                 .text_sm()
@@ -1094,7 +1280,9 @@ impl Library {
                         }
                     }
                     if !found {
-                        ui.text(zh::NO_MATCHING_FILES).muted().text_sm();
+                        ui.text(crate::i18n::label!("no-matching-files"))
+                            .muted()
+                            .text_sm();
                     }
                     transfers.feedback(ui);
                 });
@@ -1139,42 +1327,42 @@ struct FileFilters {
 impl FileFilters {
     fn show(&mut self, ui: &mut Ui<'_>) {
         ui.text_input(&mut self.name)
-            .aria_label(zh::FILE_NAME)
-            .placeholder(zh::FILE_NAME)
+            .aria_label(crate::i18n::label!("file-name"))
+            .placeholder(crate::i18n::label!("file-name"))
             .w_fill()
             .clearable();
         ui.segmented(&mut self.kind)
-            .aria_label(zh::FILE_KIND)
+            .aria_label(crate::i18n::label!("file-kind"))
             .w_fill()
             .small()
             .children(|s| {
-                s.item(FileKind::All, zh::ALL);
+                s.item(FileKind::All, crate::i18n::label!("all"));
                 s.item(FileKind::Pdf, "PDF");
-                s.item(FileKind::Image, zh::IMAGES);
-                s.item(FileKind::Extension, zh::EXTENSION);
+                s.item(FileKind::Image, crate::i18n::label!("images"));
+                s.item(FileKind::Extension, crate::i18n::label!("extension"));
             });
         if self.kind == FileKind::Extension {
             ui.text_input(&mut self.extension)
-                .aria_label(zh::EXTENSION)
-                .placeholder(zh::EXTENSION_HINT)
+                .aria_label(crate::i18n::label!("extension"))
+                .placeholder(crate::i18n::label!("extension-hint"))
                 .w_fill()
                 .clearable();
         }
         ui.segmented(&mut self.period)
-            .aria_label(zh::FILE_PERIOD)
+            .aria_label(crate::i18n::label!("file-period"))
             .w_fill()
             .small()
             .children(|s| {
-                s.item(Period::All, zh::ANY_DATE);
-                s.item(Period::Recent, zh::RECENT_DAYS);
-                s.item(Period::Month, zh::THIS_MONTH);
-                s.item(Period::Custom, zh::CUSTOM_DATES);
+                s.item(Period::All, crate::i18n::label!("any-date"));
+                s.item(Period::Recent, crate::i18n::label!("recent-days"));
+                s.item(Period::Month, crate::i18n::label!("this-month"));
+                s.item(Period::Custom, crate::i18n::label!("custom-dates"));
             });
         if self.period == Period::Custom {
             ui.row().w_fill().gap(6).children(|ui| {
                 for (value, label) in [
-                    (&mut self.from, zh::START_DATE),
-                    (&mut self.through, zh::END_DATE),
+                    (&mut self.from, crate::i18n::label!("start-date")),
+                    (&mut self.through, crate::i18n::label!("end-date")),
                 ] {
                     ui.text_input(value)
                         .aria_label(label)
@@ -1217,4 +1405,9 @@ impl FileFilters {
             }
         }
     }
+}
+
+enum TagNotice {
+    Conflict(String),
+    Status(crate::i18n::Notice),
 }

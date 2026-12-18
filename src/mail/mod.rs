@@ -3,7 +3,6 @@ pub mod document;
 use attachment::Attachment;
 use std::sync::Arc;
 
-use crate::zh;
 use cpui::Bitmap;
 use document::{Block, Document, Image};
 use mail_parser::{MessageParser, MimeHeaders, PartType};
@@ -30,18 +29,18 @@ pub struct Letter {
     pub suspicious_sender: bool,
 }
 
-pub fn open(path: &Path) -> Result<Letter, &'static str> {
+pub fn open(path: &Path) -> Result<Letter, crate::i18n::Notice> {
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("eml"))
     {
-        return Err(zh::BAD_MAIL);
+        return Err(crate::i18n::Notice::BadMail);
     }
-    let raw = std::fs::read(path).map_err(|_| zh::READ_FAILED)?;
+    let raw = std::fs::read(path).map_err(|_| crate::i18n::Notice::ReadFailed)?;
     parse_owned(raw.into())
 }
 
-pub fn parse(raw: &[u8]) -> Result<Letter, &'static str> {
+pub fn parse(raw: &[u8]) -> Result<Letter, crate::i18n::Notice> {
     parse_owned(raw.into())
 }
 
@@ -102,12 +101,12 @@ fn embedded_ids(document: &Document) -> std::collections::HashSet<&str> {
         .collect()
 }
 
-fn parse_owned(raw: Arc<[u8]>) -> Result<Letter, &'static str> {
+fn parse_owned(raw: Arc<[u8]>) -> Result<Letter, crate::i18n::Notice> {
     let message = MessageParser::default()
         .parse(raw.as_ref())
-        .ok_or(zh::BAD_MAIL)?;
+        .ok_or(crate::i18n::Notice::BadMail)?;
     if message.headers().is_empty() {
-        return Err(zh::BAD_MAIL);
+        return Err(crate::i18n::Notice::BadMail);
     }
     let sender = message.from().and_then(|a| a.first());
     let address = sender.and_then(|a| a.address()).unwrap_or("");

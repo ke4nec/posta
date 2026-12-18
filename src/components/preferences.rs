@@ -10,9 +10,8 @@ use super::{
 use crate::{
     account::Account,
     outbox::{Error, Result, Store},
-    settings::{Mode, Settings},
+    settings::Settings,
     storage::Usage,
-    zh,
 };
 use cpui::{Color, FileDialogOutcome, IconName as I, Key, Ui};
 use std::{
@@ -47,14 +46,14 @@ impl Page {
 
     fn label(self) -> &'static str {
         match self {
-            Self::General => zh::GENERAL,
-            Self::Accounts => zh::ACCOUNT_SETTINGS,
-            Self::Privacy => zh::READING_PRIVACY,
-            Self::Organize => zh::ORGANIZE_SETTINGS,
-            Self::Reminders => zh::REMINDER_SETTINGS,
-            Self::Writing => zh::WRITING_SETTINGS,
-            Self::Notifications => zh::NOTIFICATIONS,
-            Self::Data => zh::NETWORK_DATA,
+            Self::General => crate::i18n::label!("general"),
+            Self::Accounts => crate::i18n::label!("account-settings"),
+            Self::Privacy => crate::i18n::label!("reading-privacy"),
+            Self::Organize => crate::i18n::label!("organize-settings"),
+            Self::Reminders => crate::i18n::label!("reminder-settings"),
+            Self::Writing => crate::i18n::label!("writing-settings"),
+            Self::Notifications => crate::i18n::label!("notifications"),
+            Self::Data => crate::i18n::label!("network-data"),
         }
     }
 
@@ -89,33 +88,21 @@ pub(super) fn section(ui: &mut Ui<'_>, title: &str) {
     ui.text(title).font_semibold().text_size(15.);
 }
 
-fn general(ui: &mut Ui<'_>, settings: &mut Settings) {
-    section(ui, zh::APPEARANCE);
+fn general(ui: &mut Ui<'_>, settings: &mut Settings, quick: &mut super::quick::QuickSettings) {
+    section(ui, crate::i18n::label!("appearance"));
     group(ui, |ui| {
-        ui.text("主题").text_sm().muted();
-        if ui
-            .segmented(&mut settings.mode)
-            .aria_label("主题")
-            .w_fill()
-            .children(|s| {
-                s.item(Mode::System, zh::FOLLOW_SYSTEM);
-                s.item(Mode::Light, zh::LIGHT);
-                s.item(Mode::Dark, zh::DARK);
-            })
-        {
-            ui.set_appearance(settings.mode.appearance());
-        }
-        ui.text(zh::DENSITY).text_sm().muted();
+        quick.fields(ui, settings);
+        ui.text(crate::i18n::label!("density")).text_sm().muted();
         ui.segmented(&mut settings.compact)
-            .aria_label(zh::DENSITY)
+            .aria_label(crate::i18n::label!("density"))
             .small()
             .w_fill()
             .children(|s| {
-                s.item(false, zh::COMFORTABLE_ROWS);
-                s.item(true, zh::COMPACT_ROWS);
+                s.item(false, crate::i18n::label!("comfortable-rows"));
+                s.item(true, crate::i18n::label!("compact-rows"));
             });
         ui.row().w_fill().items_center().children(|ui| {
-            ui.text(zh::DEFAULT_ZOOM).w_fill();
+            ui.text(crate::i18n::label!("default-zoom")).w_fill();
             ui.select(
                 &mut settings.zoom,
                 &[
@@ -130,26 +117,33 @@ fn general(ui: &mut Ui<'_>, settings: &mut Settings) {
                     (6, "160%"),
                 ],
             )
-            .aria_label(zh::DEFAULT_ZOOM);
+            .aria_label(crate::i18n::label!("default-zoom"));
         });
     });
-    section(ui, zh::STARTUP);
+    section(ui, crate::i18n::label!("startup"));
     group(ui, |ui| {
         ui.row().w_fill().items_center().children(|ui| {
-            ui.text("关闭主窗口时").w_fill();
+            ui.text(crate::i18n::label!("when-closing-the-main-window"))
+                .w_fill();
             ui.select(
                 &mut settings.to_tray,
-                &[(false, "直接退出"), (true, "最小化到系统托盘")],
+                &[
+                    (false, crate::i18n::label!("quit")),
+                    (true, crate::i18n::label!("minimize-to-tray")),
+                ],
             )
-            .aria_label("关闭主窗口时");
+            .aria_label(crate::i18n::label!("when-closing-the-main-window"));
         });
         rule(ui);
         if let Some(issue) = settings.startup_issue {
             ui.text(issue).muted();
         } else {
-            ui.switch(&mut settings.autostart, zh::LOGIN_STARTUP);
+            ui.switch(
+                &mut settings.autostart,
+                crate::i18n::label!("login-startup"),
+            );
             if settings.autostart {
-                ui.switch(&mut settings.silent, zh::STARTUP_SILENT);
+                ui.switch(&mut settings.silent, crate::i18n::label!("startup-silent"));
             }
         }
     });
@@ -163,39 +157,48 @@ fn privacy(
 ) {
     group(ui, |ui| {
         ui.row().w_fill().items_center().children(|ui| {
-            ui.text(zh::AUTO_READ).w_fill();
+            ui.text(crate::i18n::label!("auto-read")).w_fill();
             ui.select(
                 &mut settings.auto_read,
-                &[(255, "关闭"), (0, "立即"), (2, "完整显示 2 秒后")],
+                &[
+                    (255, crate::i18n::label!("close")),
+                    (0, crate::i18n::label!("immediately")),
+                    (2, crate::i18n::label!("after-2-seconds")),
+                ],
             )
-            .aria_label(zh::AUTO_READ);
+            .aria_label(crate::i18n::label!("auto-read"));
         });
         rule(ui);
-        ui.text(zh::VIEW_MODE).text_sm().muted();
+        ui.text(crate::i18n::label!("view-mode")).text_sm().muted();
         ui.segmented(&mut settings.prefer_plain)
-            .aria_label(zh::VIEW_MODE)
+            .aria_label(crate::i18n::label!("view-mode"))
             .small()
             .w_fill()
             .children(|s| {
-                s.item(false, zh::HTML_FIRST);
-                s.item(true, zh::PLAIN_FIRST);
+                s.item(false, crate::i18n::label!("html-first"));
+                s.item(true, crate::i18n::label!("plain-first"));
             });
         rule(ui);
-        ui.switch(&mut settings.block_remote, zh::BLOCK_REMOTE);
+        ui.switch(
+            &mut settings.block_remote,
+            crate::i18n::label!("block-remote"),
+        );
         ui.text(if settings.block_remote {
-            zh::REMOTE_POLICY
+            crate::i18n::label!("remote-policy")
         } else {
-            zh::REMOTE_AUTO
+            crate::i18n::label!("remote-auto")
         })
         .w_fill()
         .muted()
         .text_sm();
         rule(ui);
-        ui.text(zh::RECEIPT_POLICY).text_sm().muted();
+        ui.text(crate::i18n::label!("receipt-policy"))
+            .text_sm()
+            .muted();
     });
-    section(ui, "本地隐私");
+    section(ui, crate::i18n::label!("local-privacy"));
     group(ui, |ui| {
-        ui.text("已保存的凭据由当前用户的 Windows 凭据管理器保管。");
+        ui.text(crate::i18n::label!("saved-credentials-are-stored-in"));
         rule(ui);
         diagnostic.row(ui, busy, true);
     });
@@ -220,11 +223,16 @@ impl AssociationGuide {
         let (name, description, button, example) = match item {
             Association::Mailto => (
                 "MAILTO",
-                zh::MAILTO_HELP,
-                zh::MAILTO_PREVIEW,
-                zh::MAILTO_SAMPLE,
+                crate::i18n::label!("mailto-help"),
+                crate::i18n::label!("mailto-preview"),
+                crate::i18n::label!("mailto-sample"),
             ),
-            Association::Eml => (".eml", zh::EML_HELP, zh::EML_PREVIEW, zh::EML_SAMPLE),
+            Association::Eml => (
+                ".eml",
+                crate::i18n::label!("eml-help"),
+                crate::i18n::label!("eml-preview"),
+                crate::i18n::label!("eml-sample"),
+            ),
         };
         let expanded = self.example == Some(item);
         ui.row().w_fill().gap(10).items_center().children(|ui| {
@@ -233,13 +241,17 @@ impl AssociationGuide {
                 ui.text(description).text_sm().muted();
             });
             let label = if expanded {
-                zh::HIDE_EXAMPLE
+                crate::i18n::label!("hide-example")
             } else {
-                zh::VIEW_EXAMPLE
+                crate::i18n::label!("view-example")
             };
             if ui
                 .button(label)
-                .aria_label(if expanded { zh::HIDE_EXAMPLE } else { button })
+                .aria_label(if expanded {
+                    crate::i18n::label!("hide-example")
+                } else {
+                    button
+                })
                 .ghost()
                 .clicked()
             {
@@ -263,22 +275,28 @@ impl AssociationGuide {
 
     fn show(&mut self, ui: &mut Ui<'_>) {
         ui.dialog(ASSOCIATIONS)
-            .title(zh::DEFAULT_MAIL_APP)
+            .title(crate::i18n::label!("default-mail-app"))
             .children(|ui| {
                 ui.column().w_fill().gap(12).children(|ui| {
                     self.row(ui, Association::Mailto);
                     rule(ui);
                     self.row(ui, Association::Eml);
-                    ui.text(zh::ASSOCIATION_GUIDE).w_fill().muted();
+                    ui.text(crate::i18n::label!("association-guide"))
+                        .w_fill()
+                        .muted();
                     if let Some(error) = self.error {
                         ui.alert(error).danger();
                     }
                     ui.row().w_fill().items_center().gap(8).children(|ui| {
                         ui.spacer();
-                        if ui.button(zh::CANCEL).clicked() {
+                        if ui.button(crate::i18n::label!("cancel")).clicked() {
                             ui.close_dialog(ASSOCIATIONS);
                         }
-                        if ui.button(zh::OPEN_DEFAULT_APPS).primary().clicked() {
+                        if ui
+                            .button(crate::i18n::label!("open-default-apps"))
+                            .primary()
+                            .clicked()
+                        {
                             match crate::platform::open_default_apps() {
                                 Ok(()) => ui.close_dialog(ASSOCIATIONS),
                                 Err(error) => self.error = Some(error),
@@ -324,13 +342,38 @@ pub enum PreferencesAction {
     Close,
 }
 
+pub enum PreferenceResult {
+    Status(crate::i18n::Notice),
+    Export(std::path::PathBuf),
+}
+
+impl From<crate::i18n::Notice> for PreferenceResult {
+    fn from(value: crate::i18n::Notice) -> Self {
+        Self::Status(value)
+    }
+}
+
+impl std::fmt::Display for PreferenceResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Status(notice) => write!(f, "{notice}"),
+            Self::Export(path) => write!(
+                f,
+                "{}",
+                crate::i18n::message("exported-to").arg("path", path.display().to_string())
+            ),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Preferences {
+    pub quick: super::quick::QuickSettings,
     pub open: bool,
     suspended: bool,
     page: Page,
     pub sort: i32,
-    pub busy: Option<Receiver<Result<String>>>,
+    pub busy: Option<Receiver<Result<PreferenceResult>>>,
     selected: String,
     buffer: Option<SendBuffer>,
     proxy: Option<ProxyEditor>,
@@ -341,7 +384,7 @@ pub struct Preferences {
     space: SpacePanel,
     pub cleaning_account: Option<String>,
     local_mail: Option<LocalMail>,
-    pub message: String,
+    pub message: Option<PreferenceResult>,
 }
 
 impl Preferences {
@@ -354,16 +397,18 @@ impl Preferences {
             .iter()
             .map(|account| (Some(account.id.clone()), account.sender_label()))
             .collect();
-        options.push((None, zh::ASK_EACH_TIME.into()));
-        ui.text(zh::DEFAULT_SENDER).text_sm().muted();
+        options.push((None, crate::i18n::label!("ask-each-time").into()));
+        ui.text(crate::i18n::label!("default-sender"))
+            .text_sm()
+            .muted();
         if ui
             .select(&mut selected, &options)
-            .aria_label(zh::DEFAULT_SENDER)
+            .aria_label(crate::i18n::label!("default-sender"))
             .w_fill()
             .changed()
             && let Err(error) = Account::set_default_sender(accounts, db, selected.as_deref())
         {
-            self.message = error.message().into();
+            self.message = Some(crate::i18n::Notice::Error(error).into());
         }
     }
 
@@ -389,7 +434,7 @@ impl Preferences {
         }
         if changed != *account {
             if let Err(e) = changed.update(db) {
-                self.message = e.message().into();
+                self.message = Some(crate::i18n::Notice::Error(e).into());
                 return false;
             }
             *account = changed;
@@ -401,7 +446,7 @@ impl Preferences {
         self.buffer = None;
         self.proxy = None;
         self.space = SpacePanel::default();
-        self.message.clear();
+        self.message = None;
     }
 
     pub fn suspend(&mut self) {
@@ -437,24 +482,30 @@ impl Preferences {
         desktop: Option<&mut crate::platform::Desktop>,
     ) {
         group(ui, |ui| {
-            ui.switch(&mut settings.notify, "Windows 系统通知");
-            ui.switch(&mut settings.due_notify, zh::DUE_NOTIFY);
+            ui.switch(
+                &mut settings.notify,
+                crate::i18n::label!("windows-notifications"),
+            );
+            ui.switch(&mut settings.due_notify, crate::i18n::label!("due-notify"));
             if let Some(desktop) = desktop {
                 ui.row().w_fill().gap(8).children(|ui| {
-                    if ui.button(crate::zh::NOTICE).small().clicked() {
-                        self.message = desktop.notify(ui.waker()).err().unwrap_or_default().into();
+                    if ui.button(crate::i18n::label!("notice")).small().clicked() {
+                        self.message = desktop
+                            .notify(ui.waker())
+                            .err()
+                            .map(|_| crate::i18n::Notice::NotifyFailed.into());
                     }
-                    if ui.button(crate::zh::HIDE).small().clicked() {
+                    if ui.button(crate::i18n::label!("hide")).small().clicked() {
                         if desktop.has_tray() {
                             ui.hide_window();
                         } else {
-                            self.message = crate::zh::TRAY_FAILED.into();
+                            self.message = Some(crate::i18n::Notice::TrayFailed.into());
                         }
                     }
                 });
             }
         });
-        section(ui, "按账户设置");
+        section(ui, crate::i18n::label!("per-account-settings"));
         group(ui, |ui| {
             for (index, account) in accounts.iter_mut().enumerate() {
                 if index > 0 {
@@ -469,11 +520,22 @@ impl Preferences {
                         .tooltip(&account.email);
                     ui.select(
                         &mut preview,
-                        &[(false, "仅账户与数量"), (true, "发件人与主题")],
+                        &[
+                            (false, crate::i18n::label!("account-and-count")),
+                            (true, crate::i18n::label!("sender-and-subject")),
+                        ],
                     )
-                    .aria_label(format!("{}通知预览", account.email));
-                    ui.switch(&mut notify, zh::NEW_MAIL_SWITCH)
-                        .aria_label(format!("{}{}", account.label, zh::NEW_MAIL_SWITCH));
+                    .aria_label(
+                        crate::i18n::message("preview-for")
+                            .arg("email", &account.email)
+                            .to_string(),
+                    );
+                    ui.switch(&mut notify, crate::i18n::label!("new-mail-switch"))
+                        .aria_label(format!(
+                            "{}{}",
+                            account.label,
+                            crate::i18n::label!("new-mail-switch")
+                        ));
                 });
                 if (notify, preview) != (account.notify, account.preview) {
                     let mut changed = account.clone();
@@ -481,7 +543,7 @@ impl Preferences {
                     changed.preview = preview;
                     match changed.update(db) {
                         Ok(()) => *account = changed,
-                        Err(error) => self.message = error.message().into(),
+                        Err(error) => self.message = Some(crate::i18n::Notice::Error(error).into()),
                     }
                 }
             }
@@ -497,7 +559,7 @@ impl Preferences {
         if accounts.len() > 1 {
             group(ui, |ui| self.default_sender(ui, accounts, db));
         }
-        section(ui, zh::MAILBOXES);
+        section(ui, crate::i18n::label!("mailboxes"));
         let palette = super::Palette::for_theme(ui.theme());
         let mut action = None;
         group(ui, |ui| {
@@ -522,9 +584,9 @@ impl Preferences {
                             .tooltip(&account.email);
                     });
                     let pause = if account.paused {
-                        "恢复同步"
+                        crate::i18n::label!("tray-resume")
                     } else {
-                        "暂停"
+                        crate::i18n::label!("pause")
                     };
                     if ui
                         .button(pause)
@@ -535,10 +597,14 @@ impl Preferences {
                     {
                         action = Some(PreferencesAction::Pause(index));
                     }
-                    if super::action(ui, I::Edit, &format!("{}{label}", zh::EDIT_ACCOUNT)) {
+                    if super::action(
+                        ui,
+                        I::Edit,
+                        &format!("{}{label}", crate::i18n::label!("edit-account")),
+                    ) {
                         action = Some(PreferencesAction::Configure(Some(index)));
                     }
-                    let name = format!("{}{label}", zh::MOVE_ACCOUNT_UP);
+                    let name = format!("{}{label}", crate::i18n::label!("move-account-up"));
                     if ui
                         .button(&name)
                         .icon(I::ChevronUp)
@@ -550,7 +616,9 @@ impl Preferences {
                     {
                         action = Some(PreferencesAction::MoveUp(index));
                     }
-                    let remove = format!("移除账户{label}");
+                    let remove = crate::i18n::message("remove-account-label")
+                        .arg("label", label)
+                        .to_string();
                     if ui
                         .button(&remove)
                         .icon(I::Trash)
@@ -566,13 +634,13 @@ impl Preferences {
                                     Some(LocalMail::new(account.id.clone(), usage, true));
                                 ui.open_dialog(removal::DIALOG);
                             }
-                            Err(e) => self.message = e.message().into(),
+                            Err(e) => self.message = Some(crate::i18n::Notice::Error(e).into()),
                         }
                     }
                 });
             }
         });
-        ui.text("账户排序同步应用到导航区。暂停后仍可阅读和检索本机邮件。")
+        ui.text(crate::i18n::label!("order-applies-to-the-sidebar"))
             .text_sm()
             .muted();
         action
@@ -586,7 +654,7 @@ impl Preferences {
             .collect();
         if ui
             .select(&mut selected, &choices)
-            .aria_label(zh::ACCOUNTS)
+            .aria_label(crate::i18n::label!("accounts"))
             .w_fill()
             .disabled(self.busy.is_some())
             .changed()
@@ -614,24 +682,28 @@ impl Preferences {
         }
         self.select_account(ui, accounts, db);
         if let Some(account) = accounts.iter().find(|a| a.id == self.selected) {
-            section(ui, zh::NETWORK_PROXY);
+            section(ui, crate::i18n::label!("network-proxy"));
             group(ui, |ui| {
                 let proxy = self
                     .proxy
                     .get_or_insert_with(|| ProxyEditor::new(&account.incoming.proxy));
                 proxy.show(ui);
                 if *proxy != ProxyEditor::new(&account.incoming.proxy)
-                    && ui.button(zh::RESET_PROXY).small().ghost().clicked()
+                    && ui
+                        .button(crate::i18n::label!("reset-proxy"))
+                        .small()
+                        .ghost()
+                        .clicked()
                 {
                     *proxy = ProxyEditor::new(&account.incoming.proxy);
-                    self.message.clear();
+                    self.message = None;
                     ui.request_repaint();
                 }
             });
         }
-        section(ui, zh::LOCAL_DATA);
+        section(ui, crate::i18n::label!("local-data"));
         if !crate::storage::enough_space(root) {
-            ui.text(zh::LOW_SPACE).text_sm();
+            ui.text(crate::i18n::label!("low-space")).text_sm();
         }
         group(ui, |ui| {
             action = self
@@ -642,10 +714,10 @@ impl Preferences {
             rule(ui);
             ui.row().w_fill().items_center().gap(12).children(|ui| {
                 ui.column().w_fill().gap(3).children(|ui| {
-                    ui.text(zh::ASSOCIATIONS).font_semibold();
+                    ui.text(crate::i18n::label!("associations")).font_semibold();
                     ui.text("mailto: · .eml").muted().text_sm();
                 });
-                if ui.button(zh::DEFAULT_APPS).clicked() {
+                if ui.button(crate::i18n::label!("default-apps")).clicked() {
                     self.associations = AssociationGuide::default();
                     ui.open_dialog(ASSOCIATIONS);
                 }
@@ -673,7 +745,7 @@ impl Preferences {
                     .bg(palette.side)
                     .children(|ui| {
                         let back = ui
-                            .button(zh::RETURN_MAIL)
+                            .button(crate::i18n::label!("return-mail"))
                             .icon(I::ArrowLeft)
                             .ghost()
                             .clicked();
@@ -703,12 +775,14 @@ impl Preferences {
                 .gap(4)
                 .children(|ui| {
                     let back = ui
-                        .button(zh::RETURN_MAIL)
+                        .button(crate::i18n::label!("return-mail"))
                         .icon(I::ArrowLeft)
                         .ghost()
                         .clicked();
                     ui.row().px(10).py(12).children(|ui| {
-                        ui.text(zh::SETTINGS).text_size(18.).font_semibold();
+                        ui.text(crate::i18n::label!("settings"))
+                            .text_size(18.)
+                            .font_semibold();
                     });
                     for page in Page::ALL {
                         ui.sidebar_item(next, page, page.label()).icon(page.icon());
@@ -771,17 +845,22 @@ impl Preferences {
                     .children(|ui| {
                         ui.row().w_fill().items_center().children(|ui| {
                             let title = if self.space.details {
-                                zh::STORAGE_DETAILS
+                                crate::i18n::label!("storage-details")
                             } else {
                                 self.page.label()
                             };
                             ui.text(title).text_size(22.).font_semibold().w_fill();
                             if self.page == Page::Accounts {
-                                if ui.button(zh::ADD_ACCOUNT).icon(I::Plus).primary().clicked() {
+                                if ui
+                                    .button(crate::i18n::label!("add-account"))
+                                    .icon(I::Plus)
+                                    .primary()
+                                    .clicked()
+                                {
                                     action = Some(PreferencesAction::Configure(None));
                                 }
                             } else if ui
-                                .button(zh::SAVE_SETTINGS)
+                                .button(crate::i18n::label!("save-settings"))
                                 .primary()
                                 .disabled(
                                     self.buffer.as_ref().is_some_and(|b| b.value().is_none())
@@ -793,7 +872,7 @@ impl Preferences {
                             }
                         });
                         match self.page {
-                            Page::General => general(ui, settings),
+                            Page::General => general(ui, settings, &mut self.quick),
                             Page::Accounts => {
                                 action = self.accounts_page(ui, accounts, db).or(action.take())
                             }
@@ -803,44 +882,57 @@ impl Preferences {
                             Page::Organize => group(ui, |ui| {
                                 let mut sort = self.sort;
                                 ui.row().w_fill().items_center().children(|ui| {
-                                    ui.text(zh::CURRENT_SORT).w_fill();
+                                    ui.text(crate::i18n::label!("current-sort")).w_fill();
                                     if ui
                                         .select(
                                             &mut sort,
                                             &[
-                                                (0, "时间倒序"),
-                                                (1, "星标优先"),
-                                                (2, "优先级从高到低"),
+                                                (0, crate::i18n::label!("newest-first")),
+                                                (1, crate::i18n::label!("starred-first")),
+                                                (2, crate::i18n::label!("highest-priority-first")),
                                             ],
                                         )
-                                        .aria_label(zh::CURRENT_SORT)
+                                        .aria_label(crate::i18n::label!("current-sort"))
                                         .changed()
                                     {
                                         action = Some(PreferencesAction::Sort(sort));
                                     }
                                 });
                                 rule(ui);
-                                if ui.button(zh::MANAGE_TAGS).icon(I::Tag).ghost().clicked() {
+                                if ui
+                                    .button(crate::i18n::label!("manage-tags"))
+                                    .icon(I::Tag)
+                                    .ghost()
+                                    .clicked()
+                                {
                                     action = Some(PreferencesAction::Tags);
                                 }
                             }),
                             Page::Reminders => group(ui, |ui| {
-                                ui.switch(&mut settings.due_notify, zh::DUE_NOTIFY);
-                                ui.text("错过的提醒在下次启动或唤醒时补发一次。")
+                                ui.switch(
+                                    &mut settings.due_notify,
+                                    crate::i18n::label!("due-notify"),
+                                );
+                                ui.text(crate::i18n::label!("missed-reminders-appear-once-at"))
                                     .muted()
                                     .text_sm();
                                 rule(ui);
-                                ui.switch(&mut settings.to_tray, zh::TO_TRAY);
-                                if ui.button(zh::GO_REMINDERS).icon(I::Clock).ghost().clicked() {
+                                ui.switch(&mut settings.to_tray, crate::i18n::label!("to-tray"));
+                                if ui
+                                    .button(crate::i18n::label!("go-reminders"))
+                                    .icon(I::Clock)
+                                    .ghost()
+                                    .clicked()
+                                {
                                     action = Some(PreferencesAction::Reminders);
                                 }
                             }),
                             Page::Writing => {
-                                section(ui, "本机草稿");
+                                section(ui, crate::i18n::label!("local-drafts"));
                                 group(ui, |ui| {
-                                    ui.text("停顿 2 秒或收起写信面板时自动保存草稿。");
+                                    ui.text(crate::i18n::label!("drafts-save-after-two-seconds"));
                                 });
-                                section(ui, "发送前撤销");
+                                section(ui, crate::i18n::label!("ui-undo-send"));
                                 group(ui, |ui| {
                                     self.select_account(ui, accounts, db);
                                     if let Some(account) =
@@ -874,17 +966,21 @@ impl Preferences {
                                                 Some(LocalMail::new(id, usage, false));
                                             ui.open_dialog(removal::DIALOG);
                                         }
-                                        Err(e) => self.message = e.message().into(),
+                                        Err(e) => {
+                                            self.message =
+                                                Some(crate::i18n::Notice::Error(e).into())
+                                        }
                                     }
                                 }
                                 Some(DataAction::Diagnostic) | None => {}
                             },
                         }
                         if self.busy.is_some() {
-                            ui.text("正在处理本机数据…").text_sm();
+                            ui.text(crate::i18n::label!("processing-local-data"))
+                                .text_sm();
                         }
-                        if !self.message.is_empty() {
-                            ui.text(&self.message).w_fill().text_sm();
+                        if let Some(message) = &self.message {
+                            ui.text(message).w_fill().text_sm();
                         }
                     });
             });
@@ -904,10 +1000,13 @@ impl Preferences {
                 let confirmed = match task {
                     DataAction::Clean => self.cache_dialog.show(ui, MAINTENANCE, &title),
                     DataAction::Reindex => ui
-                        .alert_dialog(MAINTENANCE, zh::REINDEX_TITLE)
-                        .description(format!("{title}\n\n{}", zh::REINDEX_HELP))
-                        .cancel(zh::CANCEL)
-                        .confirm(zh::REINDEX_CONFIRM)
+                        .alert_dialog(MAINTENANCE, crate::i18n::label!("reindex-title"))
+                        .description(format!(
+                            "{title}\n\n{}",
+                            crate::i18n::label!("reindex-help")
+                        ))
+                        .cancel(crate::i18n::label!("cancel"))
+                        .confirm(crate::i18n::label!("reindex-confirm"))
                         .confirmed(),
                     _ => return Err(Error::Conflict),
                 };
@@ -917,7 +1016,7 @@ impl Preferences {
             } else {
                 self.maintenance = None;
                 ui.close_dialog(MAINTENANCE);
-                self.message = Error::Conflict.message().into();
+                self.message = Some(crate::i18n::Notice::Error(Error::Conflict).into());
             }
         } else if ui.is_dialog_open(removal::DIALOG) {
             if let Some(mail) = &mut self.local_mail
@@ -941,7 +1040,7 @@ impl Preferences {
                 }
             } else {
                 ui.close_dialog(removal::DIALOG);
-                self.message = Error::Conflict.message().into();
+                self.message = Some(crate::i18n::Notice::Error(Error::Conflict).into());
             }
         } else if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
             if self.space.details {
@@ -959,10 +1058,12 @@ impl Preferences {
         {
             (settings.autostart, settings.silent) = old;
             settings.apply_startup(crate::platform::startup::current());
-            self.message = settings
-                .startup_issue
-                .unwrap_or(zh::STARTUP_WRITE_FAILED)
-                .into();
+            self.message = Some(
+                settings
+                    .startup_issue
+                    .unwrap_or(crate::i18n::Notice::StartupWriteFailed)
+                    .into(),
+            );
         }
         let mut path = None;
         if let Some(outcome) = ui.file_dialog_outcome(removal::PICKER) {
@@ -977,7 +1078,9 @@ impl Preferences {
                     path = dirs.first().cloned();
                     job = Some((id, DataAction::Export));
                 }
-                FileDialogOutcome::Unavailable => self.message = zh::PICK_FAILED.into(),
+                FileDialogOutcome::Unavailable => {
+                    self.message = Some(crate::i18n::Notice::PickFailed.into())
+                }
                 _ => {}
             }
         }
@@ -986,7 +1089,9 @@ impl Preferences {
                 path = dirs.first().cloned();
                 job = Some((String::new(), DataAction::Diagnostic));
             }
-            Some(FileDialogOutcome::Unavailable) => self.message = zh::PICK_FAILED.into(),
+            Some(FileDialogOutcome::Unavailable) => {
+                self.message = Some(crate::i18n::Notice::PickFailed.into())
+            }
             _ => {}
         }
         if let Some((id, task)) = job {
@@ -1000,7 +1105,7 @@ impl Preferences {
                 .then(|| id.clone());
             let root = root.to_owned();
             let (tx, rx) = mpsc::channel();
-            self.message.clear();
+            self.message = None;
             self.busy = Some(rx);
             std::thread::spawn(move || {
                 let result = Store::open(&root).and_then(|mut db| {
@@ -1017,10 +1122,10 @@ impl Preferences {
                             } else {
                                 crate::diagnostics::export(&db, &directory)?
                             };
-                            return Ok(format!("已导出到 {}", saved.display()));
+                            return Ok(PreferenceResult::Export(saved));
                         }
                     }
-                    Ok("已完成".to_owned())
+                    Ok(crate::i18n::Notice::Completed.into())
                 });
                 let _ = tx.send(result);
             });
@@ -1032,10 +1137,11 @@ impl Preferences {
         if let Some(rx) = &self.busy {
             match rx.try_recv() {
                 Ok(done) => {
-                    self.message = done.unwrap_or_else(|e| e.message().into());
+                    self.message =
+                        Some(done.unwrap_or_else(|e| crate::i18n::Notice::Error(e).into()));
                 }
                 Err(mpsc::TryRecvError::Empty) => return false,
-                Err(_) => self.message = "操作中断，请核对本机数据".into(),
+                Err(_) => self.message = Some(crate::i18n::Notice::Interrupted.into()),
             }
             self.busy = None;
             self.space.refresh();

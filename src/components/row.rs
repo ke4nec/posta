@@ -86,21 +86,25 @@ impl MailRow<'_> {
         let theme = ui.theme();
         let palette = Palette::for_theme(theme);
         let priority = match self.priority {
-            1 => "高优先级",
-            -1 => "低优先级",
+            1 => crate::i18n::label!("high-priority"),
+            -1 => crate::i18n::label!("low-priority"),
             _ => "",
         };
         let due = self
             .reminder
             .is_some_and(|stamp| stamp <= crate::outbox::now());
         let reminder = if due {
-            crate::zh::REMINDER_DUE
+            crate::i18n::label!("reminder-due")
         } else if self.reminder.is_some() {
-            "已设提醒"
+            crate::i18n::label!("reminder-set")
         } else {
             ""
         };
-        let pending = if self.pending { "待同步" } else { "" };
+        let pending = if self.pending {
+            crate::i18n::label!("pending-sync")
+        } else {
+            ""
+        };
         let tags = self.tags.join("、");
         let status = [priority, reminder, pending, &tags]
             .iter()
@@ -234,7 +238,7 @@ impl MailRow<'_> {
                                         ui.icon(IconName::Star)
                                             .size(16)
                                             .text_color(palette.star)
-                                            .tooltip(crate::zh::STARS);
+                                            .tooltip(crate::i18n::label!("stars"));
                                     }
                                 } else {
                                     let visible =

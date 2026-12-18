@@ -8,6 +8,7 @@ pub mod organizer;
 pub mod preferences;
 mod proxy;
 pub mod queue;
+pub mod quick;
 mod quotes;
 pub mod reader;
 mod recipients;
@@ -213,7 +214,7 @@ pub fn compose_button(ui: &mut Ui<'_>, palette: &Palette) -> bool {
         ..theme
     };
     let response = ui.with_theme(style, |ui| {
-        ui.button(crate::zh::NEW)
+        ui.button(crate::i18n::label!("compose-new"))
             .outline()
             .icon(IconName::Edit)
             .large()
@@ -335,25 +336,34 @@ pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
 
 pub fn sync_progress(ui: &mut Ui<'_>, progress: &crate::sync::SyncProgress) {
     let palette = Palette::for_theme(ui.theme());
+    let folder = if progress.folder == "INBOX" {
+        crate::i18n::label!("ui-inbox").to_owned()
+    } else {
+        crate::sync::decode_folder(&progress.folder)
+    };
     ui.column().w_fill().gap(4).px(10).pb(6).children(|ui| {
         let fraction = progress
             .total
             .map(|total| progress.processed as f64 / total as f64);
         ui.row().w_fill().gap(5).items_center().children(|ui| {
-            ui.text(&progress.folder)
+            ui.text(&folder)
                 .text_sm()
                 .muted()
                 .w_fill()
                 .truncate()
-                .tooltip(&progress.folder);
+                .tooltip(&folder);
             if let Some(fraction) = fraction {
                 ui.text(format_args!("{:.0}%", fraction * 100.))
                     .text_sm()
                     .text_color(palette.accent);
             } else {
-                ui.text(format_args!("已读取 {} 封", progress.processed))
-                    .text_sm()
-                    .text_color(palette.accent);
+                ui.text(
+                    crate::i18n::message("sync-processed")
+                        .arg("count", progress.processed)
+                        .to_string(),
+                )
+                .text_sm()
+                .text_color(palette.accent);
             }
         });
         ui.progress(fraction).w_fill();

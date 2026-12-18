@@ -2,7 +2,6 @@ use super::preferences::data_size;
 use crate::{
     cache::{Selection, Sizes},
     outbox::{Error, Result, Store},
-    zh,
 };
 use cpui::Ui;
 use std::{
@@ -52,54 +51,64 @@ impl CacheDialog {
             }
         }
         let mut confirmed = false;
-        ui.dialog(dialog).title(zh::CLEAN_TITLE).children(|ui| {
-            ui.column().w_fill().gap(12).children(|ui| {
-                ui.text(account).w_fill().font_semibold();
-                match &self.sizes {
-                    None => {
-                        ui.text(zh::COUNTING_CACHE).muted();
-                    }
-                    Some(Err(error)) => {
-                        ui.alert(error.message()).danger();
-                    }
-                    Some(Ok(sizes)) => {
-                        for (label, size, selected) in [
-                            (zh::CACHE_BODY, sizes.body, &mut self.selected.body),
-                            (
-                                zh::CACHE_FILES,
-                                sizes.attachments,
-                                &mut self.selected.attachments,
-                            ),
-                            (zh::CACHE_LOGS, sizes.logs, &mut self.selected.logs),
-                        ] {
-                            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                                ui.checkbox(selected, label).disabled(size == 0);
-                                ui.spacer();
-                                ui.text(data_size(size)).muted().text_sm();
-                            });
+        ui.dialog(dialog)
+            .title(crate::i18n::label!("clean-title"))
+            .children(|ui| {
+                ui.column().w_fill().gap(12).children(|ui| {
+                    ui.text(account).w_fill().font_semibold();
+                    match &self.sizes {
+                        None => {
+                            ui.text(crate::i18n::label!("counting-cache")).muted();
                         }
-                        ui.alert(zh::CLEAN_PROTECTED);
+                        Some(Err(error)) => {
+                            ui.alert(error.message()).danger();
+                        }
+                        Some(Ok(sizes)) => {
+                            for (label, size, selected) in [
+                                (
+                                    crate::i18n::label!("cache-body"),
+                                    sizes.body,
+                                    &mut self.selected.body,
+                                ),
+                                (
+                                    crate::i18n::label!("cache-files"),
+                                    sizes.attachments,
+                                    &mut self.selected.attachments,
+                                ),
+                                (
+                                    crate::i18n::label!("cache-logs"),
+                                    sizes.logs,
+                                    &mut self.selected.logs,
+                                ),
+                            ] {
+                                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                    ui.checkbox(selected, label).disabled(size == 0);
+                                    ui.spacer();
+                                    ui.text(data_size(size)).muted().text_sm();
+                                });
+                            }
+                            ui.alert(crate::i18n::label!("clean-protected"));
+                        }
                     }
-                }
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.spacer();
-                    if ui.button(zh::CANCEL).clicked() {
-                        ui.close_dialog(dialog);
-                    }
-                    let can_clean =
-                        self.selected.body || self.selected.attachments || self.selected.logs;
-                    if ui
-                        .button(zh::CLEAN_CONFIRM)
-                        .danger()
-                        .disabled(!can_clean)
-                        .clicked()
-                    {
-                        confirmed = true;
-                        ui.close_dialog(dialog);
-                    }
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.spacer();
+                        if ui.button(crate::i18n::label!("cancel")).clicked() {
+                            ui.close_dialog(dialog);
+                        }
+                        let can_clean =
+                            self.selected.body || self.selected.attachments || self.selected.logs;
+                        if ui
+                            .button(crate::i18n::label!("clean-confirm"))
+                            .danger()
+                            .disabled(!can_clean)
+                            .clicked()
+                        {
+                            confirmed = true;
+                            ui.close_dialog(dialog);
+                        }
+                    });
                 });
             });
-        });
         confirmed
     }
 }

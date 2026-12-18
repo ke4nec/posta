@@ -64,11 +64,11 @@ impl SpacePanel {
         let data = self.data.as_ref().and_then(|v| v.as_ref().ok());
         ui.row().w_fill().items_center().gap(8).children(|ui| {
             ui.column().w_fill().gap(3).children(|ui| {
-                ui.text(zh::MAIL_CACHE).font_semibold();
+                ui.text(crate::i18n::label!("mail-cache")).font_semibold();
                 let size = match &self.data {
                     Some(Ok(space)) => data_size(space.total()),
-                    Some(Err(_)) => zh::SPACE_FAILED.to_owned(),
-                    None => zh::COUNTING_SPACE.to_owned(),
+                    Some(Err(_)) => crate::i18n::label!("space-failed").to_owned(),
+                    None => crate::i18n::label!("counting-space").to_owned(),
                 };
                 ui.text(format!("{} · {size}", root.display()))
                     .text_sm()
@@ -77,7 +77,11 @@ impl SpacePanel {
                     .truncate()
                     .tooltip(root.display().to_string());
             });
-            if ui.button(zh::VIEW_SPACE).ghost().clicked() {
+            if ui
+                .button(crate::i18n::label!("view-space"))
+                .ghost()
+                .clicked()
+            {
                 self.details = true;
                 self.target = id.to_owned();
                 ui.request_repaint();
@@ -86,13 +90,14 @@ impl SpacePanel {
         rule(ui);
         ui.row().w_fill().items_center().gap(8).children(|ui| {
             ui.column().w_fill().gap(3).children(|ui| {
-                ui.text(zh::FULL_TEXT_INDEX).font_semibold();
+                ui.text(crate::i18n::label!("full-text-index"))
+                    .font_semibold();
                 if let Some(mailbox) = data.and_then(|s| s.accounts.get(id)) {
                     ui.text(data_size(mailbox.index)).text_sm().muted();
                 }
             });
             if ui
-                .button(zh::REINDEX)
+                .button(crate::i18n::label!("reindex"))
                 .ghost()
                 .disabled(busy || id.is_empty())
                 .clicked()
@@ -105,7 +110,7 @@ impl SpacePanel {
 
     pub fn breakdown(&mut self, ui: &mut Ui<'_>, accounts: &[Account]) {
         if ui
-            .button(zh::BACK_TO_DATA)
+            .button(crate::i18n::label!("back-to-data"))
             .icon(IconName::ArrowLeft)
             .ghost()
             .clicked()
@@ -115,12 +120,12 @@ impl SpacePanel {
         }
         let space = match &self.data {
             None => {
-                ui.text(zh::COUNTING_SPACE).muted();
+                ui.text(crate::i18n::label!("counting-space")).muted();
                 return;
             }
             Some(Err(error)) => {
                 ui.alert(error.message()).danger();
-                if ui.button(zh::RETRY_SPACE).clicked() {
+                if ui.button(crate::i18n::label!("retry-space")).clicked() {
                     self.refresh();
                     ui.request_repaint();
                 }
@@ -131,8 +136,17 @@ impl SpacePanel {
         let total = space.total();
         let palette = Palette::for_theme(ui.theme());
         ui.row().w_fill().items_center().gap(10).children(|ui| {
-            section(ui, &format!("{} · {}", zh::USED_SPACE, data_size(total)));
-            ui.text(zh::SPACE_ESTIMATE).muted().text_sm();
+            section(
+                ui,
+                &format!(
+                    "{} · {}",
+                    crate::i18n::label!("used-space"),
+                    data_size(total)
+                ),
+            );
+            ui.text(crate::i18n::label!("space-estimate"))
+                .muted()
+                .text_sm();
         });
         group(ui, |ui| {
             for (index, account) in accounts.iter().enumerate() {
@@ -168,25 +182,37 @@ impl SpacePanel {
             if shared > 0 {
                 rule(ui);
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    description(ui, zh::SHARED_DATA, zh::SHARED_HELP);
+                    description(
+                        ui,
+                        crate::i18n::label!("shared-data"),
+                        crate::i18n::label!("shared-help"),
+                    );
                     ui.text(data_size(shared));
                 });
             }
         });
-        section(ui, zh::DATA_TYPES);
+        section(ui, crate::i18n::label!("data-types"));
         let rebuildable = space.rebuildable();
         group(ui, |ui| {
             description(
                 ui,
-                &format!("{} · {}", zh::REBUILDABLE, data_size(rebuildable)),
-                zh::REBUILDABLE_HELP,
+                &format!(
+                    "{} · {}",
+                    crate::i18n::label!("rebuildable"),
+                    data_size(rebuildable)
+                ),
+                crate::i18n::label!("rebuildable-help"),
             );
             rule(ui);
             ui.row().w_fill().items_center().gap(8).children(|ui| {
                 description(
                     ui,
-                    &format!("{} · {}", zh::LOCAL_ONLY, data_size(total - rebuildable)),
-                    zh::LOCAL_HELP,
+                    &format!(
+                        "{} · {}",
+                        crate::i18n::label!("local-only"),
+                        data_size(total - rebuildable)
+                    ),
+                    crate::i18n::label!("local-help"),
                 );
                 ui.icon(IconName::Shield);
             });
@@ -208,7 +234,7 @@ impl SpacePanel {
             .map(|a| (a.id.clone(), a.sender_label()))
             .collect();
         ui.select(&mut self.target, &choices)
-            .aria_label(zh::STORAGE_ACCOUNT)
+            .aria_label(crate::i18n::label!("storage-account"))
             .w_fill()
             .disabled(busy);
         let u = &space.accounts.get(&self.target)?.usage;
@@ -221,7 +247,7 @@ impl SpacePanel {
                     &zh::mail_counts(u),
                 );
                 if ui
-                    .button(zh::CLEAN_CACHE)
+                    .button(crate::i18n::label!("clean-cache"))
                     .disabled(busy || u.cache + space.logs == 0)
                     .clicked()
                 {
@@ -230,9 +256,12 @@ impl SpacePanel {
             });
             rule(ui);
             ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.text(zh::EXPORT_LOCAL_HELP).text_sm().muted().w_fill();
+                ui.text(crate::i18n::label!("export-local-help"))
+                    .text_sm()
+                    .muted()
+                    .w_fill();
                 if ui
-                    .button(zh::EXPORT_LOCAL)
+                    .button(crate::i18n::label!("export-local"))
                     .ghost()
                     .disabled(busy || u.local + u.drafts + u.sent == 0)
                     .clicked()

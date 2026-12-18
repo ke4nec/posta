@@ -1,12 +1,9 @@
 use super::mail_actions::{MailAction, MailActions};
 use super::{Artwork, Banner, MailLayout, Palette, account, action, remote::RemoteImages, rule};
 use crate::mail::attachment::Attachment;
-use crate::{
-    mail::{
-        Letter,
-        document::{Block, Image},
-    },
-    zh,
+use crate::mail::{
+    Letter,
+    document::{Block, Image},
 };
 use cpui::{IconName, Key, Response, Ui};
 use std::collections::HashSet;
@@ -75,39 +72,48 @@ fn readable(rgb: u32, theme: cpui::Theme) -> cpui::Color {
 
 fn recipient_summary(mail: &Letter) -> String {
     let mut summary = if mail.recipient.is_empty() {
-        zh::DETAILS.to_owned()
+        crate::i18n::label!("details").to_owned()
     } else if mail.cc.is_empty()
         && !mail.recipient.contains(", ")
         && mail.recipient.chars().count() <= 18
     {
-        format!("{}  {}", zh::TO, mail.recipient)
+        format!("{}  {}", crate::i18n::label!("to"), mail.recipient)
     } else {
-        format!("{} {} 人", zh::TO, mail.recipient.split(", ").count())
+        crate::i18n::message("recipients-summary")
+            .arg("label", crate::i18n::label!("to"))
+            .arg("count", mail.recipient.split(", ").count())
+            .to_string()
     };
     if !mail.cc.is_empty() {
-        summary.push_str(&format!(" · {} {} 人", zh::CC, mail.cc.split(", ").count()));
+        summary.push_str(" · ");
+        summary.push_str(
+            &crate::i18n::message("recipients-summary")
+                .arg("label", crate::i18n::label!("cc"))
+                .arg("count", mail.cc.split(", ").count())
+                .to_string(),
+        );
     }
     summary
 }
 
 fn contact_menu(ui: &mut Ui<'_>, address: &str) -> Option<MailAction> {
     let contact = ui
-        .button("联系人菜单")
+        .button(crate::i18n::label!("contact-menu"))
         .small()
         .ghost()
         .icon(IconName::ChevronDown)
         .icon_only()
-        .tooltip("联系人菜单")
+        .tooltip(crate::i18n::label!("contact-menu"))
         .response();
     let mut action = None;
     ui.dropdown_menu(&contact).children(|ui| {
-        if ui.menu_item("往来邮件").clicked() {
+        if ui.menu_item(crate::i18n::label!("contact-mail")).clicked() {
             action = Some(MailAction::Contacts);
         }
-        if ui.menu_item("往来附件").clicked() {
+        if ui.menu_item(crate::i18n::label!("contact-files")).clicked() {
             action = Some(MailAction::Files);
         }
-        if ui.menu_item("复制地址").clicked() {
+        if ui.menu_item(crate::i18n::label!("copy-address")).clicked() {
             ui.copy_text(address);
         }
     });
@@ -120,12 +126,12 @@ fn header_fields(ui: &mut Ui<'_>, mail: &Letter, width: f32) {
     let palette = Palette::for_theme(ui.theme());
     ui.column().w_fill().pt(4).gap(2).children(|ui| {
         for (label, value) in [
-            (zh::TO, &mail.recipient),
-            (zh::CC, &mail.cc),
-            (zh::REPLY_TO, &mail.reply_to),
-            (zh::SENT_AT, &mail.date),
+            (crate::i18n::label!("to"), &mail.recipient),
+            (crate::i18n::label!("cc"), &mail.cc),
+            (crate::i18n::label!("reply-to"), &mail.reply_to),
+            (crate::i18n::label!("sent-at"), &mail.date),
         ] {
-            let reply = label == zh::REPLY_TO;
+            let reply = label == crate::i18n::label!("reply-to");
             if value.is_empty() || (reply && value.eq_ignore_ascii_case(&mail.address)) {
                 continue;
             }
@@ -184,15 +190,15 @@ impl Reader {
             ui.request_repaint();
         }
         if self.remote.pending() {
-            Banner::Info.show(ui, zh::LOADING_IMAGES, None);
+            Banner::Info.show(ui, crate::i18n::label!("loading-images"), None);
             return;
         }
         let (tone, status) = if self.remote.failed {
-            (Banner::Warning, zh::IMAGE_FAILED)
+            (Banner::Warning, crate::i18n::label!("image-failed"))
         } else {
-            (Banner::Info, zh::REMOTE)
+            (Banner::Info, crate::i18n::label!("remote"))
         };
-        if tone.show(ui, status, Some(zh::LOAD_IMAGES)) {
+        if tone.show(ui, status, Some(crate::i18n::label!("load-images"))) {
             self.remote.allow(&mail.document, &self.expanded_quotes);
             ui.request_repaint();
         }
@@ -249,8 +255,8 @@ impl Reader {
             .children(|ui| {
                 let input = ui
                     .text_input(&mut self.query)
-                    .placeholder(zh::FIND)
-                    .aria_label(zh::FIND)
+                    .placeholder(crate::i18n::label!("find"))
+                    .aria_label(crate::i18n::label!("find"))
                     .icon(IconName::Search)
                     .w_fill()
                     .response();
@@ -276,10 +282,10 @@ impl Reader {
                 .text_sm()
                 .muted();
                 let submitted = input.submitted() && ui.input().preedit.is_empty();
-                let previous = action(ui, IconName::ChevronUp, zh::PREVIOUS)
+                let previous = action(ui, IconName::ChevronUp, crate::i18n::label!("previous"))
                     || (submitted && ui.input().shift);
-                let next =
-                    action(ui, IconName::ChevronDown, zh::NEXT) || (submitted && !ui.input().shift);
+                let next = action(ui, IconName::ChevronDown, crate::i18n::label!("next"))
+                    || (submitted && !ui.input().shift);
                 if count > 0 && (previous || next) {
                     self.hit = if previous {
                         (self.hit + count - 1) % count
@@ -288,7 +294,7 @@ impl Reader {
                     };
                     self.jump_to_hit = true;
                 }
-                if action(ui, IconName::Close, zh::CLOSE) {
+                if action(ui, IconName::Close, crate::i18n::label!("close")) {
                     self.find_visible = false;
                 }
             });
@@ -376,7 +382,9 @@ impl Reader {
             .gap(if small_toolbar { 2 } else { 3 })
             .items_center()
             .children(|ui| {
-                if (narrow || origin.is_none()) && action(ui, IconName::ArrowLeft, zh::BACK) {
+                if (narrow || origin.is_none())
+                    && action(ui, IconName::ArrowLeft, crate::i18n::label!("back"))
+                {
                     command = Some(Command::Back);
                 }
                 let mail_button = |ui: &mut Ui<'_>, label: &str, icon| {
@@ -390,13 +398,18 @@ impl Reader {
                     }
                     ui.with_theme(button_theme, |ui| action(ui, icon, label))
                 };
-                if mail_button(ui, zh::REPLY, IconName::Undo) {
+                if mail_button(ui, crate::i18n::label!("reply"), IconName::Undo) {
                     command = Some(Command::Reply);
                 }
-                if !reply_all_in_menu && ui.button("全部回复").ghost().clicked() {
+                if !reply_all_in_menu
+                    && ui
+                        .button(crate::i18n::label!("reply-all"))
+                        .ghost()
+                        .clicked()
+                {
                     command = Some(Command::ReplyAll);
                 }
-                if mail_button(ui, zh::FORWARD, IconName::Redo) {
+                if mail_button(ui, crate::i18n::label!("forward"), IconName::Redo) {
                     command = Some(Command::Forward);
                 }
                 if let Some(actions) = actions {
@@ -410,18 +423,20 @@ impl Reader {
                     if let Some(a) = actions.organize(ui) {
                         command = Some(Command::Mail(a));
                     }
-                } else if mail.missing.is_none() && action(ui, IconName::Download, zh::EXPORT) {
-                    command = Some(Command::Save(vec![Attachment::new(
-                        &format!("{}.eml", mail.subject),
+                } else if mail.missing.is_none()
+                    && action(ui, IconName::Download, crate::i18n::label!("export"))
+                {
+                    command = Some(Command::Save(vec![Attachment::eml(
+                        &mail.subject,
                         mail.raw.clone(),
                     )]));
                 }
                 let more = ui
-                    .button(zh::MORE)
+                    .button(crate::i18n::label!("more"))
                     .ghost()
                     .icon(IconName::More)
                     .icon_only()
-                    .tooltip(zh::MORE)
+                    .tooltip(crate::i18n::label!("more"))
                     .response();
                 if self.restore_after_find(FindOrigin::Toolbar)
                     || (narrow && self.restore_after_find(FindOrigin::List))
@@ -429,10 +444,11 @@ impl Reader {
                     ui.focus(&more);
                 }
                 ui.dropdown_menu(&more).children(|ui| {
-                    if reply_all_in_menu && ui.menu_item("全部回复").clicked() {
+                    if reply_all_in_menu && ui.menu_item(crate::i18n::label!("reply-all")).clicked()
+                    {
                         command = Some(Command::ReplyAll);
                     }
-                    if ui.menu_item(zh::COPY).clicked() {
+                    if ui.menu_item(crate::i18n::label!("copy")).clicked() {
                         if self.plain {
                             ui.copy_text(&mail.plain);
                         } else {
@@ -440,41 +456,56 @@ impl Reader {
                         }
                     }
                     if ui
-                        .menu_item(if self.plain { zh::RICH } else { zh::SOURCE })
+                        .menu_item(if self.plain {
+                            crate::i18n::label!("rich")
+                        } else {
+                            crate::i18n::label!("source")
+                        })
                         .clicked()
                     {
                         self.set_plain(!self.plain);
                     }
-                    if ui.menu_item(zh::FIND).clicked() {
+                    if ui.menu_item(crate::i18n::label!("find")).clicked() {
                         self.find(FindOrigin::Toolbar);
                     }
-                    if mail.missing.is_none() && ui.menu_item(zh::RAW).clicked() {
+                    if mail.missing.is_none() && ui.menu_item(crate::i18n::label!("raw")).clicked()
+                    {
                         self.raw = !self.raw;
                         self.find_visible = false;
                     }
-                    if mail.missing.is_none() && ui.menu_item(zh::EXPORT).clicked() {
-                        command = Some(Command::Save(vec![Attachment::new(
-                            &format!("{}.eml", mail.subject),
+                    if mail.missing.is_none()
+                        && ui.menu_item(crate::i18n::label!("export")).clicked()
+                    {
+                        command = Some(Command::Save(vec![Attachment::eml(
+                            &mail.subject,
                             mail.raw.clone(),
                         )]));
                     }
                     if let Some(actions) = actions {
                         if !actions.record.junk
                             && !actions.record.trash
-                            && ui.menu_item("标记为垃圾邮件").clicked()
+                            && ui.menu_item(crate::i18n::label!("mark-as-junk")).clicked()
                         {
                             command = Some(Command::Mail(MailAction::Junk));
                         }
-                        if !actions.record.trash && ui.menu_item("永久删除").danger().clicked()
+                        if !actions.record.trash
+                            && ui
+                                .menu_item(crate::i18n::label!("delete-permanently"))
+                                .danger()
+                                .clicked()
                         {
                             command = Some(Command::Mail(MailAction::Delete));
                         }
                     }
-                    if ui.menu_item(zh::ZOOM_IN).disabled(self.zoom >= 6).clicked() {
+                    if ui
+                        .menu_item(crate::i18n::label!("zoom-in"))
+                        .disabled(self.zoom >= 6)
+                        .clicked()
+                    {
                         self.zoom += 1;
                     }
                     if ui
-                        .menu_item(zh::ZOOM_OUT)
+                        .menu_item(crate::i18n::label!("zoom-out"))
                         .disabled(self.zoom <= -2)
                         .clicked()
                     {
@@ -495,11 +526,15 @@ impl Reader {
             ui.column().w_fill().p(12).bg(palette.tint).children(|ui| {
                 ui.text(url.as_str()).w_fill().selectable();
                 ui.row().gap(8).children(|ui| {
-                    if ui.button(zh::OPEN_LINK).primary().clicked() {
+                    if ui
+                        .button(crate::i18n::label!("open-link"))
+                        .primary()
+                        .clicked()
+                    {
                         command = Some(Command::Visit(url));
                         self.destination = None;
                     }
-                    if ui.button(zh::CANCEL).clicked() {
+                    if ui.button(crate::i18n::label!("cancel")).clicked() {
                         self.destination = None;
                     }
                 });
@@ -525,16 +560,19 @@ impl Reader {
                 ui.column().w_fill().max_w(620).children(|ui| {
                     let restoring = actions.is_some_and(|a| a.record.restoring);
                     let folder_notice = if self.junk {
-                        Some((zh::JUNK_BLOCKED, zh::NOT_JUNK))
+                        Some((
+                            crate::i18n::label!("junk-blocked"),
+                            crate::i18n::label!("not-junk"),
+                        ))
                     } else if let Some(a) = actions
                         && a.record.trash
                     {
                         let message = if a.record.reminder.is_some() {
-                            zh::TRASH_PAUSED
+                            crate::i18n::label!("trash-paused")
                         } else {
-                            zh::TRASH_FOLDER
+                            crate::i18n::label!("trash-folder")
                         };
-                        Some((message, zh::RESTORE_MAIL))
+                        Some((message, crate::i18n::label!("restore-mail")))
                     } else {
                         None
                     };
@@ -544,15 +582,31 @@ impl Reader {
                             command = Some(Command::Mail(MailAction::Restore));
                         }
                         if restoring {
-                            ui.text(zh::RESTORE_PENDING).text_sm().muted();
+                            ui.text(crate::i18n::label!("restore-pending"))
+                                .text_sm()
+                                .muted();
                         }
                     } else if let Some(due) = actions.and_then(|a| a.due) {
-                        let message = format!("{} · {}", zh::REMINDER_DUE, due.display());
+                        let message = format!(
+                            "{} · {}",
+                            crate::i18n::label!("reminder-due"),
+                            due.display()
+                        );
                         Banner::Warning.with_actions(ui, &message, |ui| {
-                            if ui.button(zh::SNOOZE).small().ghost().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("snooze"))
+                                .small()
+                                .ghost()
+                                .clicked()
+                            {
                                 command = Some(Command::Mail(MailAction::Remind));
                             }
-                            if ui.button(zh::COMPLETE).small().ghost().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("complete"))
+                                .small()
+                                .ghost()
+                                .clicked()
+                            {
                                 command =
                                     Some(Command::Mail(MailAction::CompleteReminder(due.due())));
                             }
@@ -563,10 +617,12 @@ impl Reader {
                     }
                     ui.row().w_fill().h(if single { 7 } else { 14 });
                     if origin.is_none() {
-                        ui.text(zh::LOCAL).text_sm().text_color(palette.accent);
+                        ui.text(crate::i18n::label!("local"))
+                            .text_sm()
+                            .text_color(palette.accent);
                     }
                     ui.row().w_fill().items_start().gap(4).children(|ui| {
-                        ui.text(&mail.subject)
+                        ui.text(crate::zh::subject(&mail.subject))
                             .text_size(if single { 20 } else { 22 })
                             .line_height(30)
                             .font_semibold()
@@ -629,7 +685,7 @@ impl Reader {
                                             } else {
                                                 IconName::ChevronDown
                                             })
-                                            .aria_label(zh::DETAILS)
+                                            .aria_label(crate::i18n::label!("details"))
                                             .response();
                                         if std::mem::take(&mut self.focus_summary) {
                                             ui.focus(&summary);
@@ -651,18 +707,26 @@ impl Reader {
                             .rounded_md()
                             .bg(theme.muted)
                             .children(|ui| {
-                                ui.text(zh::WARNING)
+                                ui.text(crate::i18n::label!("warning"))
                                     .text_color(palette.warning)
                                     .font_semibold();
                                 ui.text(&mail.address).w(content_width - 20.).selectable();
                                 if !mail.reply_to.is_empty() {
-                                    ui.text(format_args!("{}  {}", zh::REPLY_TO, mail.reply_to))
-                                        .w(content_width - 20.)
-                                        .text_color(palette.warning)
-                                        .selectable();
+                                    ui.text(format_args!(
+                                        "{}  {}",
+                                        crate::i18n::label!("reply-to"),
+                                        mail.reply_to
+                                    ))
+                                    .w(content_width - 20.)
+                                    .text_color(palette.warning)
+                                    .selectable();
                                 }
                                 if !self.details
-                                    && ui.button(zh::SHOW_HEADERS).small().ghost().clicked()
+                                    && ui
+                                        .button(crate::i18n::label!("show-headers"))
+                                        .small()
+                                        .ghost()
+                                        .clicked()
                                 {
                                     self.details = true;
                                     ui.request_repaint();
@@ -672,13 +736,19 @@ impl Reader {
                     if let Some(missing) = mail.missing {
                         ui.row().w_fill().items_center().gap(8).children(|ui| {
                             ui.text(match missing {
-                                crate::cache::Missing::Body => zh::MISSING_BODY,
-                                crate::cache::Missing::Attachments => zh::MISSING_FILES,
+                                crate::cache::Missing::Body => crate::i18n::label!("missing-body"),
+                                crate::cache::Missing::Attachments => {
+                                    crate::i18n::label!("missing-files")
+                                }
                             })
                             .w_fill()
                             .muted()
                             .text_sm();
-                            if ui.button(zh::DOWNLOAD_COMPLETE).small().clicked() {
+                            if ui
+                                .button(crate::i18n::label!("download-complete"))
+                                .small()
+                                .clicked()
+                            {
                                 command = Some(Command::DownloadComplete);
                             }
                         });
@@ -802,7 +872,7 @@ impl Reader {
                             rule(ui);
                             if mail.attachments.len() > 1
                                 && ui
-                                    .button(zh::SAVE_ALL)
+                                    .button(crate::i18n::label!("save-all"))
                                     .ghost()
                                     .icon(IconName::Download)
                                     .clicked()
@@ -825,30 +895,38 @@ impl Reader {
                                             .size(26)
                                             .text_color(theme.danger);
                                         ui.column().w_fill().gap(2).children(|ui| {
-                                            ui.text(&file.name)
+                                            ui.text(file.display_name())
                                                 .w_fill()
                                                 .truncate()
-                                                .tooltip(&file.name);
+                                                .tooltip(file.display_name());
                                             ui.text(format_args!("{} B", file.data.len()))
                                                 .text_sm()
                                                 .muted();
                                             if file.disguised {
-                                                ui.text(zh::DISGUISED)
+                                                ui.text(crate::i18n::label!("disguised"))
                                                     .text_sm()
                                                     .text_color(theme.danger);
                                             }
                                             if !file.can_open() {
-                                                ui.text(zh::RISK)
+                                                ui.text(crate::i18n::label!("risk"))
                                                     .text_sm()
                                                     .text_color(theme.danger);
                                             }
                                         });
                                         if file.can_open()
-                                            && action(ui, IconName::ExternalLink, zh::OPEN_FILE)
+                                            && action(
+                                                ui,
+                                                IconName::ExternalLink,
+                                                crate::i18n::label!("open-file"),
+                                            )
                                         {
                                             command = Some(Command::Open(file.clone()));
                                         }
-                                        if action(ui, IconName::Download, zh::SAVE) {
+                                        if action(
+                                            ui,
+                                            IconName::Download,
+                                            crate::i18n::label!("save"),
+                                        ) {
                                             command = Some(Command::Save(vec![file.clone()]));
                                         }
                                     });
