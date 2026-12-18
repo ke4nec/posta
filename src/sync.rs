@@ -318,7 +318,7 @@ impl Store {
             .collect::<String>();
         let tx = self.0.unchecked_transaction()?;
         if tx.execute("UPDATE messages SET body=?1,preview=?2,attachment=?3 WHERE key=?4 AND account=?5 AND validity=?6 AND uid=?7 AND folder=?8",
-            params![raw,preview,mail.attachment_count()>0,key,profile.id,validity,uid,folder])?!=1{return Err(Error::Conflict);}
+            params![raw,preview,crate::catalog::indexed_attachments(&mail).next().is_some(),key,profile.id,validity,uid,folder])?!=1{return Err(Error::Conflict);}
         crate::catalog::index_mail(&tx, key, &mail, Some(raw.len() as u64), true)?;
         tx.commit()?;
         Ok(raw.to_vec())
@@ -400,7 +400,7 @@ impl Store {
             first_uids.extend(messages.iter().filter_map(|m| m.uid));
             self.insert_headers(profile, folder, validity, &messages)?;
             if !changed(SyncProgress {
-                folder: "收件箱".into(),
+                folder: "INBOX".into(),
                 processed: first_uids.len(),
                 total: None,
             }) {
@@ -430,11 +430,7 @@ impl Store {
         }
         let mut processed = first_uids.len();
         let total = processed + ids.len();
-        let name = if folder == "INBOX" {
-            "收件箱".to_owned()
-        } else {
-            decode_folder(folder)
-        };
+        let name = folder.to_owned();
         for batch in ids.chunks(100) {
             let uids = batch
                 .iter()
@@ -494,7 +490,7 @@ impl Store {
                 VALUES((SELECT value+1 FROM message_sequence),?1,?2,?3,?4,?5,?6,?7,?8,'',?9,?10,?11) ON CONFLICT(account,folder,validity,uid) DO UPDATE SET
                 unread=CASE WHEN EXISTS(SELECT 1 FROM actions WHERE message=messages.key AND kind='read' AND phase!='conflict') THEN messages.unread ELSE excluded.unread END,
                 starred=CASE WHEN EXISTS(SELECT 1 FROM actions WHERE message=messages.key AND kind='star' AND phase!='conflict') THEN messages.starred ELSE excluded.starred END",params![profile.id,folder,validity,uid,stamp,name,address,
-                    mail.subject().unwrap_or(crate::zh::UNTITLED),unread,starred,mixed])?;
+                    mail.subject().unwrap_or_default(),unread,starred,mixed])?;
             let key=tx.query_row("SELECT key FROM messages WHERE account=?1 AND folder=?2 AND validity=?3 AND uid=?4",params![profile.id,folder,validity,uid],|r|r.get(0))?;
             crate::catalog::index_mail(&tx, key, &mail, msg.size.map(u64::from), false)?;
             if !names.is_empty() {
@@ -508,6 +504,58 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+// BODYSTRUCTURE carries separate MIME parameters. Use the same decoder and
+// filename precedence as the full message, including numbered continuations.
+fn attachment_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
+    use mail_parser::MimeHeaders;
+
+    let disposition = common
+        .disposition
+        .as_ref()
+        .and_then(|d| d.params.as_deref());
+    let mut headers = String::new();
+    for (header, field, params) in [
+        ("Content-Disposition: attachment", "filename", disposition),
+        (
+            "Content-Type: application/octet-stream",
+            "name",
+            common.ty.params.as_deref(),
+        ),
+    ] {
+        let Some(params) = params else { continue };
+        let mut started = false;
+        for (key, value) in params {
+            let key = key.to_ascii_lowercase();
+            if key.split('*').next() != Some(field)
+                || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '*')
+                || value.contains(['\r', '\n'])
+            {
+                continue;
+            }
+            if !started {
+                headers.push_str(header);
+                started = true;
+            }
+            headers.push_str("; ");
+            headers.push_str(&key);
+            headers.push_str("=\"");
+            headers.push_str(&value.replace('\\', "\\\\").replace('"', "\\\""));
+            headers.push('"');
+        }
+        if started {
+            headers.push_str("\r\n");
+        }
+    }
+    if headers.is_empty() {
+        return None;
+    }
+    headers.push_str("\r\n");
+    MessageParser::default()
+        .parse_headers(headers.as_bytes())?
+        .attachment_name()
+        .map(str::to_owned)
 }
 
 fn collect_files(
@@ -526,21 +574,15 @@ fn collect_files(
         | Message { common, other, .. }
         | Text { common, other, .. } => (common, other),
     };
-    let name = common
-        .disposition
-        .iter()
-        .flat_map(|d| d.params.iter().flatten())
-        .chain(common.ty.params.iter().flatten())
-        .find(|(k, _)| k.eq_ignore_ascii_case("filename") || k.eq_ignore_ascii_case("name"))
-        .map(|(_, v)| v.as_ref());
-    if name.is_some()
-        || common
-            .disposition
-            .as_ref()
-            .is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"))
-    {
+    let name = attachment_name(common);
+    if crate::catalog::is_indexed_file(
+        name.is_some(),
+        common.disposition.as_ref().map(|d| d.ty.as_ref()),
+        &common.ty.ty,
+    ) {
         files.push(crate::catalog::FileInfo {
-            name: name.unwrap_or(crate::zh::ATTACHMENT).to_owned(),
+            name: name.unwrap_or_default(),
+            original_name: true,
             bytes: other.octets as usize,
         });
     }

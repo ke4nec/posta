@@ -112,7 +112,7 @@ impl<S: Read + Write> Pop<S> {
             added += 1;
             if (added == 1 || added % 25 == 0)
                 && !progress(crate::sync::SyncProgress {
-                    folder: "收件箱".into(),
+                    folder: "INBOX".into(),
                     processed: index + 1,
                     total: Some(total),
                 })
@@ -211,7 +211,7 @@ impl Store {
         tx.execute("INSERT OR IGNORE INTO folders VALUES(?1,'INBOX',0)", [id])?;
         tx.execute("INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
             VALUES((SELECT value+1 FROM message_sequence),?1,'INBOX',0,?2,?3,?4,?5,?6,?7,1,0,?8,?9)",params![id,uid,stamp,name,address,
-            mail.subject().unwrap_or(crate::zh::UNTITLED),preview,mail.attachment_count()!=0,raw])?;
+            mail.subject().unwrap_or_default(),preview,crate::catalog::indexed_attachments(&mail).next().is_some(),raw])?;
         crate::catalog::index_mail(
             &tx,
             tx.last_insert_rowid(),

@@ -88,6 +88,9 @@ pub struct Criteria {
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct FileInfo {
     pub name: String,
+    // Older indexes substituted a display label for a missing name.
+    #[serde(default)]
+    pub original_name: bool,
     pub bytes: usize,
 }
 
@@ -305,6 +308,33 @@ impl Store {
     }
 }
 
+/// A missing disposition is common on unnamed documents and attached messages.
+pub fn is_indexed_file(named: bool, disposition: Option<&str>, media_type: &str) -> bool {
+    named
+        || match disposition {
+            Some(kind) => kind.eq_ignore_ascii_case("attachment"),
+            None => {
+                media_type.eq_ignore_ascii_case("application")
+                    || media_type.eq_ignore_ascii_case("message")
+            }
+        }
+}
+
+/// BODYSTRUCTURE and the downloaded message must use the same attachment order.
+/// In particular, mail-parser also counts unnamed inline images as attachments.
+pub fn indexed_attachments<'a>(
+    mail: &'a mail_parser::Message<'_>,
+) -> impl Iterator<Item = &'a mail_parser::MessagePart<'a>> {
+    use mail_parser::MimeHeaders;
+    mail.attachments().filter(|part| {
+        is_indexed_file(
+            part.attachment_name().is_some(),
+            part.content_disposition().map(|d| d.ctype()),
+            part.content_type().map_or("", |ty| ty.ctype()),
+        )
+    })
+}
+
 pub fn index_mail(
     db: &Connection,
     key: i64,
@@ -316,13 +346,10 @@ pub fn index_mail(
     let to = crate::mail::addresses(mail.to());
     let cc = crate::mail::addresses(mail.cc());
     let body = complete.then(|| mail.body_text(0).unwrap_or_default().to_lowercase());
-    let files = mail
-        .attachments()
+    let files = indexed_attachments(mail)
         .map(|p| FileInfo {
-            name: p
-                .attachment_name()
-                .unwrap_or(crate::zh::ATTACHMENT)
-                .to_owned(),
+            name: p.attachment_name().unwrap_or_default().to_owned(),
+            original_name: true,
             bytes: p.contents().len(),
         })
         .collect::<Vec<_>>();

@@ -177,6 +177,161 @@ fn oauth_only_accounts_show_guidance_for_both_protocols() {
     }
 }
 
+pub(crate) fn ac29_attachment_mailbox(message: String) -> (Endpoint, thread::JoinHandle<()>) {
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let worker = thread::spawn(move || {
+        let mut stream = BufReader::new(
+            acceptor
+                .accept(accept(server.try_clone().unwrap()))
+                .unwrap(),
+        );
+        stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        command(
+            &mut stream,
+            "P3 CAPABILITY",
+            "* CAPABILITY IMAP4rev1 ID\r\nP3 OK done\r\n",
+        );
+        command(&mut stream, "P4 ID ", "* ID NIL\r\nP4 OK done\r\n");
+        let (headers, _) = message.split_once("\r\n\r\n").unwrap();
+        let raw = format!("{headers}\r\n\r\n");
+        let parts = concat!(
+            "((\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 2 1)",
+            "(\"IMAGE\" \"PNG\" NIL \"<logo>\" NIL \"7BIT\" 4 NIL (\"INLINE\" NIL))",
+            "(\"APPLICATION\" \"OCTET-STREAM\" NIL NIL NIL \"7BIT\" 5 NIL (\"ATTACHMENT\" NIL))",
+            "(\"APPLICATION\" \"OCTET-STREAM\" NIL NIL NIL \"7BIT\" 6 NIL (\"ATTACHMENT\" (\"FILENAME*\" \"UTF-8''%E9%99%84%E4%BB%B6\")))",
+            "(\"APPLICATION\" \"PDF\" (\"NAME\" \"fallback.pdf\") NIL NIL \"7BIT\" 5 NIL (\"ATTACHMENT\" (\"FILENAME*0*\" \"UTF-8''%E6%B5%8B\" \"FILENAME*1*\" \"%E8%AF%95.pdf\")))",
+            "(\"APPLICATION\" \"PDF\" (\"NAME\" \"=?UTF-8?B?5Y+R56WoLnBkZg==?=\") NIL NIL \"7BIT\" 6)",
+            " \"MIXED\")"
+        );
+        let headers = format!(
+            "* 1 FETCH (UID 1 FLAGS () BODYSTRUCTURE {parts} BODY[HEADER] {{{}}}\r\n{raw})\r\n",
+            raw.len()
+        );
+        for (cmd, response) in [
+            ("LOGIN ", ""),
+            ("SELECT ", "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n"),
+            ("FETCH 1:*", headers.as_str()),
+            ("UID SEARCH SINCE ", "* SEARCH 1\r\n"),
+            ("LIST ", "* LIST () \"/\" \"INBOX\"\r\n"),
+            ("CAPABILITY", "* CAPABILITY IMAP4rev1 UIDPLUS\r\n"),
+            ("LOGOUT", "* BYE closing\r\n"),
+        ] {
+            imap_reply(&mut stream, cmd, response);
+        }
+        drop(stream);
+        let mut body = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        body.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        command(
+            &mut body,
+            "P3 CAPABILITY",
+            "* CAPABILITY IMAP4rev1 ID\r\nP3 OK done\r\n",
+        );
+        command(&mut body, "P4 ID ", "* ID NIL\r\nP4 OK done\r\n");
+        imap_reply(&mut body, "LOGIN ", "");
+        imap_reply(
+            &mut body,
+            "EXAMINE ",
+            "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n",
+        );
+        let reply = format!(
+            "* 1 FETCH (UID 1 BODY[] {{{}}}\r\n{message})\r\n",
+            message.len()
+        );
+        imap_reply(&mut body, "UID FETCH 1 ", &reply);
+    });
+    (endpoint, worker)
+}
+
+#[test]
+#[ignore = "AC-29 uses isolated language settings and loopback mailboxes."]
+fn ac29_subjects_through_imap_pop_and_local_search() {
+    use crate::{catalog::Criteria, settings::Language};
+    let samples = ["", "Subject:\r\n", "Subject: 无主题\r\n"]
+        .map(|subject| format!("From: Lin <lin@example.org>\r\n{subject}\r\n"));
+    for pop in [false, true] {
+        let (endpoint, server, acceptor) = fixture("localhost", false);
+        let mail = samples.clone();
+        let worker = thread::spawn(move || {
+            let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+            if pop {
+                stream.get_mut().write_all(b"+OK hello\r\n").unwrap();
+                command(&mut stream, "USER ", "+OK\r\n");
+                command(&mut stream, "PASS ", "+OK\r\n");
+                command(
+                    &mut stream,
+                    "UIDL",
+                    "+OK\r\n1 first\r\n2 second\r\n3 third\r\n.\r\n",
+                );
+                for (i, raw) in mail.iter().enumerate().rev() {
+                    command(
+                        &mut stream,
+                        &format!("RETR {}\r\n", i + 1),
+                        &format!("+OK\r\n{raw}Test\r\n.\r\n"),
+                    );
+                }
+                command(&mut stream, "QUIT", "+OK\r\n");
+            } else {
+                stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+                command(
+                    &mut stream,
+                    "P3 CAPABILITY",
+                    "* CAPABILITY IMAP4rev1 ID\r\nP3 OK done\r\n",
+                );
+                command(&mut stream, "P4 ID ", "* ID NIL\r\nP4 OK done\r\n");
+                let headers = mail
+                    .iter()
+                    .enumerate()
+                    .map(|(index, raw)| {
+                        let uid = index + 1;
+                        format!(
+                            "* {uid} FETCH (UID {uid} FLAGS () BODY[HEADER] {{{}}}\r\n{raw})\r\n",
+                            raw.len()
+                        )
+                    })
+                    .collect::<String>();
+                for (cmd, response) in [
+                    ("LOGIN ", ""),
+                    ("SELECT ", "* 3 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n"),
+                    ("FETCH 1:*", headers.as_str()),
+                    ("UID SEARCH SINCE ", "* SEARCH 1 2 3\r\n"),
+                    ("LIST ", "* LIST () \"/\" \"INBOX\"\r\n"),
+                    ("CAPABILITY", "* CAPABILITY IMAP4rev1 UIDPLUS\r\n"),
+                    ("LOGOUT", "* BYE closing\r\n"),
+                ] {
+                    imap_reply(&mut stream, cmd, response);
+                }
+            }
+        });
+        let mut profile = Account::preset("me@example.org");
+        profile.incoming = endpoint;
+        profile.pop = pop;
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        if pop {
+            store.sync_pop(&profile, "test", |_| true).unwrap();
+        } else {
+            store.sync(&profile, "test", |_| true).unwrap();
+        }
+        worker.join().unwrap();
+        for language in [Language::English, Language::Chinese] {
+            crate::i18n::init(language);
+            let rows = store.index().unwrap();
+            assert_eq!(rows.len(), 3);
+            assert_eq!(rows.iter().filter(|r| r.subject.is_empty()).count(), 2);
+            let criteria = Criteria {
+                subject: "无主题".into(),
+                ..Default::default()
+            };
+            let hits = rows
+                .iter()
+                .filter(|r| criteria.matching(r, "", &Default::default()))
+                .collect::<Vec<_>>();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].subject, "无主题");
+        }
+    }
+}
+
 #[test]
 fn certificate_name_mismatch_aborts_before_authentication() {
     let (endpoint, server, acceptor) = fixture("mismatch.invalid", false);
@@ -578,7 +733,7 @@ fn imap_first_fifty_and_interrupted_incremental_sync_count_each_arrival_once() {
     profile.save(&db, None).unwrap();
     let mut sizes = Vec::new();
     db.sync(&profile, "test", |progress| {
-        assert_eq!(progress.folder, "收件箱");
+        assert_eq!(progress.folder, "INBOX");
         assert_eq!(
             progress.total,
             if sizes.is_empty() { None } else { Some(157) }

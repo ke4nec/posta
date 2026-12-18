@@ -172,7 +172,7 @@ fn parse_owned(raw: Arc<[u8]>) -> Result<Letter, &'static str> {
             .date()
             .map(|date| date.to_rfc822())
             .unwrap_or_default(),
-        subject: message.subject().unwrap_or(zh::UNTITLED).into(),
+        subject: message.subject().unwrap_or_default().into(),
         html_text: document.text(|_| true),
         plain: plain
             .map(str::to_owned)
