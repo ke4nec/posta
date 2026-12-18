@@ -192,7 +192,7 @@ cargo run --release --locked -- assets/mail/trip.eml   # 启动并打开一封�
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe" packaging\build.proj /nologo /v:minimal
 ```
 
-脚本会先执行 Release 构建，再把 `posta.exe` 和卸载程序打进 `target\release\PostaSetup.exe`，并校验两个内嵌程序的架构。
+脚本会先用体积优先的 `dist` 配置构建 `posta.exe`（`cargo build --profile dist`，产物在 `target\dist`），再和卸载程序一起打进 `target\release\PostaSetup.exe`，并校验两个内嵌程序的架构。日常的 `--release` 构建按编译速度优化，不做链接期优化。
 
 ## 快速上手
 
@@ -234,7 +234,7 @@ cargo run --release --locked -- assets/mail/trip.eml   # 启动并打开一封�
 | 列表滚动每帧耗时（离屏） | 2 ms | ≤ 20 ms |
 | 常驻私有工作集 | 约 70 MB | ≤ 150 MB |
 | 常驻 CPU（占整机） | 0.09% | ≤ 1% |
-| 安装包与程序体积 | 约 18.5 MB | ≤ 60 MB |
+| 安装包与程序体积 | 约 13.7 MB | ≤ 60 MB |
 
 ## 项目状态
 

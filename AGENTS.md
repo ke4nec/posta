@@ -15,8 +15,9 @@ Run these commands from the repository root.
 
 Use Windows 10/11 x64, Rust 1.97.1 (stable MSVC, rustfmt and clippy), Visual Studio C++ build tools and the Windows SDK. Cargo resolves the pinned dependencies in Cargo.lock. Measurements below are from the M0 Windows 11 machine.
 
-- `cargo build --locked --release` builds `target/release/posta.exe` (79 s cold, 8.08 s incremental).
-- `& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe" packaging\build.proj /nologo /v:minimal` uses .NET Framework 4.x MSBuild and csc to build and verify the two embedded x64 executables in `target/release/PostaSetup.exe`.
+- `cargo build --locked --release` builds `target/release/posta.exe`.
+- `cargo build --locked --profile dist` builds `target/dist/posta.exe` with the size-optimized profile that the installer and the Release workflow use.
+- `& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe" packaging\build.proj /nologo /v:minimal` runs the `dist` build, then uses .NET Framework 4.x MSBuild and csc to build and verify the two embedded x64 executables in `target/release/PostaSetup.exe`.
 - `cargo run --locked` launches Posta. `cargo run --release --locked -- assets/mail/trip.eml` opens an EML.
 - `cargo test --locked mail::tests` runs the parser subset (0.35 s warm).
 - `cargo test --locked` runs the quick regression suite (5.21 s build and 0.66 s tests after edits).

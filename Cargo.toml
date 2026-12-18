@@ -42,7 +42,16 @@ png = "0.18"
 [profile.dev.package.cpui-render]
 opt-level = 2
 
+# 本地开发用，编译速度优先：cargo run --release、cargo test --release
 [profile.release]
+opt-level = 2
+lto = "off"
+codegen-units = 16
 strip = true
+
+# 发布用，体积优先：packaging/build.proj 和 Release 工作流通过 cargo build --profile dist 使用
+[profile.dist]
+inherits = "release"
+opt-level = "s"
 lto = "thin"
 codegen-units = 1

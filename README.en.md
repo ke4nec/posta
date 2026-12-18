@@ -194,7 +194,7 @@ In addition to the tools above you need the MSBuild that ships with .NET Framewo
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe" packaging\build.proj /nologo /v:minimal
 ```
 
-The script runs a release build, packs `posta.exe` and the uninstaller into `target\release\PostaSetup.exe`, and verifies the architecture of both embedded executables.
+The script first builds `posta.exe` with the size-optimized `dist` profile (`cargo build --profile dist`, output in `target\dist`), then packs it with the uninstaller into `target\release\PostaSetup.exe` and verifies the architecture of both embedded executables. Everyday `--release` builds are tuned for compile speed and skip link-time optimization.
 
 ## Quick start
 
@@ -236,7 +236,7 @@ The figures below come from the regression runs on the development machine: Wind
 | Scroll frame time (offscreen) | 2 ms | ≤ 20 ms |
 | Private working set at rest | about 70 MB | ≤ 150 MB |
 | CPU at rest (share of the whole machine) | 0.09% | ≤ 1% |
-| Installer and binaries | about 18.5 MB | ≤ 60 MB |
+| Installer and binaries | about 13.7 MB | ≤ 60 MB |
 
 ## Project status
 

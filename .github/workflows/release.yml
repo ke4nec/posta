@@ -106,7 +106,7 @@ jobs:
           "asset=$asset" >> $env:GITHUB_OUTPUT
           "checksums=dist\SHA256SUMS.txt" >> $env:GITHUB_OUTPUT
           # 打包用的中间产物即时清理，最终安装包只保留在 dist 中
-          Remove-Item target\release\PostaSetup.exe, target\release\Uninstall.exe, target\release\posta.exe, target\release\posta.pdb -ErrorAction SilentlyContinue
+          Remove-Item target\release\PostaSetup.exe, target\release\Uninstall.exe, target\dist\posta.exe, target\dist\posta.pdb -ErrorAction SilentlyContinue
 
       - name: 发布到 Releases
         if: github.event_name == 'push'

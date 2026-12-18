@@ -2,6 +2,7 @@
   <PropertyGroup>
     <Root>$(MSBuildProjectDirectory)\..</Root>
     <Release>$(Root)\target\release</Release>
+    <Dist>$(Root)\target\dist</Dist>
     <Compiler>$(MSBuildToolsPath)\csc.exe</Compiler>
     <Options>/nologo /codepage:65001 /optimize+ /platform:x64 /target:winexe /win32manifest:user.manifest /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll</Options>
   </PropertyGroup>
@@ -11,9 +12,9 @@
     <Exec Command="&quot;$(Release)\RecoveryTests.exe&quot;" />
   </Target>
   <Target Name="Package" DependsOnTargets="RecoveryTests">
-    <Exec WorkingDirectory="$(Root)" Command="cargo build --release --locked" />
+    <Exec WorkingDirectory="$(Root)" Command="cargo build --profile dist --locked" />
     <Exec Command="&quot;$(Compiler)&quot; $(Options) /define:REMOVE /out:&quot;$(Release)\Uninstall.exe&quot; Setup.cs Installation.cs" />
-    <Exec Command="&quot;$(Compiler)&quot; $(Options) /out:&quot;$(Release)\PostaSetup.exe&quot; /resource:&quot;$(Release)\posta.exe&quot;,posta.exe /resource:&quot;$(Release)\Uninstall.exe&quot;,Uninstall.exe Setup.cs Installation.cs" />
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) /out:&quot;$(Release)\PostaSetup.exe&quot; /resource:&quot;$(Dist)\posta.exe&quot;,posta.exe /resource:&quot;$(Release)\Uninstall.exe&quot;,Uninstall.exe Setup.cs Installation.cs" />
     <Exec Command="&quot;$(Release)\PostaSetup.exe&quot; /verify" />
   </Target>
 </Project>
