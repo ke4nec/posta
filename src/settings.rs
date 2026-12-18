@@ -44,6 +44,36 @@ impl<'de> Deserialize<'de> for Language {
 }
 
 impl Language {
+    pub fn from_system_tag(tag: &str) -> Self {
+        let mut parts = tag.trim().split(['-', '_']).filter(|part| !part.is_empty());
+        let Some(primary) = parts.next() else {
+            return Self::English;
+        };
+        if !primary.eq_ignore_ascii_case("zh") {
+            return Self::English;
+        }
+        let mut simplified_region = false;
+        for part in parts {
+            if part.eq_ignore_ascii_case("hans") {
+                return Self::Chinese;
+            }
+            if part.eq_ignore_ascii_case("hant") {
+                return Self::English;
+            }
+            if part.eq_ignore_ascii_case("cn")
+                || part.eq_ignore_ascii_case("sg")
+                || part.eq_ignore_ascii_case("chs")
+            {
+                simplified_region = true;
+            }
+        }
+        if simplified_region {
+            Self::Chinese
+        } else {
+            Self::English
+        }
+    }
+
     pub fn tag(self) -> &'static str {
         match self {
             Self::Chinese => "zh-CN",
@@ -217,11 +247,11 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn load() -> io::Result<Self> {
+    pub fn load(default_language: Language) -> io::Result<Self> {
         let Some(root) = platform::data_root() else {
             return Err(io::ErrorKind::NotFound.into());
         };
-        let mut settings = Self::load_from(&root)?;
+        let mut settings = Self::load_from_with(&root, default_language)?;
         settings.apply_startup(platform::startup::current());
         Ok(settings)
     }
@@ -242,7 +272,12 @@ impl Settings {
         };
     }
 
+    #[cfg(test)]
     pub(crate) fn load_from(root: &Path) -> io::Result<Self> {
+        Self::load_from_with(root, Language::Chinese)
+    }
+
+    pub(crate) fn load_from_with(root: &Path, default_language: Language) -> io::Result<Self> {
         match std::fs::read(root.join("config").join("window.json")) {
             Ok(bytes) => {
                 let mut s: Self = serde_json::from_slice(&bytes)?;
@@ -257,7 +292,10 @@ impl Settings {
                 s.size.1 = s.size.1.clamp(600.0, 16384.0);
                 Ok(s)
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self {
+                language: default_language,
+                ..Self::default()
+            }),
             Err(e) => Err(e),
         }
     }
@@ -601,5 +639,90 @@ mod tests {
         let after_form = Settings::load_from(root).unwrap();
         assert_eq!(after_form.mode, Mode::Dark);
         assert_eq!(after_form.font, FontChoice::Family("Consolas".into()));
+    }
+
+    #[test]
+    fn first_launch_language_follows_simplified_chinese_system_tag() {
+        for tag in [
+            "zh-CN",
+            "zh-Hans",
+            "zh-Hans-CN",
+            "zh-Hans-SG",
+            "zh-Hans-HK",
+            "zh-SG",
+            "zh-CHS",
+            "zh_cn",
+            "  zh-hans-cn  ",
+        ] {
+            assert_eq!(
+                Language::from_system_tag(tag),
+                Language::Chinese,
+                "tag: {tag}"
+            );
+        }
+        for tag in [
+            "zh-TW",
+            "zh-HK",
+            "zh-MO",
+            "zh-Hant",
+            "zh-Hant-TW",
+            "zh-Hant-HK",
+            "zh-Hant-CN",
+            "zh-CHT",
+            "zh",
+            "en-US",
+            "en-GB",
+            "ja-JP",
+            "ko-KR",
+            "",
+        ] {
+            assert_eq!(
+                Language::from_system_tag(tag),
+                Language::English,
+                "tag: {tag}"
+            );
+        }
+
+        // First launch (no window.json) adopts the detected system language.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let first_en = Settings::load_from_with(root, Language::English).unwrap();
+        assert_eq!(first_en.language, Language::English);
+        let first_zh = Settings::load_from_with(root, Language::Chinese).unwrap();
+        assert_eq!(first_zh.language, Language::Chinese);
+        assert_eq!(
+            first_en.window(crate::app::base_options()).locale,
+            cpui::Locale::for_language("en").unwrap()
+        );
+
+        // Changing only the theme on first launch preserves the detected first-launch language.
+        let mut saved = SavedSettings::new(&first_en);
+        saved.select(root, Choice::Theme(Mode::Dark)).unwrap();
+        let reloaded = Settings::load_from_with(root, Language::Chinese).unwrap();
+        assert_eq!(reloaded.mode, Mode::Dark);
+        assert_eq!(reloaded.language, Language::English);
+
+        // Explicit saved language overrides the system language on subsequent launches.
+        saved
+            .select(root, Choice::Language(Language::Chinese))
+            .unwrap();
+        assert_eq!(
+            Settings::load_from_with(root, Language::English)
+                .unwrap()
+                .language,
+            Language::Chinese
+        );
+
+        // Legacy config missing `language` keeps the Chinese fallback even on English Windows.
+        std::fs::write(root.join("config/window.json"), br#"{"mode":"Dark"}"#).unwrap();
+        assert_eq!(
+            Settings::load_from_with(root, Language::English)
+                .unwrap()
+                .language,
+            Language::Chinese
+        );
+
+        // Exercise the live Windows display-language query without panicking.
+        let _ = platform::system_language();
     }
 }

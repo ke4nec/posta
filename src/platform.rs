@@ -39,6 +39,35 @@ use url::Url;
 
 const ID: &str = "Posta.Desktop";
 
+/// Detects the active Windows display language for first-launch defaults:
+/// Simplified Chinese maps to Chinese, all other display languages map to English.
+pub fn system_language() -> crate::settings::Language {
+    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let mut count = 0u32;
+    let mut len = 0u32;
+    let ok = unsafe {
+        GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut count,
+            std::ptr::null_mut(),
+            &mut len,
+        )
+    };
+    if ok == 0 || len == 0 {
+        return crate::settings::Language::English;
+    }
+    let mut buf = vec![0u16; len as usize];
+    let ok = unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buf.as_mut_ptr(), &mut len)
+    };
+    if ok == 0 {
+        return crate::settings::Language::English;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let primary = String::from_utf16_lossy(&buf[..end]);
+    crate::settings::Language::from_system_tag(&primary)
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct VisualPreferences {
     pub reduce_motion: bool,

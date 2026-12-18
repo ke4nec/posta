@@ -162,11 +162,10 @@ impl Default for Posta {
 impl Posta {
     pub fn new(
         desktop: Desktop,
-        settings: std::io::Result<crate::settings::Settings>,
+        settings: crate::settings::Settings,
+        save_settings: bool,
         active_fonts: crate::fonts::ResolvedFonts,
     ) -> Self {
-        let available = settings.is_ok();
-        let settings = settings.unwrap_or_default();
         let mut preferences = crate::components::preferences::Preferences::default();
         preferences.font = crate::components::font_picker::FontPicker::new(active_fonts);
         let mut app = Self {
@@ -177,8 +176,8 @@ impl Posta {
             reader: Reader::new(&settings),
             saved: crate::settings::SavedSettings::new(&settings),
             settings,
-            message: (!available).then_some(crate::i18n::Notice::SettingsFailed),
-            save_settings: available,
+            message: (!save_settings).then_some(crate::i18n::Notice::SettingsFailed),
+            save_settings,
             preferences,
             ..Self::default()
         };

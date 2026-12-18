@@ -33,21 +33,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(mut desktop) = platform::Desktop::acquire()? else {
         return Ok(());
     };
-    let settings = settings::Settings::load();
-    i18n::init(settings.as_ref().map(|s| s.language).unwrap_or_default());
+    let default_language = platform::system_language();
+    let loaded = settings::Settings::load(default_language);
+    let save_settings = loaded.is_ok();
+    let settings = loaded.unwrap_or_else(|_| settings::Settings {
+        language: default_language,
+        ..settings::Settings::default()
+    });
+    i18n::init(settings.language);
     desktop.start_tray();
-    let active_fonts = fonts::resolve_current(
-        settings
-            .as_ref()
-            .map(|s| &s.font)
-            .unwrap_or(&settings::FontChoice::Recommended),
-    );
+    let active_fonts = fonts::resolve_current(&settings.font);
     let options = settings
-        .as_ref()
-        .cloned()
-        .unwrap_or_default()
         .window_with(app::base_options(), &active_fonts)
         .visible(!(desktop.has_tray() && std::env::args_os().any(|arg| arg == "--tray")));
-    cpui::run(options, app::Posta::new(desktop, settings, active_fonts))?;
+    cpui::run(
+        options,
+        app::Posta::new(desktop, settings, save_settings, active_fonts),
+    )?;
     Ok(())
 }
