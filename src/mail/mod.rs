@@ -131,13 +131,7 @@ fn parse_owned(raw: Arc<[u8]>) -> Result<Letter, &'static str> {
             images.insert(id.to_owned(), image);
             continue;
         }
-        let fallback = if matches!(part.body, PartType::Message(_)) {
-            zh::NESTED
-        } else {
-            zh::ATTACHMENT
-        };
-        let name = part.attachment_name().unwrap_or(fallback);
-        attachments.push(Attachment::new(name, part.contents()));
+        attachments.push(Attachment::from_part(part));
     }
     Ok(Letter {
         name: name.into(),

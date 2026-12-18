@@ -521,3 +521,118 @@ fn process_termination_keeps_last_committed_draft_and_isolates_final_delivery() 
     assert_eq!(wire.matches("RCPT TO:").count(), 1);
     assert!(wire.contains("RCPT TO:<b@example.com>"));
 }
+
+const FORWARD_PARTS: &[u8] = concat!(
+    "From: sender@example.org\r\nSubject: forward\r\nMIME-Version: 1.0\r\n",
+    "Content-Type: multipart/mixed; boundary=fwd\r\n\r\n",
+    "--fwd\r\nContent-Type: text/plain\r\n\r\nbody\r\n",
+    "--fwd\r\nContent-Type: application/octet-stream\r\n",
+    "Content-Disposition: attachment\r\n\r\nunnamed-bin\r\n",
+    "--fwd\r\nContent-Type: message/rfc822\r\n\r\nFrom: nested@example.org\r\nSubject: nested\r\n\r\nhi\r\n",
+    "--fwd\r\nContent-Type: application/octet-stream\r\n",
+    "Content-Disposition: attachment; filename=\"attachment\"\r\n\r\nliteral-bin\r\n",
+    "--fwd\r\nContent-Type: application/octet-stream\r\n",
+    "Content-Disposition: attachment; filename=\"attachment.eml\"\r\n\r\nliteral-eml\r\n",
+    "--fwd\r\nContent-Type: application/octet-stream\r\n",
+    "Content-Disposition: attachment; filename=\".eml\"\r\n\r\ndot-eml\r\n",
+    "--fwd--\r\n"
+)
+.as_bytes();
+
+#[test]
+fn reopened_forwarded_draft_preserves_unnamed_attachments_and_legacy_rows() {
+    let letter = crate::mail::parse(FORWARD_PARTS).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut db = Store::open(root.path()).unwrap();
+    let mut d = draft();
+    d.files = letter.attachments.clone();
+    db.save(&d, None).unwrap();
+
+    let reopened = db.draft(&d.id).unwrap();
+    assert_eq!(reopened.files.len(), 5);
+    let safe_names: Vec<_> = reopened.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(
+        safe_names,
+        [
+            "attachment",
+            "attachment.eml",
+            "attachment",
+            "attachment.eml",
+            "eml"
+        ]
+    );
+    let stored_names: Vec<_> = reopened.files.iter().map(Attachment::draft_name).collect();
+    assert_eq!(
+        stored_names,
+        ["", ".eml", "attachment", "attachment.eml", "eml"]
+    );
+    assert_eq!(
+        reopened.files[0].display_name(),
+        crate::i18n::label!("mail-attachment")
+    );
+    assert_eq!(
+        reopened.files[1].display_name(),
+        crate::i18n::label!("mail-attachment")
+    );
+    assert_eq!(reopened.files[2].display_name(), "attachment");
+    assert_eq!(reopened.files[3].display_name(), "attachment.eml");
+    assert_eq!(reopened.files[4].display_name(), "eml");
+
+    let (_, wire) = reopened.prepare().unwrap();
+    let sent = mail_parser::MessageParser::default().parse(&wire).unwrap();
+    let sent_names: Vec<_> = sent
+        .attachments()
+        .map(|part| mail_parser::MimeHeaders::attachment_name(part).unwrap_or_default())
+        .collect();
+    assert_eq!(
+        sent_names,
+        [
+            "attachment",
+            "attachment.eml",
+            "attachment",
+            "attachment.eml",
+            "eml"
+        ]
+    );
+
+    // Legacy draft rows stored literal "attachment" / "attachment.eml" and keep those values.
+    db.0.execute(
+        "UPDATE files SET name='attachment' WHERE letter=?1 AND ordinal=0",
+        [&d.id],
+    )
+    .unwrap();
+    db.0.execute(
+        "UPDATE files SET name='attachment.eml' WHERE letter=?1 AND ordinal=1",
+        [&d.id],
+    )
+    .unwrap();
+    let legacy = db.draft(&d.id).unwrap();
+    assert_eq!(legacy.files[0].display_name(), "attachment");
+    assert_eq!(legacy.files[1].display_name(), "attachment.eml");
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_reopened_forwarded_draft_localizes_only_unnamed_attachments() {
+    use crate::settings::Language;
+    crate::i18n::init(Language::Chinese);
+    let letter = crate::mail::parse(FORWARD_PARTS).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut db = Store::open(root.path()).unwrap();
+    let mut d = draft();
+    d.files = letter.attachments;
+    db.save(&d, None).unwrap();
+
+    crate::i18n::init(Language::English);
+    let reopened = db.draft(&d.id).unwrap();
+    assert_eq!(reopened.files[0].display_name(), "Attachment");
+    assert_eq!(reopened.files[1].display_name(), "Attachment");
+    assert_eq!(reopened.files[2].display_name(), "attachment");
+    assert_eq!(reopened.files[3].display_name(), "attachment.eml");
+
+    crate::i18n::init(Language::Chinese);
+    assert_eq!(reopened.files[0].display_name(), "附件");
+    assert_eq!(reopened.files[1].display_name(), "附件");
+    assert_eq!(reopened.files[2].display_name(), "attachment");
+    assert_eq!(reopened.files[3].display_name(), "attachment.eml");
+}

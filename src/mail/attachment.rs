@@ -1,4 +1,3 @@
-use crate::zh;
 use std::{
     fs::OpenOptions,
     io::{self, Write},
@@ -14,6 +13,7 @@ pub struct Attachment {
     pub name: String,
     pub data: Arc<[u8]>,
     pub disguised: bool,
+    unnamed: bool,
 }
 
 fn directional(c: char) -> bool {
@@ -45,7 +45,7 @@ pub fn safe_name(name: &str) -> String {
         .collect();
     let mut name = clean.trim_matches([' ', '.']).to_owned();
     if name.is_empty() {
-        return zh::ATTACHMENT.into();
+        return "attachment".into();
     }
     let first = name.split('.').next().unwrap().trim_end().to_uppercase();
     let numbered = first
@@ -76,9 +76,9 @@ fn split_name(name: &str) -> (&str, &str) {
 
 pub fn name_warning(name: &str) -> Option<&'static str> {
     if name.chars().any(directional) {
-        Some("文件名含方向控制字符，已移除")
+        Some(crate::i18n::label!("removed-text-direction-controls-from"))
     } else if !supported_document(name) {
-        Some(zh::RISK)
+        Some(crate::i18n::label!("risk"))
     } else {
         None
     }
@@ -108,8 +108,64 @@ impl Attachment {
     pub fn new(name: &str, data: impl Into<Arc<[u8]>>) -> Self {
         Self {
             name: safe_name(name),
+            unnamed: name.is_empty(),
             data: data.into(),
             disguised: name.chars().any(directional),
+        }
+    }
+
+    pub fn from_part(part: &mail_parser::MessagePart<'_>) -> Self {
+        use mail_parser::{MimeHeaders, PartType};
+
+        match part.attachment_name() {
+            None if matches!(part.body, PartType::Message(_)) => Self::unnamed_eml(part.contents()),
+            name => Self::new(name.unwrap_or_default(), part.contents()),
+        }
+    }
+
+    fn unnamed_eml(data: impl Into<Arc<[u8]>>) -> Self {
+        Self {
+            name: "attachment.eml".into(),
+            unnamed: true,
+            data: data.into(),
+            disguised: false,
+        }
+    }
+
+    /// `safe_name` trims leading dots and replaces empty input, so `""` and `".eml"`
+    /// preserve unnamed draft attachments without colliding with named or legacy rows.
+    pub fn draft_name(&self) -> &str {
+        if !self.unnamed {
+            &self.name
+        } else if self.name == "attachment.eml" {
+            ".eml"
+        } else {
+            ""
+        }
+    }
+
+    pub fn from_draft(name: &str, data: impl Into<Arc<[u8]>>) -> Self {
+        if name == ".eml" {
+            Self::unnamed_eml(data)
+        } else {
+            Self::new(name, data)
+        }
+    }
+
+    pub fn eml(subject: &str, raw: Arc<[u8]>) -> Self {
+        let mut file = Self::new(&format!("{subject}.eml"), raw);
+        // An empty or all-dot subject leaves only the extension after name cleanup.
+        if !file.name.ends_with(".eml") {
+            file.name = "message.eml".into();
+        }
+        file
+    }
+
+    pub fn display_name(&self) -> &str {
+        if self.unnamed {
+            crate::i18n::label!("mail-attachment")
+        } else {
+            &self.name
         }
     }
 

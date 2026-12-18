@@ -394,7 +394,7 @@ impl Store {
         for (i, file) in draft.files.iter().enumerate() {
             tx.execute(
                 "INSERT INTO files VALUES(?1,?2,?3,?4)",
-                params![draft.id, i as i64, file.name, file.data.as_ref()],
+                params![draft.id, i as i64, file.draft_name(), file.data.as_ref()],
             )?;
         }
         if let Some((recipients, _)) = prepared {
@@ -421,7 +421,7 @@ impl Store {
             .prepare("SELECT name,data FROM files WHERE letter=?1 ORDER BY ordinal")?;
         let files = q
             .query_map([id], |r| {
-                Ok(Attachment::new(
+                Ok(Attachment::from_draft(
                     &r.get::<_, String>(0)?,
                     r.get::<_, Vec<u8>>(1)?,
                 ))
