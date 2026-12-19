@@ -1,5 +1,7 @@
 use super::mail_actions::{MailAction, MailActions};
-use super::{Artwork, Banner, MailLayout, Palette, account, action, remote::RemoteImages, rule};
+use super::{
+    Artwork, Banner, FocusSource, MailLayout, Palette, account, action, remote::RemoteImages, rule,
+};
 use crate::mail::attachment::Attachment;
 use crate::mail::{
     Letter,
@@ -698,14 +700,13 @@ impl Reader {
                                             .tooltip(&mail.date);
                                     }
                                 });
-                                // Focus may arrive after the Enter event, when CPUI no
-                                // longer draws the keyboard ring on the button itself.
-                                ui.row()
-                                    .rounded_md()
-                                    .focus_within(|s| s.ring(2, theme.ring))
-                                    .children(|ui| {
-                                        let summary = ui
-                                            .button(recipient_summary(mail))
+                                let summary = super::keyboard_target(
+                                    ui,
+                                    cpui::Style::row().rounded(theme.radius),
+                                    std::mem::take(&mut self.focus_summary)
+                                        .then_some(FocusSource::Keyboard),
+                                    |ui| {
+                                        ui.button(recipient_summary(mail))
                                             .small()
                                             .ghost()
                                             .icon_end(if self.details {
@@ -714,14 +715,12 @@ impl Reader {
                                                 IconName::ChevronDown
                                             })
                                             .aria_label(crate::i18n::label!("details"))
-                                            .response();
-                                        if std::mem::take(&mut self.focus_summary) {
-                                            ui.focus(&summary);
-                                        }
-                                        if summary.clicked() {
-                                            self.details = !self.details;
-                                        }
-                                    });
+                                            .response()
+                                    },
+                                );
+                                if summary.clicked() {
+                                    self.details = !self.details;
+                                }
                                 if self.details {
                                     header_fields(ui, mail, sender_width);
                                 }

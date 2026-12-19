@@ -1,5 +1,5 @@
 use super::{
-    AddEntry, Posta,
+    AddEntry, FocusSource, Posta,
     inbox::{Filter, Folder},
 };
 use crate::components::{
@@ -1090,6 +1090,10 @@ impl Posta {
                         };
                     let record = inbox.records.get(h.sample);
                     let row_view = MailRow {
+                        request_focus: self
+                            .focus_row
+                            .take_if(|(target, _)| *target == row)
+                            .map(|(_, source)| source),
                         reminder: record.and_then(|r| r.reminder),
                         priority: record.map_or(0, |r| r.priority),
                         pending: record.is_some_and(|r| r.pending),
@@ -1149,10 +1153,6 @@ impl Posta {
                     }
                     if action == Some(RowAction::Star) {
                         toggle = Some(id);
-                    }
-                    if self.focus_row == Some(row) {
-                        ui.focus(&hit);
-                        self.focus_row = None;
                     }
                     if !ui.input().preedit.is_empty() {
                         return;
@@ -1222,7 +1222,7 @@ impl Posta {
                 });
             if let Some(row) = move_to {
                 select = Some(inbox.visible[row]);
-                self.focus_row = Some(row);
+                self.focus_row = Some((row, FocusSource::Keyboard));
                 ui.scroll_to_row(&list, row);
                 ui.request_repaint();
             }
@@ -1376,7 +1376,7 @@ impl Posta {
                     ui.request_repaint();
                 }
                 if narrow && ui.button(crate::i18n::label!("back")).clicked() {
-                    self.back_to_list();
+                    self.back_to_list(FocusSource::current(ui));
                 }
             });
             return;
@@ -1491,7 +1491,9 @@ impl Posta {
                     ui.request_repaint();
                 }
             }
-            Some(Command::Back) if narrow || self.local.is_some() => self.back_to_list(),
+            Some(Command::Back) if narrow || self.local.is_some() => {
+                self.back_to_list(FocusSource::current(ui))
+            }
             Some(Command::Back) => self.back(),
             Some(Command::DownloadComplete) => {
                 if let (Some(live), Some(key), Some(owner)) = (&mut self.live, inbox.key(), owner) {

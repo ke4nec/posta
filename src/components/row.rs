@@ -1,4 +1,4 @@
-use super::{Artwork, Palette, account, transition};
+use super::{Artwork, Palette, account};
 use cpui::{IconName, Key, Response, Sizing, Ui, accesskit::Role};
 
 pub struct MailRow<'a> {
@@ -12,6 +12,7 @@ pub struct MailRow<'a> {
     pub portrait: Option<usize>,
     pub attachment: bool,
     pub selected: bool,
+    pub request_focus: Option<super::FocusSource>,
     pub selecting: bool,
     pub unread: bool,
     pub starred: bool,
@@ -111,39 +112,53 @@ impl MailRow<'_> {
             .filter(|s| !s.is_empty())
             .map(|s| format!(" {s}"))
             .collect::<String>();
-        ui.stack().fill().mx(8).my(1).children(|ui| {
-            let hit = ui
-                .canvas(Sizing::Grow(1.0), Sizing::Grow(1.0))
-                .keys(&[Key::Up, Key::Down, Key::Enter, Key::Space])
-                .aria_role(Role::ListBoxOption)
-                .aria_label(format_args!(
-                    "{} {} {}{status}",
-                    self.name, self.label, self.subject
-                ))
-                .paint(|_| {});
+        // CPUI draws the canvas ring inside the row at the scroll edge. Keep
+        // the fill behind the canvas so it cannot cover the keyboard focus.
+        let background = if self.selected {
+            palette.tint
+        } else {
+            theme.background
+        };
+        let stack = ui
+            .stack()
+            .fill()
+            .mx(8)
+            .my(1)
+            .rounded(9)
+            .bg(background)
+            .when(!self.selected, |row| row.hover(|s| s.bg(theme.secondary)));
+        stack.children(|ui| {
+            let hit = super::keyboard_target(
+                ui,
+                cpui::Style::row().fill().rounded(9),
+                self.request_focus,
+                |ui| {
+                    ui.canvas(Sizing::Grow(1.0), Sizing::Grow(1.0))
+                        .rounded(9)
+                        .keys(&[Key::Up, Key::Down, Key::Enter, Key::Space])
+                        .aria_role(Role::ListBoxOption)
+                        .aria_label(format_args!(
+                            "{} {} {}{status}",
+                            self.name, self.label, self.subject
+                        ))
+                        .paint(|_| {})
+                },
+            );
             if !tags.is_empty() && hit.focused() {
                 ui.tooltip(&hit, &tags);
             }
             // Moving onto the star or checkbox transfers CPUI's pointer target to the child.
             let hovered = ui.pointer().is_some_and(|(x, y)| hit.rect().contains(x, y));
             let mut action = None;
-            let over = ui.animate_with("hover", if hovered { 1.0 } else { 0.0 }, transition());
-            let bg = if self.selected {
-                palette.tint
-            } else {
-                theme.background.mix(theme.secondary, over)
-            };
             ui.row()
                 .fill()
                 .rounded(9)
-                .bg(bg)
                 .px(10)
                 .gap(8)
                 .items_start()
-                .when(
-                    hit.focus_ring() > 0.0 || (self.selected && palette.tint == theme.background),
-                    |r| r.border(2, palette.accent),
-                )
+                .when(self.selected && palette.tint == theme.background, |r| {
+                    r.border(2, palette.accent)
+                })
                 .children(|ui| {
                     ui.column().w(1).children(|ui| {
                         if self.unread {

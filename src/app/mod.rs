@@ -16,7 +16,7 @@ use std::{
 
 use crate::{
     components::{
-        Artwork, Palette,
+        Artwork, FocusSource, Palette,
         editor::{Editor, SenderChoice, SenderPicker},
         reader::{FindOrigin, Reader},
     },
@@ -116,7 +116,7 @@ pub struct Posta {
     focus_search: bool,
     search_editing: bool,
     jump: Option<usize>,
-    focus_row: Option<usize>,
+    focus_row: Option<(usize, FocusSource)>,
     top: (usize, f32),
     restore_list: bool,
     dismiss_mail_panels: bool,
@@ -264,21 +264,22 @@ impl Posta {
         });
     }
 
-    fn focus_selected_row(&mut self) {
+    fn focus_selected_row(&mut self, source: FocusSource) {
         if let Some(inbox) = &self.inbox {
             self.focus_row = inbox
                 .selected
-                .and_then(|id| inbox.visible.iter().position(|&row| row == id));
+                .and_then(|id| inbox.visible.iter().position(|&row| row == id))
+                .map(|row| (row, source));
         }
     }
 
-    fn back_to_list(&mut self) {
+    fn back_to_list(&mut self, source: FocusSource) {
         let return_to_reader = self
             .local
             .as_ref()
             .is_some_and(|mail| mail.return_to_reader);
         if self.reading && !return_to_reader {
-            self.focus_selected_row();
+            self.focus_selected_row(source);
         }
         self.back();
         if return_to_reader {
@@ -540,7 +541,7 @@ impl Posta {
                     self.reader.find(FindOrigin::Toolbar);
                 }
                 if ui.take_key(Key::Escape) && !self.reader.dismiss() {
-                    self.back_to_list();
+                    self.back_to_list(FocusSource::Keyboard);
                 }
             }
             return;
@@ -608,18 +609,18 @@ impl Posta {
                     live.actions.panel_open = false;
                 } else {
                     live.actions.clear_selection();
-                    self.focus_selected_row();
+                    self.focus_selected_row(FocusSource::Keyboard);
                 }
                 ui.request_repaint();
             } else {
-                self.back_to_list();
+                self.back_to_list(FocusSource::Keyboard);
             }
         }
         if self.reader.restore_after_find(FindOrigin::Search) {
             self.focus_search = true;
         }
         if ui.window_size().0 >= 760. && self.reader.restore_after_find(FindOrigin::List) {
-            self.focus_selected_row();
+            self.focus_selected_row(FocusSource::Keyboard);
         }
         if ui.key_pressed(Key::F5) && self.inbox.is_some() {
             self.toggle_sync(ui);

@@ -582,6 +582,52 @@ fn crowded_draft_keeps_body_and_footer_accessible() {
     assert_eq!(saved.content.bcc, group);
 }
 
+fn assert_default_focus(h: &Harness<Posta>, scale: usize) {
+    let rect = h.focused().unwrap().rect();
+    let frame = h.snapshot();
+    let x = ((rect.x + rect.w / 2.) * scale as f32) as usize;
+    let top = (rect.y * scale as f32).round() as usize;
+    let pixel = |y: usize| frame.pixels[y * frame.width as usize + x] & 0xffffff;
+    // CPUI moves the ring inside a control at the edge of a scroll area.
+    let theme = h.ctx.theme();
+    let base = if theme.is_dark() {
+        cpui::Theme::dark()
+    } else {
+        cpui::Theme::light()
+    };
+    let (width, ring) = cpui::Style::default().focus_ring(&base, 1.).ring.unwrap();
+    assert_eq!(theme.ring, base.ring);
+    // Allow for rounding during alpha compositing in the renderer.
+    let matches = |color: u32, bg: u32| {
+        let channels = [ring.r, ring.g, ring.b];
+        channels.into_iter().zip([16, 8, 0]).all(|(value, shift)| {
+            let component = |rgb: u32| ((rgb >> shift) & 255u32) as f32;
+            let expected = component(bg) * (1. - ring.a) + value * 255. * ring.a;
+            (component(color) - expected).abs() <= 1.5
+        })
+    };
+    let width = width as usize * scale;
+    let outside = (top - width..top).all(|y| matches(pixel(y), pixel(top - width - 1)));
+    let inside = (top..top + width).all(|y| matches(pixel(y), pixel(top + width)));
+    assert!(inside ^ outside, "expected one CPUI focus ring at {rect:?}");
+}
+
+fn assert_pointer_row_focus(h: &Harness<Posta>) {
+    let focused = h.focused().expect("restored list focus");
+    assert_eq!(focused.node.role(), Role::ListBoxOption);
+    let row = focused.rect();
+    let frame = h.snapshot();
+    let x = (row.x + row.w / 2.) as usize;
+    let top = row.y as usize;
+    let pixel = |y: usize| frame.pixels[y * frame.width as usize + x];
+    assert_eq!(pixel(top - 2), pixel(top - 5), "pointer return drew a ring");
+    assert_eq!(
+        pixel(top + 1),
+        pixel(top + 4),
+        "pointer return drew an inset ring"
+    );
+}
+
 #[test]
 fn enter_focuses_the_reader_and_escape_returns_to_the_selected_row() {
     for width in [1280, 900, 480] {
@@ -591,6 +637,7 @@ fn enter_focuses_the_reader_and_escape_returns_to_the_selected_row() {
         h.type_text("骑行");
         h.settle();
         tab_to(&mut h, Role::ListBoxOption, "骑行路线");
+        assert_default_focus(&h, 1);
         h.key(Key::Enter);
         h.settle();
         let focused = h.focused().expect("reader keyboard focus");
@@ -599,15 +646,9 @@ fn enter_focuses_the_reader_and_escape_returns_to_the_selected_row() {
             Some(zh::DETAILS),
             "reader focus at width {width}"
         );
+        assert_default_focus(&h, 1);
         if width == 480 {
             capture(&h, "reader-enter-focus");
-            let rect = focused.rect();
-            let frame = h.snapshot();
-            let x = (rect.x + rect.w / 2.) as usize;
-            let top = (rect.y as usize).saturating_sub(3);
-            let accent = (top..rect.y as usize + 3)
-                .any(|y| frame.pixels[y * frame.width as usize + x] & 0xffffff == 0x005fc5);
-            assert!(accent, "missing focus ring around {rect:?}");
         }
         h.key(Key::Enter);
         h.settle();
@@ -633,6 +674,14 @@ fn enter_focuses_the_reader_and_escape_returns_to_the_selected_row() {
         h.key(Key::Down);
         h.settle();
         assert_eq!(h.app.inbox.as_ref().unwrap().selected, Some(next));
+        assert_default_focus(&h, 1);
+        if width == 480 {
+            h.key(Key::Enter);
+            h.settle();
+            h.click(Role::Button, zh::BACK);
+            h.settle();
+            assert_pointer_row_focus(&h);
+        }
     }
 }
 
@@ -675,6 +724,7 @@ fn keyboard_search_pages_to_attachment_and_replies_above_quote() {
     });
     h.settle();
     assert_eq!(h.focused().unwrap().name(), Some(zh::DETAILS));
+    assert_default_focus(&h, 2);
 
     h.shortcut(Shortcut::command('f'));
     h.settle();

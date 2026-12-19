@@ -1,5 +1,5 @@
 use super::{
-    Inbox, Posta,
+    FocusSource, Inbox, Posta,
     inbox::{Filter, Folder},
 };
 use crate::components::mail_actions::MailAction;
@@ -388,7 +388,7 @@ impl Posta {
                 .position(|i| inbox.records[inbox.headers[*i].sample].key == key)
         {
             inbox.selected = Some(inbox.visible[i]);
-            self.focus_row = Some(i);
+            self.focus_row = Some((i, FocusSource::current(ui)));
             if !self.restore_list {
                 self.jump = Some(i);
                 self.reading = true;
@@ -415,7 +415,7 @@ impl Posta {
             if let Some(row) = inbox.unread_from(start) {
                 inbox.selected = Some(inbox.visible[row]);
                 self.jump = Some(row);
-                self.focus_row = Some(row);
+                self.focus_row = Some((row, FocusSource::current(ui)));
                 self.reader = Reader::new(&self.settings);
                 self.reading = true;
             } else if inbox.unread_from(0).is_some() {

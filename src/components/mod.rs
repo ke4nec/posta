@@ -134,7 +134,6 @@ impl Palette {
     }
 
     pub fn theme(dark: bool) -> Theme {
-        let p = Self::new(dark);
         let pair = |light, night| Color::hex(if dark { night } else { light });
         let base = if dark { Theme::dark() } else { Theme::light() };
         let button = pair(0x0068d6, 0x0c73db);
@@ -155,7 +154,6 @@ impl Palette {
             danger_hover: Color::hex(0xa62f3a),
             danger_active: Color::hex(0xa62f3a),
             danger_foreground: Color::hex(0xffffff),
-            ring: p.accent,
             font_size: 14.0,
             font_size_sm: 12.0,
             font_size_heading: 17.0,
@@ -172,6 +170,53 @@ impl Palette {
             ..base
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum FocusSource {
+    Keyboard,
+    Pointer,
+}
+
+impl FocusSource {
+    pub fn current(ui: &Ui<'_>) -> Self {
+        if ui.input().pressed || ui.input().released {
+            Self::Pointer
+        } else {
+            Self::Keyboard
+        }
+    }
+}
+
+// CPUI 0.3 derives focus visibility from the current frame's input. A virtual
+// row or the reader can first appear after the key that requested focus.
+pub(super) fn keyboard_target(
+    ui: &mut Ui<'_>,
+    style: cpui::Style,
+    request: Option<FocusSource>,
+    widget: impl FnOnce(&mut Ui<'_>) -> cpui::Response,
+) -> cpui::Response {
+    let theme = ui.theme();
+    let delayed = ui.local("delayed-focus", || false);
+    let response = ui
+        .container(style)
+        .when(delayed, |c| c.focus_within(|s| s.focus_ring(&theme, 1.0)))
+        .children(widget);
+    let input = ui.input();
+    let keep = if let Some(source) = request
+        && !response.focused()
+    {
+        let after_key =
+            source == FocusSource::Keyboard && input.keys.is_empty() && input.shortcuts.is_empty();
+        ui.focus(&response);
+        after_key
+    } else {
+        delayed && response.focused() && !input.pressed
+    };
+    if keep != delayed {
+        ui.local_mut("delayed-focus", || false, |value| *value = keep);
+    }
+    response
 }
 
 pub fn compose_button(ui: &mut Ui<'_>, palette: &Palette) -> bool {
