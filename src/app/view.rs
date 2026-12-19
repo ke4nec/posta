@@ -653,26 +653,15 @@ impl Posta {
                         }
                     }
                     let inbox = self.inbox.as_mut().unwrap();
-                    let theme = ui.theme();
                     ui.row()
                         .w(bar.search_width)
-                        .h(34)
-                        .rounded(10)
-                        .bg(theme.muted)
                         .items_center()
-                        .px(6)
-                        .hover(|s| s.bg(theme.muted.mix(theme.secondary, 0.28)))
-                        .focus_within(|s| {
-                            s.bg(theme.surface)
-                                .border(1, theme.ring)
-                                .ring(2, theme.surface.mix(theme.ring, 0.14))
-                        })
+                        .gap(MailLayout::GAP)
                         .children(|ui| {
                             let input = ui
                                 .text_input(&mut inbox.query)
                                 .placeholder(crate::i18n::label!("search"))
                                 .aria_label(crate::i18n::label!("search"))
-                                .unframed()
                                 .icon(I::Search)
                                 .clearable()
                                 .disabled(empty)

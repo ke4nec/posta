@@ -637,7 +637,6 @@ impl Editor {
                                     .placeholder(crate::i18n::label!("paste"))
                                     .multiline(1)
                                     .max_rows(3)
-                                    .unframed()
                                     .w_fill();
                             });
                             rule(ui);
@@ -650,7 +649,6 @@ impl Editor {
                                 .text_input(&mut self.subject)
                                 .aria_label(crate::i18n::label!("compose-subject"))
                                 .placeholder(crate::i18n::label!("compose-subject"))
-                                .unframed()
                                 .w_fill()
                                 .response()
                                 .focused();
@@ -659,7 +657,6 @@ impl Editor {
                         let edit = ui.column().fill().min_h(152).children(|ui| {
                             ui.textarea(&mut self.body)
                                 .aria_label(crate::i18n::label!("body"))
-                                .unframed()
                                 .h_fill()
                                 .w_fill()
                                 .response()
@@ -682,7 +679,6 @@ impl Editor {
                                 self.editing |= ui
                                     .text_input(&mut self.signature)
                                     .aria_label(crate::i18n::label!("signature"))
-                                    .unframed()
                                     .w_fill()
                                     .response()
                                     .focused();

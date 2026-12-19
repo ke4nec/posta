@@ -201,7 +201,6 @@ impl Recipients {
                             })
                             .multiline(1)
                             .max_rows(3)
-                            .unframed()
                             .w_fill();
                         for range in invalid {
                             field = field.highlight(range, danger.alpha(0.18));
