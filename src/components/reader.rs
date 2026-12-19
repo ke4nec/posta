@@ -20,6 +20,8 @@ pub enum FindOrigin {
 pub struct Reader {
     details: bool,
     pub focus_summary: bool,
+    pub more_open: bool,
+    pub no_accounts: bool,
     raw: bool,
     find_visible: bool,
     focus_find: bool,
@@ -388,6 +390,18 @@ impl Reader {
                     command = Some(Command::Back);
                 }
                 let mail_button = |ui: &mut Ui<'_>, label: &str, icon| {
+                    if self.no_accounts {
+                        let button = ui
+                            .button(label)
+                            .icon(icon)
+                            .ghost()
+                            .disabled(true)
+                            .tooltip(crate::i18n::label!("add-to-reply"));
+                        if compact {
+                            button.icon_only();
+                        }
+                        return false;
+                    }
                     if !compact {
                         return ui.button(label).ghost().icon(icon).clicked();
                     }
@@ -401,13 +415,15 @@ impl Reader {
                 if mail_button(ui, crate::i18n::label!("reply"), IconName::Undo) {
                     command = Some(Command::Reply);
                 }
-                if !reply_all_in_menu
-                    && ui
-                        .button(crate::i18n::label!("reply-all"))
-                        .ghost()
-                        .clicked()
-                {
-                    command = Some(Command::ReplyAll);
+                if !reply_all_in_menu {
+                    let reply_all = ui.button(crate::i18n::label!("reply-all")).ghost();
+                    if self.no_accounts {
+                        reply_all
+                            .disabled(true)
+                            .tooltip(crate::i18n::label!("add-to-reply"));
+                    } else if reply_all.clicked() {
+                        command = Some(Command::ReplyAll);
+                    }
                 }
                 if mail_button(ui, crate::i18n::label!("forward"), IconName::Redo) {
                     command = Some(Command::Forward);
@@ -443,75 +459,87 @@ impl Reader {
                 {
                     ui.focus(&more);
                 }
-                ui.dropdown_menu(&more).children(|ui| {
-                    if reply_all_in_menu && ui.menu_item(crate::i18n::label!("reply-all")).clicked()
-                    {
-                        command = Some(Command::ReplyAll);
-                    }
-                    if ui.menu_item(crate::i18n::label!("copy")).clicked() {
-                        if self.plain {
-                            ui.copy_text(&mail.plain);
-                        } else {
-                            ui.copy_text(mail.document.text(|p| p.visible(&self.expanded_quotes)));
+                self.more_open = ui
+                    .dropdown_menu(&more)
+                    .children(|ui| {
+                        if reply_all_in_menu {
+                            let reply_all = ui.menu_item(crate::i18n::label!("reply-all"));
+                            if self.no_accounts {
+                                reply_all
+                                    .disabled(true)
+                                    .tooltip(crate::i18n::label!("add-to-reply"));
+                            } else if reply_all.clicked() {
+                                command = Some(Command::ReplyAll);
+                            }
                         }
-                    }
-                    if ui
-                        .menu_item(if self.plain {
-                            crate::i18n::label!("rich")
-                        } else {
-                            crate::i18n::label!("source")
-                        })
-                        .clicked()
-                    {
-                        self.set_plain(!self.plain);
-                    }
-                    if ui.menu_item(crate::i18n::label!("find")).clicked() {
-                        self.find(FindOrigin::Toolbar);
-                    }
-                    if mail.missing.is_none() && ui.menu_item(crate::i18n::label!("raw")).clicked()
-                    {
-                        self.raw = !self.raw;
-                        self.find_visible = false;
-                    }
-                    if mail.missing.is_none()
-                        && ui.menu_item(crate::i18n::label!("export")).clicked()
-                    {
-                        command = Some(Command::Save(vec![Attachment::eml(
-                            &mail.subject,
-                            mail.raw.clone(),
-                        )]));
-                    }
-                    if let Some(actions) = actions {
-                        if !actions.record.junk
-                            && !actions.record.trash
-                            && ui.menu_item(crate::i18n::label!("mark-as-junk")).clicked()
+                        if ui.menu_item(crate::i18n::label!("copy")).clicked() {
+                            if self.plain {
+                                ui.copy_text(&mail.plain);
+                            } else {
+                                ui.copy_text(
+                                    mail.document.text(|p| p.visible(&self.expanded_quotes)),
+                                );
+                            }
+                        }
+                        if ui
+                            .menu_item(if self.plain {
+                                crate::i18n::label!("rich")
+                            } else {
+                                crate::i18n::label!("source")
+                            })
+                            .clicked()
                         {
-                            command = Some(Command::Mail(MailAction::Junk));
+                            self.set_plain(!self.plain);
                         }
-                        if !actions.record.trash
-                            && ui
-                                .menu_item(crate::i18n::label!("delete-permanently"))
-                                .danger()
-                                .clicked()
+                        if ui.menu_item(crate::i18n::label!("find")).clicked() {
+                            self.find(FindOrigin::Toolbar);
+                        }
+                        if mail.missing.is_none()
+                            && ui.menu_item(crate::i18n::label!("raw")).clicked()
                         {
-                            command = Some(Command::Mail(MailAction::Delete));
+                            self.raw = !self.raw;
+                            self.find_visible = false;
                         }
-                    }
-                    if ui
-                        .menu_item(crate::i18n::label!("zoom-in"))
-                        .disabled(self.zoom >= 6)
-                        .clicked()
-                    {
-                        self.zoom += 1;
-                    }
-                    if ui
-                        .menu_item(crate::i18n::label!("zoom-out"))
-                        .disabled(self.zoom <= -2)
-                        .clicked()
-                    {
-                        self.zoom -= 1;
-                    }
-                });
+                        if mail.missing.is_none()
+                            && ui.menu_item(crate::i18n::label!("export")).clicked()
+                        {
+                            command = Some(Command::Save(vec![Attachment::eml(
+                                &mail.subject,
+                                mail.raw.clone(),
+                            )]));
+                        }
+                        if let Some(actions) = actions {
+                            if !actions.record.junk
+                                && !actions.record.trash
+                                && ui.menu_item(crate::i18n::label!("mark-as-junk")).clicked()
+                            {
+                                command = Some(Command::Mail(MailAction::Junk));
+                            }
+                            if !actions.record.trash
+                                && ui
+                                    .menu_item(crate::i18n::label!("delete-permanently"))
+                                    .danger()
+                                    .clicked()
+                            {
+                                command = Some(Command::Mail(MailAction::Delete));
+                            }
+                        }
+                        if ui
+                            .menu_item(crate::i18n::label!("zoom-in"))
+                            .disabled(self.zoom >= 6)
+                            .clicked()
+                        {
+                            self.zoom += 1;
+                        }
+                        if ui
+                            .menu_item(crate::i18n::label!("zoom-out"))
+                            .disabled(self.zoom <= -2)
+                            .clicked()
+                        {
+                            self.zoom -= 1;
+                        }
+                    })
+                    .is_some();
             });
         rule(ui);
         let content = if self.plain {

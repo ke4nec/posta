@@ -1090,6 +1090,7 @@ impl Posta {
     }
 
     fn read(&mut self, ui: &mut Ui<'_>, narrow: bool) {
+        self.reader.no_accounts = self.no_accounts();
         let inbox = self.inbox.as_ref().unwrap();
         if self.loading.is_some() {
             ui.column().fill().center().children(|ui| {
@@ -1247,6 +1248,8 @@ impl Posta {
         }
         if self.mail_shortcuts_enabled(ui) {
             Reader::page(ui, &area);
+        }
+        if !self.reader.no_accounts && self.mail_shortcuts_enabled(ui) {
             if ui.shortcut_pressed(cpui::Shortcut::command('r').shift()) {
                 command = Some(Command::ReplyAll);
             } else if ui.shortcut_pressed(cpui::Shortcut::command('r')) {

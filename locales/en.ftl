@@ -427,6 +427,7 @@ notification-content = Preview sender and subject in notifications
 server-saves-sent-copies-automatically = Server saves sent copies automatically
 sent-folder = Sent folder
 welcome-hint = Enter your email username, then choose or type a domain.
+add-to-reply = Add a mailbox to reply or forward
 invalid-username = Enter a valid email username
 invalid-domain = Enter a valid email domain
 accounts-unavailable = Could not load accounts

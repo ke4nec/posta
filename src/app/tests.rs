@@ -6137,3 +6137,86 @@ fn ac31_failed_startup_retries_the_same_profile_without_completing_setup() {
     assert!(h.app.live.as_ref().unwrap().wizard.is_some());
     assert!(!store.onboarding_complete().unwrap());
 }
+
+#[test]
+fn ac31_local_eml_keeps_wizard_input_and_disables_sending() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(480);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.settle();
+    type_welcome_email(&mut h, "Reader", "icloud.com");
+    h.app.load("assets/mail/ride.eml".into());
+    acceptance::wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    capture(&h, "ac31-local");
+    for label in ["回复", "转发"] {
+        assert!(h.get(Role::Button, label).node.is_disabled());
+    }
+    for key in ['n', 'r', 'l', 'k'] {
+        h.shortcut(Shortcut::command(key));
+        h.settle();
+        assert!(h.app.editor.is_none() && h.app.local.is_some());
+    }
+    h.click(Role::Button, "更多");
+    h.settle();
+    assert!(h.get(Role::MenuItem, "全部回复").node.is_disabled());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.local.is_some() && h.find(Role::MenuItem, "全部回复").is_none());
+    h.shortcut(Shortcut::command('f'));
+    h.settle();
+    assert!(h.find(Role::TextInput, zh::FIND).is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.local.is_some());
+    assert!(h.find(Role::TextInput, zh::FIND).is_none());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.local.is_none());
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_USERNAME).node.value(),
+        Some("Reader")
+    );
+    assert!(
+        !h.app
+            .live
+            .as_ref()
+            .unwrap()
+            .store
+            .onboarding_complete()
+            .unwrap()
+    );
+    h.app.load(dir.path().join("missing.eml"));
+    acceptance::wait_until(&mut h, |app| app.loading.is_none());
+    h.settle();
+    assert!(h.find(Role::Label, zh::READ_FAILED).is_some());
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_DOMAIN).node.value(),
+        Some("icloud.com")
+    );
+}
+
+#[test]
+fn ac31_retrying_startup_keeps_an_open_eml_above_the_first_run_wizard() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    store
+        .0
+        .execute("INSERT INTO profiles VALUES('broken','{}')", [])
+        .unwrap();
+    let mut h = window(480);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.app.load("assets/mail/ride.eml".into());
+    acceptance::wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    assert!(h.find(Role::Label, "无法读取账户").is_some());
+
+    store.0.execute("DELETE FROM profiles", []).unwrap();
+    h.click(Role::Button, "重试");
+    h.settle();
+    assert!(h.find(Role::Label, "周六的骑行路线").is_some());
+    assert!(h.get(Role::Button, "回复").node.is_disabled());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!store.onboarding_complete().unwrap());
+}

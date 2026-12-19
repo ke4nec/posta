@@ -454,6 +454,17 @@ impl Posta {
         if self.sender_picker.is_some() || !ui.input().preedit.is_empty() {
             return;
         }
+        if self.no_accounts() {
+            if self.local.is_some() && !ui.is_dialog_open("nav") && !self.reader.more_open {
+                if ui.shortcut_pressed(Shortcut::command('f')) {
+                    self.reader.find(FindOrigin::Toolbar);
+                }
+                if ui.take_key(Key::Escape) && !self.reader.dismiss() {
+                    self.back_to_list();
+                }
+            }
+            return;
+        }
         if self.mail_shortcuts_enabled(ui) {
             if ui.shortcut_pressed(Shortcut::command('n')) {
                 self.compose(Editor::default());
