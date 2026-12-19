@@ -379,6 +379,7 @@ pub struct Preferences {
     pub quick: super::quick::QuickSettings,
     pub font: FontPicker,
     pub open: bool,
+    pub focus_add: bool,
     suspended: bool,
     page: Page,
     pub sort: i32,
@@ -578,6 +579,14 @@ impl Preferences {
             group(ui, |ui| self.default_sender(ui, accounts, db));
         }
         section(ui, crate::i18n::label!("mailboxes"));
+        if accounts.is_empty() {
+            group(ui, |ui| {
+                ui.text(crate::i18n::label!("empty-mailbox"))
+                    .font_semibold();
+                ui.text(crate::i18n::label!("empty-accounts-help")).muted();
+            });
+            return None;
+        }
         let palette = super::Palette::for_theme(ui.theme());
         let mut action = None;
         group(ui, |ui| {
@@ -698,7 +707,9 @@ impl Preferences {
             self.space.breakdown(ui, accounts);
             return self.space.actions(ui, accounts, self.busy.is_some());
         }
-        self.select_account(ui, accounts, db);
+        if !accounts.is_empty() {
+            self.select_account(ui, accounts, db);
+        }
         if let Some(account) = accounts.iter().find(|a| a.id == self.selected) {
             section(ui, crate::i18n::label!("network-proxy"));
             group(ui, |ui| {
@@ -724,10 +735,12 @@ impl Preferences {
             ui.text(crate::i18n::label!("low-space")).text_sm();
         }
         group(ui, |ui| {
-            action = self
-                .space
-                .summary(ui, root, &self.selected, self.busy.is_some());
-            rule(ui);
+            if !accounts.is_empty() {
+                action = self
+                    .space
+                    .summary(ui, root, &self.selected, self.busy.is_some());
+                rule(ui);
+            }
             self.diagnostic.row(ui, self.busy.is_some(), false);
             rule(ui);
             ui.row().w_fill().items_center().gap(12).children(|ui| {
@@ -869,12 +882,15 @@ impl Preferences {
                             };
                             ui.text(title).text_size(22.).font_semibold().w_fill();
                             if self.page == Page::Accounts {
-                                if ui
+                                let add = ui
                                     .button(crate::i18n::label!("add-account"))
                                     .icon(I::Plus)
                                     .primary()
-                                    .clicked()
-                                {
+                                    .response();
+                                if std::mem::take(&mut self.focus_add) {
+                                    ui.focus(&add);
+                                }
+                                if add.clicked() {
                                     action = Some(PreferencesAction::Configure(None));
                                 }
                             } else if ui
@@ -916,6 +932,9 @@ impl Preferences {
                                         action = Some(PreferencesAction::Sort(sort));
                                     }
                                 });
+                                if accounts.is_empty() {
+                                    return;
+                                }
                                 rule(ui);
                                 if ui
                                     .button(crate::i18n::label!("manage-tags"))
@@ -936,11 +955,12 @@ impl Preferences {
                                     .text_sm();
                                 rule(ui);
                                 ui.switch(&mut settings.to_tray, crate::i18n::label!("to-tray"));
-                                if ui
-                                    .button(crate::i18n::label!("go-reminders"))
-                                    .icon(I::Clock)
-                                    .ghost()
-                                    .clicked()
+                                if !accounts.is_empty()
+                                    && ui
+                                        .button(crate::i18n::label!("go-reminders"))
+                                        .icon(I::Clock)
+                                        .ghost()
+                                        .clicked()
                                 {
                                     action = Some(PreferencesAction::Reminders);
                                 }
@@ -950,17 +970,21 @@ impl Preferences {
                                 group(ui, |ui| {
                                     ui.text(crate::i18n::label!("draft-autosave-help"));
                                 });
-                                section(ui, crate::i18n::label!("undo-send-settings"));
-                                group(ui, |ui| {
-                                    self.select_account(ui, accounts, db);
-                                    if let Some(account) =
-                                        accounts.iter().find(|a| a.id == self.selected)
-                                    {
-                                        self.buffer
-                                            .get_or_insert_with(|| SendBuffer::new(account.undo))
-                                            .show(ui);
-                                    }
-                                });
+                                if !accounts.is_empty() {
+                                    section(ui, crate::i18n::label!("undo-send-settings"));
+                                    group(ui, |ui| {
+                                        self.select_account(ui, accounts, db);
+                                        if let Some(account) =
+                                            accounts.iter().find(|a| a.id == self.selected)
+                                        {
+                                            self.buffer
+                                                .get_or_insert_with(|| {
+                                                    SendBuffer::new(account.undo)
+                                                })
+                                                .show(ui);
+                                        }
+                                    });
+                                }
                             }
                             Page::Notifications => {
                                 self.notifications(ui, settings, accounts, db, desktop)

@@ -79,7 +79,17 @@ impl LocalMail {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum AddEntry {
+    Inbox,
+    Sidebar,
+    Drawer,
+    Settings,
+}
+
 pub struct Posta {
+    add_entry: Option<AddEntry>,
+    focus_nav: bool,
     desktop: Option<Desktop>,
     live: Option<live::Live>,
     startup_failure: Option<(Option<PathBuf>, crate::outbox::Error)>,
@@ -123,6 +133,8 @@ pub struct Posta {
 impl Default for Posta {
     fn default() -> Self {
         Self {
+            add_entry: None,
+            focus_nav: false,
             desktop: None,
             live: None,
             startup_failure: None,
@@ -563,6 +575,7 @@ impl App for Posta {
                     Activation::Open(path) => self.load(path),
                     Activation::Inbox => self.activate_inbox(None),
                     Activation::Account(id) => self.activate_inbox(Some(&id)),
+                    Activation::Sync | Activation::Pause(_) if self.no_accounts() => {}
                     Activation::Sync => {
                         if let Some(l) = &mut self.live {
                             l.refresh();

@@ -46,6 +46,7 @@ pub(super) struct Live {
     pub(super) arrivals: std::collections::HashSet<i64>,
     pub accounts: Vec<Account>,
     pub wizard: Option<Wizard>,
+    pub skip_failed: bool,
     pub workers: HashMap<String, Worker>,
     pub queue: Option<Queue>,
     pub request: Option<(i64, crate::components::mail_actions::MailAction)>,
@@ -71,19 +72,26 @@ impl Live {
             .iter()
             .map(|a| (a.id.clone(), Worker::new(a)))
             .collect();
-        let wizard = accounts.is_empty().then(|| Wizard::new(None));
+        let wizard = if accounts.is_empty() && !store.onboarding_complete()? {
+            Some(Wizard::first_run())
+        } else {
+            None
+        };
         let entries = store.entries()?;
-        let (tx, rx) = mpsc::channel();
-        let dir = root.clone();
-        thread::spawn(move || {
-            let _ = tx.send(Store::open(&dir).and_then(|db| {
-                let before = db.0.total_changes();
-                db.reindex(None)?;
-                Ok(db.0.total_changes() != before)
-            }));
+        let indexing = (!accounts.is_empty()).then(|| {
+            let (tx, rx) = mpsc::channel();
+            let dir = root.clone();
+            thread::spawn(move || {
+                let _ = tx.send(Store::open(&dir).and_then(|db| {
+                    let before = db.0.total_changes();
+                    db.reindex(None)?;
+                    Ok(db.0.total_changes() != before)
+                }));
+            });
+            rx
         });
         Ok(Self {
-            indexing: Some(rx),
+            indexing,
             background: None,
             sync_changed: false,
             arrivals: Default::default(),
@@ -91,6 +99,7 @@ impl Live {
             root,
             accounts,
             wizard,
+            skip_failed: false,
             workers,
             queue: None,
             request: None,
@@ -564,7 +573,27 @@ impl Posta {
                 &mut self.preferences.quick,
                 &self.settings,
             ) {
-                Some(Outcome::Close) => live.wizard = None,
+                Some(Outcome::Skip) => {
+                    self.add_entry = Some(super::AddEntry::Inbox);
+                    live.skip_failed = crate::storage::complete_onboarding(&live.store.0).is_err();
+                    live.wizard = None;
+                    ui.request_repaint();
+                }
+                Some(Outcome::Close) => {
+                    if self.add_entry == Some(super::AddEntry::Settings)
+                        && !live.accounts.is_empty()
+                    {
+                        self.preferences.open = true;
+                        self.preferences.focus_add = true;
+                        self.add_entry = None;
+                    } else if live.accounts.is_empty()
+                        && self.add_entry != Some(super::AddEntry::Sidebar)
+                    {
+                        self.add_entry = Some(super::AddEntry::Inbox);
+                    }
+                    live.wizard = None;
+                    ui.request_repaint();
+                }
                 Some(Outcome::Ready(id, passwords)) => match Account::load(&live.store) {
                     Ok(accounts) => {
                         live.discard_snapshot();
@@ -574,6 +603,8 @@ impl Posta {
                             worker.passwords = Some(passwords);
                             worker.refresh();
                             live.workers.insert(id, worker);
+                            live.skip_failed = false;
+                            self.add_entry = None;
                         }
                         live.wizard = None;
                         live.next_check = 0;
@@ -581,12 +612,17 @@ impl Posta {
                         if let Ok(index) = live.inbox() {
                             self.inbox = Some(index);
                         }
+                        self.last_tick = 0;
+                        ui.request_repaint();
                     }
                     Err(e) => self.message = Some(crate::i18n::Notice::Error(e)),
                 },
                 None => {}
             }
             return true;
+        }
+        if live.accounts.is_empty() {
+            return false;
         }
         ui.request_repaint_after(Duration::from_millis(450));
         self.poll_inbox(ui.waker());

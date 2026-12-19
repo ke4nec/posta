@@ -1,5 +1,5 @@
 use super::{
-    Posta,
+    AddEntry, Posta,
     inbox::{Filter, Folder},
 };
 use crate::components::{
@@ -63,10 +63,19 @@ impl Posta {
         } else {
             self.work(ui, &bar);
         }
+        let drawer_open = ui.is_dialog_open("nav");
         ui.sheet("nav")
             .side(Side::Left)
             .size(250)
             .children(|ui| self.navigation(ui, true));
+        if drawer_open
+            && !ui.is_dialog_open("nav")
+            && !self.preferences.open
+            && self.live.as_ref().is_none_or(|l| l.wizard.is_none())
+        {
+            self.focus_nav = true;
+            ui.request_repaint();
+        }
     }
 
     fn navigation(&mut self, ui: &mut Ui<'_>, drawer: bool) {
@@ -96,6 +105,10 @@ impl Posta {
                         self.collapsed = true;
                     }
                 });
+            if self.no_accounts() {
+                self.empty_navigation(ui, drawer);
+                return;
+            }
             ui.column().w_fill().px(14).pt(6).pb(12).children(|ui| {
                 if crate::components::compose_button(ui, &palette) {
                     ui.close_dialog("nav");
@@ -344,19 +357,28 @@ impl Posta {
                             self.local = None;
                             ui.close_dialog("nav");
                         }
-                        if ui
+                        let add = ui
                             .button(crate::i18n::label!("add-account"))
                             .ghost()
                             .w_fill()
-                            .clicked()
-                        {
+                            .response();
+                        if self.add_entry == Some(AddEntry::Sidebar) {
+                            ui.focus(&add);
+                            self.add_entry = None;
+                        }
+                        if add.clicked() {
                             if let Some(editor) = &mut self.editor
                                 && !editor.save(&mut live.store)
                             {
                                 return;
                             }
-                            self.local = None;
+                            self.add_entry = Some(if drawer {
+                                AddEntry::Drawer
+                            } else {
+                                AddEntry::Sidebar
+                            });
                             live.wizard = Some(Wizard::new(None));
+                            ui.request_repaint();
                             ui.close_dialog("nav");
                         }
                     } else {
@@ -435,9 +457,147 @@ impl Posta {
         });
     }
 
+    fn empty_navigation(&mut self, ui: &mut Ui<'_>, drawer: bool) {
+        ui.column().w_fill().px(14).pt(6).pb(12).children(|ui| {
+            ui.button(crate::i18n::label!("compose-new"))
+                .primary()
+                .icon(I::Edit)
+                .w_fill()
+                .disabled(true)
+                .tooltip(crate::i18n::label!("add-to-compose"))
+                .aria_description(crate::i18n::label!("add-to-compose"));
+        });
+        ui.column().fill().px(10).gap(2).children(|ui| {
+            if ui
+                .button(crate::i18n::label!("inbox"))
+                .icon(I::Inbox)
+                .outline()
+                .w_fill()
+                .clicked()
+            {
+                self.back();
+                ui.close_dialog("nav");
+            }
+            let add = ui
+                .button(crate::i18n::label!("add-account"))
+                .icon(I::Plus)
+                .ghost()
+                .w_fill()
+                .response();
+            if self.add_entry == Some(AddEntry::Sidebar) {
+                ui.focus(&add);
+                self.add_entry = None;
+            }
+            if add.clicked() {
+                self.add_entry = Some(if drawer {
+                    AddEntry::Drawer
+                } else {
+                    AddEntry::Sidebar
+                });
+                self.local = None;
+                self.loading = None;
+                self.live
+                    .as_mut()
+                    .unwrap()
+                    .wizard
+                    .get_or_insert_with(|| Wizard::new(None));
+                ui.close_dialog("nav");
+                ui.request_repaint();
+            }
+        });
+        rule(ui);
+        ui.row()
+            .w_fill()
+            .h(42)
+            .items_center()
+            .px(10)
+            .children(|ui| {
+                if ui.button(crate::i18n::label!("settings")).ghost().clicked() {
+                    self.preferences
+                        .enter(self.inbox.as_ref().unwrap().library.criteria.sort);
+                    self.local = None;
+                    ui.close_dialog("nav");
+                    ui.request_repaint();
+                }
+            });
+    }
+
+    fn empty_inbox(&mut self, ui: &mut Ui<'_>) {
+        ui.row()
+            .w_fill()
+            .h(54)
+            .px(22)
+            .items_center()
+            .children(|ui| {
+                ui.text(crate::i18n::label!("inbox"))
+                    .text_size(19)
+                    .font_semibold();
+            });
+        rule(ui);
+        let live = self.live.as_mut().unwrap();
+        if live.skip_failed {
+            ui.row()
+                .w_fill()
+                .px(20)
+                .py(10)
+                .items_center()
+                .children(|ui| {
+                    let warning = Palette::for_theme(ui.theme()).warning;
+                    ui.text(crate::i18n::label!("skip-not-saved"))
+                        .w_fill()
+                        .text_color(warning);
+                    if ui.button(crate::i18n::label!("retry")).link().clicked() {
+                        live.skip_failed =
+                            crate::storage::complete_onboarding(&live.store.0).is_err();
+                    }
+                });
+        }
+        ui.column()
+            .fill()
+            .px(24)
+            .pb(40)
+            .center()
+            .gap(12)
+            .children(|ui| {
+                crate::components::logo::draw(ui, 58.);
+                ui.text(crate::i18n::label!("empty-mailbox"))
+                    .text_size(19)
+                    .font_semibold();
+                ui.column().w(390).children(|ui| {
+                    ui.text(crate::i18n::label!("empty-mailbox-help"))
+                        .w_fill()
+                        .muted();
+                });
+                ui.row().gap(10).items_center().children(|ui| {
+                    let add = ui
+                        .button(crate::i18n::label!("add-account"))
+                        .icon(I::Plus)
+                        .primary()
+                        .response();
+                    if live.wizard.is_none() && self.add_entry.take().is_some() {
+                        ui.focus(&add);
+                    }
+                    if add.clicked() {
+                        self.add_entry = Some(AddEntry::Inbox);
+                        live.wizard = Some(Wizard::new(None));
+                        ui.request_repaint();
+                    }
+                    if ui
+                        .button(crate::i18n::label!("files"))
+                        .icon(I::FolderOpen)
+                        .outline()
+                        .clicked()
+                    {
+                        ui.show_file_dialog("eml", FileDialog::open_file().filter("EML", &["eml"]));
+                    }
+                });
+            });
+    }
+
     fn work(&mut self, ui: &mut Ui<'_>, bar: &MailLayout) {
         let width = ui.window_size().0;
         let narrow = width < MailLayout::TWO_PANE_WIDTH;
+        let empty = self.no_accounts();
         // CPUI initially measures children against the window. Constrain both
         // splits so wide mail content cannot expand their first layout.
         let available = if bar.sidebar {
@@ -455,14 +615,35 @@ impl Posta {
                 .drag_window()
                 .children(|ui| {
                     if !bar.sidebar {
-                        if action(ui, I::Menu, crate::i18n::label!("show-nav")) {
+                        let nav = ui
+                            .button(crate::i18n::label!("show-nav"))
+                            .ghost()
+                            .icon(I::Menu)
+                            .icon_only()
+                            .tooltip(crate::i18n::label!("show-nav"))
+                            .response();
+                        if std::mem::take(&mut self.focus_nav)
+                            || (!empty && self.add_entry.is_some())
+                        {
+                            ui.focus(&nav);
+                            self.add_entry = None;
+                        }
+                        if nav.clicked() {
                             if width >= MailLayout::SIDEBAR_WIDTH {
                                 self.collapsed = false;
                             } else {
                                 ui.open_dialog("nav");
                             }
                         }
-                        if action(ui, I::Edit, crate::i18n::label!("compose-new")) {
+                        if empty {
+                            ui.button(crate::i18n::label!("compose-new"))
+                                .ghost()
+                                .icon(I::Edit)
+                                .icon_only()
+                                .disabled(true)
+                                .tooltip(crate::i18n::label!("add-to-compose"))
+                                .aria_description(crate::i18n::label!("add-to-compose"));
+                        } else if action(ui, I::Edit, crate::i18n::label!("compose-new")) {
                             self.compose(Editor::default());
                         }
                     }
@@ -489,8 +670,12 @@ impl Posta {
                                 .unframed()
                                 .icon(I::Search)
                                 .clearable()
+                                .disabled(empty)
                                 .w_fill()
                                 .response();
+                            if empty {
+                                ui.tooltip(&input, crate::i18n::label!("add-to-search"));
+                            }
                             self.search_editing = input.focused();
                             if self.focus_search {
                                 ui.focus(&input);
@@ -520,38 +705,53 @@ impl Posta {
                                 self.loading = None;
                                 self.reader = Reader::new(&self.settings);
                             }
-                            if width >= MailLayout::SIDEBAR_WIDTH && inbox.query.is_empty() {
+                            if !empty
+                                && width >= MailLayout::SIDEBAR_WIDTH
+                                && inbox.query.is_empty()
+                            {
                                 ui.text("Ctrl K").text_sm().muted();
                             }
-                            if self.live.is_some()
+                            if !empty
+                                && self.live.is_some()
                                 && action(ui, I::List, crate::i18n::label!("advanced-search"))
                             {
                                 inbox.library.advanced = true;
                             }
                         });
                     ui.spacer();
-                    if width > 820.0 {
-                        let status = self
-                            .live
-                            .as_ref()
-                            .map(|l| l.status())
-                            .unwrap_or(crate::i18n::label!("demo"));
-                        ui.text(status)
-                            .w_fill()
-                            .truncate()
-                            .text_sm()
-                            .muted()
-                            .tooltip(status);
-                    }
-                    let (icon, label) = if self.live.is_some() {
-                        (I::Refresh, crate::i18n::label!("refresh"))
-                    } else if self.incoming.is_some() {
-                        (I::Pause, crate::i18n::label!("syncing"))
+                    if empty {
+                        if !narrow {
+                            ui.button(crate::i18n::label!("mailbox-sync"))
+                                .ghost()
+                                .icon(I::Refresh)
+                                .disabled(true)
+                                .tooltip(crate::i18n::label!("add-to-sync"))
+                                .aria_description(crate::i18n::label!("add-to-sync"));
+                        }
                     } else {
-                        (I::Refresh, crate::i18n::label!("sync"))
-                    };
-                    if action(ui, icon, label) {
-                        self.toggle_sync(ui);
+                        if width > 820.0 {
+                            let status = self
+                                .live
+                                .as_ref()
+                                .map(|l| l.status())
+                                .unwrap_or(crate::i18n::label!("demo"));
+                            ui.text(status)
+                                .w_fill()
+                                .truncate()
+                                .text_sm()
+                                .muted()
+                                .tooltip(status);
+                        }
+                        let (icon, label) = if self.live.is_some() {
+                            (I::Refresh, crate::i18n::label!("refresh"))
+                        } else if self.incoming.is_some() {
+                            (I::Pause, crate::i18n::label!("syncing"))
+                        } else {
+                            (I::Refresh, crate::i18n::label!("sync"))
+                        };
+                        if action(ui, icon, label) {
+                            self.toggle_sync(ui);
+                        }
                     }
                     self.preferences.quick.title_bar(ui, &self.settings);
                     window_controls(ui);
@@ -589,6 +789,14 @@ impl Posta {
                         self.message = None;
                     }
                 });
+            }
+            if empty {
+                if self.local.is_some() || self.loading.is_some() {
+                    self.read(ui, true);
+                } else {
+                    self.empty_inbox(ui);
+                }
+                return;
             }
             self.buffers(ui);
             self.library(ui);

@@ -104,8 +104,13 @@ impl Posta {
                 return;
             }
             Ok(Some(PreferencesAction::Configure(index))) => {
+                if index.is_none() {
+                    self.add_entry = Some(super::AddEntry::Settings);
+                }
                 self.preferences.open = false;
-                self.local = None;
+                if live.accounts.is_empty() || index.is_some() {
+                    self.local = None;
+                }
                 live.wizard = Some(crate::components::wizard::Wizard::new(
                     index.map(|i| &live.accounts[i]),
                 ));
@@ -207,9 +212,18 @@ impl Posta {
             live.inbox()
                 .unwrap_or_else(|_| super::Inbox::live(&live.accounts, vec![], vec![])),
         );
-        if live.accounts.is_empty() {
-            live.wizard = Some(crate::components::wizard::Wizard::new(None));
+        // An external EML can leave an account wizard suspended under Settings.
+        if live.accounts.is_empty()
+            || live
+                .wizard
+                .as_ref()
+                .is_some_and(|wizard| wizard.edits_account(&id))
+        {
+            live.wizard = None;
+            self.add_entry = live.accounts.is_empty().then_some(super::AddEntry::Inbox);
+            self.reading = false;
         }
+        self.last_tick = 0;
         live.refresh_entries();
         ui.request_repaint();
         if let Err(e) = live.store.clean_vault() {
@@ -314,6 +328,15 @@ impl Posta {
         let Some(live) = &mut self.live else {
             return Ok(());
         };
+        if live.accounts.is_empty() {
+            if let Some(desktop) = &mut self.desktop {
+                desktop.status(crate::components::tray::TrayStatus {
+                    contrast: self.visuals.contrast,
+                    ..Default::default()
+                });
+            }
+            return Ok(());
+        }
         if !self.timer {
             let wake = app.waker();
             std::thread::spawn(move || {

@@ -29,7 +29,10 @@ impl TrayStatus {
         TrayMenu::new()
             .item(TrayItem::new("summary", zh::tray_summary(self.unread)).disabled(true))
             .item(TrayItem::new("open", crate::i18n::label!("open")))
-            .item(TrayItem::new("compose", crate::i18n::label!("compose-new")))
+            .item(
+                TrayItem::new("compose", crate::i18n::label!("compose-new"))
+                    .disabled(self.sync == SyncMode::NoAccounts),
+            )
             .item(
                 TrayItem::new("sync", crate::i18n::label!("tray-sync"))
                     .disabled(self.sync != SyncMode::Running),

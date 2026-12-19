@@ -6115,7 +6115,7 @@ fn ac31_account_changes_and_onboarding_commit_together() {
     drop(live);
     let reopened = live::Live::open(root.to_owned()).unwrap();
     assert!(reopened.accounts.is_empty());
-    assert!(reopened.store.onboarding_complete().unwrap());
+    assert!(reopened.wizard.is_none());
 }
 
 #[test]
@@ -6136,6 +6136,226 @@ fn ac31_failed_startup_retries_the_same_profile_without_completing_setup() {
     h.settle();
     assert!(h.app.live.as_ref().unwrap().wizard.is_some());
     assert!(!store.onboarding_complete().unwrap());
+}
+
+#[test]
+fn ac31_welcome_checks_addresses_and_skip_is_independent_of_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(480);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.settle();
+    h.click(Role::Button, zh::CHOOSE_DOMAIN);
+    h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some(zh::CHOOSE_DOMAIN));
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, "继续");
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some(zh::ACCOUNT_USERNAME));
+    h.click(Role::Button, zh::CHOOSE_DOMAIN);
+    h.settle();
+    h.click(Role::MenuItem, "qq.com");
+    h.settle();
+    h.click(Role::TextInput, zh::ACCOUNT_USERNAME);
+    h.ctx.input.text.push_str("Reader@iCloud.com");
+    h.shortcut(Shortcut::command('v'));
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_DOMAIN).node.value(),
+        Some("icloud.com")
+    );
+    h.key(Key::Enter);
+    h.settle();
+    assert!(h.find(Role::Label, "连接iCloud").is_some());
+    assert!(h.find(Role::Button, "跳过").is_none());
+    h.click(Role::Button, "上一步");
+    h.settle();
+    h.click(Role::TextInput, zh::ACCOUNT_DOMAIN);
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("bad domain");
+    h.click(Role::Button, "继续");
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some(zh::ACCOUNT_DOMAIN));
+    h.click(Role::Button, "跳过");
+    h.settle();
+    let live = h.app.live.as_ref().unwrap();
+    assert!(live.accounts.is_empty() && live.workers.is_empty() && live.entries.is_empty());
+    assert!(live.wizard.is_none() && live.store.onboarding_complete().unwrap());
+    assert!(
+        live::Live::open(dir.path().to_owned())
+            .unwrap()
+            .wizard
+            .is_none()
+    );
+}
+
+#[test]
+#[ignore = "AC-31 changes process-wide CPUI language. Run in an isolated test process."]
+fn ac31_skip_failure_and_retry_are_independent_of_settings() {
+    crate::i18n::init(crate::settings::Language::Chinese);
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(1280);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.app.save_settings = true;
+    h.settle();
+    h.app
+        .live
+        .as_ref()
+        .unwrap()
+        .store
+        .0
+        .execute_batch("PRAGMA query_only=ON")
+        .unwrap();
+    h.click(Role::Button, "跳过");
+    h.settle();
+    assert!(
+        h.find(Role::Label, "本次已跳过，重启后仍会显示欢迎页")
+            .is_some()
+    );
+    let config = dir.path().join("config");
+    std::fs::write(&config, []).unwrap();
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    assert!(h.app.preferences.quick.failed);
+    std::fs::remove_file(&config).unwrap();
+    assert!(h.get(Role::Button, "Sync").node.is_disabled());
+    assert!(h.get(Role::Button, "Compose").node.is_disabled());
+    assert!(
+        live::Live::open(dir.path().to_owned())
+            .unwrap()
+            .wizard
+            .is_some()
+    );
+    h.app
+        .live
+        .as_ref()
+        .unwrap()
+        .store
+        .0
+        .execute_batch("PRAGMA query_only=OFF")
+        .unwrap();
+    h.click(Role::Button, "Retry");
+    h.settle();
+    assert!(h.find(Role::Button, "Retry").is_none());
+    assert!(
+        live::Live::open(dir.path().to_owned())
+            .unwrap()
+            .wizard
+            .is_none()
+    );
+    assert!(h.app.preferences.quick.failed);
+    h.click(Role::Button, "Switch language");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    assert!(!h.app.preferences.quick.failed);
+    assert_eq!(
+        crate::settings::Settings::load_from(dir.path())
+            .unwrap()
+            .language,
+        crate::settings::Language::English
+    );
+    assert!(h.app.message.is_none());
+    capture(&h, "ac31-inbox-en");
+    h.resize(480, 600);
+    h.settle();
+    capture(&h, "ac31-inbox-en-narrow");
+    h.click(Role::Button, "Switch language");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "简体中文");
+    h.settle();
+    assert!(h.find(Role::Label, "尚未添加邮箱").is_some());
+}
+
+#[test]
+fn ac31_empty_inbox_guards_actions_and_restores_add_account_focus() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(480);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.resize(480, 600);
+    h.settle();
+    capture(&h, "ac31-welcome");
+    h.click(Role::Button, "跳过");
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("添加邮箱"));
+    assert!(h.get(Role::TextInput, "搜索邮件").node.is_disabled());
+    capture(&h, "ac31-inbox");
+    for key in ['n', 'r', 'l', 'f', 'e', 'k'] {
+        h.shortcut(Shortcut::command(key));
+        h.settle();
+    }
+    for key in [Key::F5, Key::F8, Key::Escape] {
+        h.key(key);
+        h.settle();
+    }
+    assert!(h.app.editor.is_none() && !h.app.focus_search);
+    assert_eq!(h.focused().unwrap().name(), Some("添加邮箱"));
+    h.click(Role::Button, "添加邮箱");
+    h.settle();
+    assert!(h.find(Role::Button, "跳过").is_none());
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("添加邮箱"));
+    h.click(Role::Button, "展开导航");
+    h.settle();
+    h.click(Role::Button, "设置");
+    h.settle();
+    h.click(Role::Button, "账户管理");
+    h.settle();
+    assert!(h.find(Role::Label, "尚未添加邮箱").is_some());
+    h.click(Role::Button, "添加邮箱");
+    h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::Label, "全部收件箱").is_some());
+    for width in [759, 760, 1079, 1080, 1280] {
+        h.resize(width, 800);
+        h.settle();
+        assert_eq!(h.find(Role::Button, "展开导航").is_some(), width < 1080);
+        assert_eq!(h.find(Role::Button, "同步").is_some(), width >= 760);
+    }
+    h.click(Role::Button, "收起导航");
+    h.settle();
+    h.click(Role::Button, "展开导航");
+    h.settle();
+    assert!(h.find(Role::Button, "收起导航").is_some());
+    capture(&h, "ac31-inbox-wide");
+    let sidebar_add = h
+        .all(Role::Button)
+        .into_iter()
+        .find(|button| button.name() == Some("添加邮箱") && button.rect().x < h.app.nav)
+        .unwrap();
+    h.click_at(sidebar_add.center());
+    h.settle();
+    assert!(h.find(Role::Button, "取消").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("添加邮箱"));
+    assert_eq!(h.focused().unwrap().rect(), sidebar_add.rect());
+    h.resize(480, 600);
+    h.settle();
+    h.click(Role::Button, "展开导航");
+    h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("展开导航"));
+    h.click(Role::Button, "展开导航");
+    h.settle();
+    let drawer_add = h
+        .all(Role::Button)
+        .into_iter()
+        .find(|button| button.name() == Some("添加邮箱") && button.rect().x < 60.)
+        .unwrap();
+    h.click_at(drawer_add.center());
+    h.settle();
+    assert!(h.find(Role::Button, "取消").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("添加邮箱"));
 }
 
 #[test]
@@ -6177,6 +6397,7 @@ fn ac31_local_eml_keeps_wizard_input_and_disables_sending() {
         h.get(Role::TextInput, zh::ACCOUNT_USERNAME).node.value(),
         Some("Reader")
     );
+    assert!(h.find(Role::Button, "跳过").is_some());
     assert!(
         !h.app
             .live
@@ -6194,6 +6415,121 @@ fn ac31_local_eml_keeps_wizard_input_and_disables_sending() {
         h.get(Role::TextInput, zh::ACCOUNT_DOMAIN).node.value(),
         Some("icloud.com")
     );
+}
+
+#[test]
+fn ac31_cancel_add_returns_to_settings_and_removing_last_account_opens_empty_inbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("reader@example.org");
+    account.label = "订阅".into();
+    account.paused = true;
+    account.save(&db, None).unwrap();
+    let mut h = window(1280);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.settle();
+    assert!(h.find(Role::Label, "尚未添加邮箱").is_none());
+    h.app.load("assets/mail/ride.eml".into());
+    acceptance::wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    h.click(Role::Button, "添加邮箱");
+    h.settle();
+    assert!(h.find(Role::Button, "取消").is_some());
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(h.find(Role::Label, "周六的骑行路线").is_some());
+    assert_eq!(h.focused().unwrap().name(), Some("添加邮箱"));
+    h.click(Role::Button, zh::BACK);
+    h.settle();
+    h.click(Role::Button, zh::SETTINGS);
+    h.settle();
+    h.click(Role::Link, zh::ACCOUNT_SETTINGS);
+    h.settle();
+    h.click(Role::Button, "添加邮箱");
+    h.settle();
+    assert!(h.find(Role::Button, "跳过").is_none());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.preferences.open);
+    assert_eq!(h.focused().unwrap().name(), Some("添加邮箱"));
+    for action in [zh::CANCEL, zh::REMOVE_ACCOUNT] {
+        h.click(Role::Button, "移除账户订阅");
+        h.settle();
+        h.click(Role::Button, action);
+        h.settle();
+    }
+    assert!(h.find(Role::Label, "尚未添加邮箱").is_some());
+    assert_eq!(h.focused().unwrap().name(), Some("添加邮箱"));
+    assert!(h.app.live.as_ref().unwrap().workers.is_empty());
+    assert!(h.app.close_requested(Window::MAIN));
+    drop(h);
+    let mut restarted = window(480);
+    restarted.app.setup(Some(dir.path().to_owned()));
+    restarted.settle();
+    assert!(restarted.find(Role::Label, "尚未添加邮箱").is_some());
+}
+
+#[test]
+fn ac31_removing_an_account_discards_its_wizard_behind_local_mail() {
+    for keep_another in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::outbox::Store::open(dir.path()).unwrap();
+        let mut account = crate::account::Account::preset("reader@example.org");
+        account.label = "订阅".into();
+        account.paused = true;
+        account.save(&db, None).unwrap();
+        if keep_another {
+            let mut other = crate::account::Account::preset("other@example.org");
+            other.paused = true;
+            other.save(&db, None).unwrap();
+        }
+        let mut h = window(1280);
+        h.app.setup(Some(dir.path().to_owned()));
+        h.settle();
+        let open_accounts = |h: &mut Harness<Posta>| {
+            h.click(Role::Button, zh::SETTINGS);
+            h.settle();
+            h.click(Role::Link, zh::ACCOUNT_SETTINGS);
+            h.settle();
+        };
+        open_accounts(&mut h);
+        h.click(Role::Button, "编辑账户订阅");
+        h.settle();
+        assert!(h.find(Role::PasswordInput, zh::INCOMING_PASSWORD).is_some());
+
+        h.app.load("assets/mail/ride.eml".into());
+        acceptance::wait_until(&mut h, |app| app.local.is_some());
+        h.settle();
+        open_accounts(&mut h);
+        let remove = |h: &mut Harness<Posta>| {
+            h.click(Role::Button, "移除账户订阅");
+            h.settle();
+            h.click(Role::Button, zh::REMOVE_ACCOUNT);
+            h.settle();
+        };
+        db.0.execute_batch(
+            "CREATE TRIGGER fail_removal BEFORE DELETE ON profiles
+             BEGIN SELECT RAISE(ABORT, 'write failed'); END;",
+        )
+        .unwrap();
+        remove(&mut h);
+        assert!(h.app.preferences.open);
+        assert!(h.app.live.as_ref().unwrap().wizard.is_some());
+        db.0.execute_batch("DROP TRIGGER fail_removal").unwrap();
+
+        remove(&mut h);
+        let remaining = crate::account::Account::load(&db).unwrap();
+        assert!(remaining.iter().all(|saved| saved.id != account.id));
+        assert!(h.find(Role::PasswordInput, zh::INCOMING_PASSWORD).is_none());
+        if keep_another {
+            assert_eq!(remaining.len(), 1);
+            assert!(h.find(Role::Button, "账户设置").is_some());
+        } else {
+            assert!(remaining.is_empty());
+            assert!(h.find(Role::Label, "尚未添加邮箱").is_some());
+            assert_eq!(h.focused().unwrap().name(), Some("添加邮箱"));
+        }
+    }
 }
 
 #[test]
@@ -6218,5 +6554,6 @@ fn ac31_retrying_startup_keeps_an_open_eml_above_the_first_run_wizard() {
     assert!(h.get(Role::Button, "回复").node.is_disabled());
     h.key(Key::Escape);
     h.settle();
+    assert!(h.find(Role::Button, "跳过").is_some());
     assert!(!store.onboarding_complete().unwrap());
 }

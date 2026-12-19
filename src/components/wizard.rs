@@ -124,6 +124,7 @@ enum Origin {
 }
 
 pub struct Wizard {
+    first_run: bool,
     invalid_field: Option<AddressField>,
     focus_invalid: bool,
     domain_menu_open: bool,
@@ -156,6 +157,7 @@ enum AddressField {
 }
 
 pub enum Outcome {
+    Skip,
     Close,
     Ready(String, vault::Passwords),
 }
@@ -387,6 +389,17 @@ fn domain_field(
 }
 
 impl Wizard {
+    pub fn edits_account(&self, id: &str) -> bool {
+        self.origin == Origin::Existing && self.profile.id == id
+    }
+
+    pub fn first_run() -> Self {
+        Self {
+            first_run: true,
+            ..Self::new(None)
+        }
+    }
+
     pub fn new(existing: Option<&Account>) -> Self {
         let profile = existing.cloned().unwrap_or_else(|| Account::preset(""));
         let (username, domain) = split_email(&profile.email);
@@ -403,6 +416,7 @@ impl Wizard {
             .and_then(vault::read)
             .unwrap_or_default();
         Self {
+            first_run: false,
             invalid_field: None,
             focus_invalid: false,
             domain_menu_open: false,
@@ -1068,6 +1082,7 @@ impl Wizard {
             }
         }
         let mut outcome = None;
+        let escape = !quick.active() && !self.domain_menu_open && ui.key_pressed(Key::Escape);
         let (w, h) = ui.window_size();
         let narrow = w < 760.;
         let theme = ui.theme();
@@ -1113,7 +1128,22 @@ impl Wizard {
                                 logo::draw(ui, 26.0);
                                 ui.text("Posta").text_size(19).font_semibold();
                                 ui.spacer();
-                                if self.stage != Stage::Welcome {
+                                if self.stage == Stage::Welcome {
+                                    let label = if self.first_run {
+                                        crate::i18n::label!("skip-onboarding")
+                                    } else {
+                                        crate::i18n::label!("cancel")
+                                    };
+                                    if ui.button(label).link().clicked() {
+                                        outcome = Some(if self.first_run {
+                                            Outcome::Skip
+                                        } else {
+                                            Outcome::Close
+                                        });
+                                    } else if escape && !self.first_run {
+                                        outcome = Some(Outcome::Close);
+                                    }
+                                } else {
                                     ui.text(if self.stage == Stage::Setup {
                                         "1 / 2"
                                     } else {
@@ -1149,14 +1179,6 @@ impl Wizard {
                             .items_center()
                             .children(|ui| match self.stage {
                                 Stage::Welcome => {
-                                    if !first_account
-                                        && ui
-                                            .button(crate::i18n::label!("cancel"))
-                                            .ghost()
-                                            .clicked()
-                                    {
-                                        outcome = Some(Outcome::Close);
-                                    }
                                     if ui.button(crate::i18n::label!("files")).link().clicked() {
                                         ui.show_file_dialog(
                                             "eml",
@@ -1184,6 +1206,7 @@ impl Wizard {
                                             crate::i18n::label!("wizard-previous")
                                         })
                                         .clicked()
+                                        || escape
                                     {
                                         if self.origin != Origin::New {
                                             outcome = Some(Outcome::Close);
@@ -1209,7 +1232,9 @@ impl Wizard {
                                 }
                                 Stage::Testing => {
                                     ui.spacer();
-                                    if ui.button(crate::i18n::label!("cancel-test")).clicked() {
+                                    if ui.button(crate::i18n::label!("cancel-test")).clicked()
+                                        || escape
+                                    {
                                         self.testing = None;
                                         self.stage = Stage::Setup;
                                     }
@@ -1227,6 +1252,7 @@ impl Wizard {
                                             crate::i18n::label!("back-to-edit")
                                         })
                                         .clicked()
+                                        || escape
                                     {
                                         self.stage = Stage::Setup;
                                         self.error = None;
