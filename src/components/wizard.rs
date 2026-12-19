@@ -6,7 +6,7 @@ use crate::{
     platform::vault,
     zh,
 };
-use cpui::{FileDialog, IconName, Ui};
+use cpui::{FileDialog, IconName, Key, Ui};
 use std::{
     sync::{
         Arc, Mutex,
@@ -124,6 +124,9 @@ enum Origin {
 }
 
 pub struct Wizard {
+    invalid_field: Option<AddressField>,
+    focus_invalid: bool,
+    domain_menu_open: bool,
     profile: Account,
     username: String,
     domain: String,
@@ -144,6 +147,12 @@ pub struct Wizard {
     testing: Option<ConnectionTest>,
     details: bool,
     error: Option<Error>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum AddressField {
+    Username,
+    Domain,
 }
 
 pub enum Outcome {
@@ -320,7 +329,13 @@ fn compose_address(username: &str, domain: &str) -> String {
     }
 }
 
-fn domain_field(ui: &mut Ui<'_>, domain: &mut String, domains: &[String]) -> (bool, bool) {
+fn domain_field(
+    ui: &mut Ui<'_>,
+    domain: &mut String,
+    domains: &[String],
+    focus: bool,
+    menu_open: &mut bool,
+) -> (bool, bool) {
     let mut changed = false;
     let mut submitted = false;
     let mut chosen = None;
@@ -331,6 +346,9 @@ fn domain_field(ui: &mut Ui<'_>, domain: &mut String, domains: &[String]) -> (bo
             .placeholder(crate::i18n::label!("choose-domain"))
             .w_fill()
             .response();
+        if focus {
+            ui.focus(&input);
+        }
         changed = input.changed();
         submitted = input.submitted();
         if input.pasted() || input.lost_focus() || submitted {
@@ -343,7 +361,9 @@ fn domain_field(ui: &mut Ui<'_>, domain: &mut String, domains: &[String]) -> (bo
             .icon_only()
             .tooltip(crate::i18n::label!("choose-domain"))
             .response();
-        ui.dropdown_menu(&trigger)
+        let was_open = *menu_open;
+        *menu_open = ui
+            .dropdown_menu(&trigger)
             .align(cpui::Align::End)
             .children(|ui| {
                 for option in domains {
@@ -351,7 +371,11 @@ fn domain_field(ui: &mut Ui<'_>, domain: &mut String, domains: &[String]) -> (bo
                         chosen = Some(option.clone());
                     }
                 }
-            });
+            })
+            .is_some();
+        if was_open && !*menu_open && ui.take_key(Key::Escape) {
+            ui.focus(&trigger);
+        }
     });
     if let Some(choice) = chosen
         && *domain != choice
@@ -379,6 +403,9 @@ impl Wizard {
             .and_then(vault::read)
             .unwrap_or_default();
         Self {
+            invalid_field: None,
+            focus_invalid: false,
+            domain_menu_open: false,
             username,
             domain,
             domains,
@@ -480,6 +507,9 @@ impl Wizard {
                 .placeholder("name")
                 .w_fill()
                 .response();
+            if self.focus_invalid && self.invalid_field == Some(AddressField::Username) {
+                ui.focus(&username);
+            }
             changed = username.changed();
             // Wait for a complete edit so typing the first domain character
             // doesn't move the rest of the address into the local part.
@@ -490,8 +520,14 @@ impl Wizard {
                 changed = true;
             }
             ui.text("@").muted().font_semibold();
-            let (domain_changed, domain_submitted) =
-                domain_field(ui, &mut self.domain, &self.domains);
+            let (domain_changed, domain_submitted) = domain_field(
+                ui,
+                &mut self.domain,
+                &self.domains,
+                self.focus_invalid && self.invalid_field == Some(AddressField::Domain),
+                &mut self.domain_menu_open,
+            );
+            self.focus_invalid = false;
             changed |= domain_changed;
             submitted = (username.submitted() || domain_submitted) && ui.input().preedit.is_empty();
         });
@@ -508,18 +544,37 @@ impl Wizard {
         let (changed, submitted) = self.address_inputs(ui);
         if changed {
             self.error = None;
+            self.invalid_field = None;
         }
         if submitted {
             self.welcome_continue(false);
+        }
+        if let Some(field) = self.invalid_field {
+            ui.text(match field {
+                AddressField::Username => crate::i18n::label!("invalid-username"),
+                AddressField::Domain => crate::i18n::label!("invalid-domain"),
+            })
+            .text_sm();
         }
     }
 
     fn welcome_continue(&mut self, manual: bool) {
         let email = compose_address(&self.username, &self.domain);
         if !manual && email.parse::<lettre::Address>().is_err() {
-            self.error = Some(Error::Invalid);
+            self.focus_invalid = true;
+            self.invalid_field = Some(
+                if format!("{}@example.org", self.username.trim())
+                    .parse::<lettre::Address>()
+                    .is_err()
+                {
+                    AddressField::Username
+                } else {
+                    AddressField::Domain
+                },
+            );
             return;
         }
+        self.invalid_field = None;
         self.profile = Account::preset(&email);
         self.sync_address_parts();
         self.custom_login = [false; 2];
