@@ -693,6 +693,7 @@ impl Account {
             }
             let json = serde_json::to_string(&profile).map_err(|_| Error::Storage)?;
             tx.execute("INSERT INTO profiles VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET config=excluded.config",rusqlite::params![self.id,json])?;
+            crate::storage::complete_onboarding(&tx)?;
             tx.commit()?;
             Ok(profile.primary)
         };

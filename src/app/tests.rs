@@ -6080,3 +6080,40 @@ fn ac30_font_settings_english_ui() {
     }
     crate::i18n::init(Language::Chinese);
 }
+
+#[test]
+fn ac31_account_changes_and_onboarding_commit_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let store = crate::outbox::Store::open(root).unwrap();
+    let mut profile = crate::account::Account::preset("reader@example.org");
+    assert!(!store.onboarding_complete().unwrap());
+    profile.save(&store, None).unwrap();
+    assert!(store.onboarding_complete().unwrap());
+
+    // A profile saved before onboarding was recorded must survive a failed removal.
+    store.0.execute_batch("DROP TABLE onboarding").unwrap();
+    drop(store);
+    let mut live = live::Live::open(root.to_owned()).unwrap();
+    assert!(live.wizard.is_none());
+    assert!(!live.store.onboarding_complete().unwrap());
+    let usage = live.store.usage(&profile.id).unwrap();
+    live.store
+        .0
+        .execute_batch(
+            "CREATE TRIGGER fail_onboarding BEFORE INSERT ON onboarding
+         BEGIN SELECT RAISE(ABORT, 'write failed'); END;",
+        )
+        .unwrap();
+    assert!(live.store.remove_account(&profile, &usage).is_err());
+    assert_eq!(crate::account::Account::load(&live.store).unwrap().len(), 1);
+    live.store
+        .0
+        .execute_batch("DROP TRIGGER fail_onboarding")
+        .unwrap();
+    live.store.remove_account(&profile, &usage).unwrap();
+    drop(live);
+    let reopened = live::Live::open(root.to_owned()).unwrap();
+    assert!(reopened.accounts.is_empty());
+    assert!(reopened.store.onboarding_complete().unwrap());
+}

@@ -306,6 +306,7 @@ impl Store {
             PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS vault_cleanup(key TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, config TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS onboarding(completed INTEGER PRIMARY KEY CHECK(completed=1));
             CREATE TABLE IF NOT EXISTS inbox_progress(
                 account TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
                 validity INTEGER NOT NULL, uid INTEGER NOT NULL

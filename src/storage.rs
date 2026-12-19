@@ -75,7 +75,20 @@ impl Space {
     }
 }
 
+pub(crate) fn complete_onboarding(db: &rusqlite::Connection) -> Result<()> {
+    db.execute("INSERT OR IGNORE INTO onboarding(completed) VALUES(1)", [])?;
+    Ok(())
+}
+
 impl Store {
+    pub fn onboarding_complete(&self) -> Result<bool> {
+        Ok(self
+            .0
+            .query_row("SELECT EXISTS(SELECT 1 FROM onboarding)", [], |row| {
+                row.get(0)
+            })?)
+    }
+
     // Count content bytes, independent of SQLite pages, free space and WAL copies.
     pub fn space(&mut self) -> Result<Space> {
         let mut space = Space {
@@ -159,6 +172,8 @@ impl Store {
             tx.execute("UPDATE profiles SET config=json_set(config,'$.primary',json('true')) WHERE rowid=(SELECT min(rowid) FROM profiles)
                 AND NOT EXISTS(SELECT 1 FROM profiles WHERE json_extract(config,'$.primary'))",[])?;
         }
+        // Older profiles may predate the onboarding record.
+        complete_onboarding(&tx)?;
         tx.commit()?;
         Ok(())
     }
