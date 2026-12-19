@@ -19,15 +19,22 @@ pub enum FindOrigin {
 }
 
 #[derive(Default)]
+enum FindState {
+    #[default]
+    Closed,
+    Open(FindOrigin),
+    Restoring(FindOrigin, FocusSource),
+}
+
+#[derive(Default)]
 pub struct Reader {
     details: bool,
     pub focus_summary: bool,
     pub more_open: bool,
     pub no_accounts: bool,
     raw: bool,
-    find_visible: bool,
+    find_state: FindState,
     focus_find: bool,
-    find_origin: Option<FindOrigin>,
     find_editing: bool,
     query: String,
     hit: usize,
@@ -181,7 +188,7 @@ impl Reader {
     fn remote_notice(&mut self, ui: &mut Ui<'_>, mail: &Letter) {
         if self.plain
             || self.raw
-            || (self.find_visible && !self.query.is_empty())
+            || (self.find_visible() && !self.query.is_empty())
             || mail.missing == Some(crate::cache::Missing::Body)
             || !self
                 .remote
@@ -212,25 +219,40 @@ impl Reader {
         self.raw = false;
         self.plain = plain;
         self.hit = 0;
-        self.jump_to_hit = self.find_visible;
+        self.jump_to_hit = self.find_visible();
+    }
+
+    fn find_visible(&self) -> bool {
+        matches!(self.find_state, FindState::Open(_))
     }
 
     pub fn editing_find(&self) -> bool {
-        self.find_visible && self.find_editing
+        self.find_visible() && self.find_editing
     }
 
-    pub fn restore_after_find(&mut self, origin: FindOrigin) -> bool {
-        if self.find_visible || self.find_origin != Some(origin) {
-            return false;
+    pub fn restore_after_find(&mut self, origin: FindOrigin) -> Option<FocusSource> {
+        if let FindState::Restoring(target, source) = self.find_state
+            && target == origin
+        {
+            self.find_state = FindState::Closed;
+            return Some(source);
         }
-        self.find_origin = None;
+        None
+    }
+
+    fn close_find(&mut self, source: FocusSource) -> bool {
+        let FindState::Open(origin) = self.find_state else {
+            return false;
+        };
+        self.find_state = FindState::Restoring(origin, source);
         true
     }
 
     pub fn find(&mut self, origin: FindOrigin) {
-        self.find_origin.get_or_insert(origin);
+        if !self.find_visible() {
+            self.find_state = FindState::Open(origin);
+        }
         self.focus_find = true;
-        self.find_visible = true;
         self.jump_to_hit = true;
         self.raw = false;
     }
@@ -239,8 +261,7 @@ impl Reader {
         if self.destination.take().is_some() {
             return true;
         }
-        if self.find_visible {
-            self.find_visible = false;
+        if self.close_find(FocusSource::Keyboard) {
             return true;
         }
         if self.raw {
@@ -299,7 +320,7 @@ impl Reader {
                     self.jump_to_hit = true;
                 }
                 if action(ui, IconName::Close, crate::i18n::label!("close")) {
-                    self.find_visible = false;
+                    self.close_find(FocusSource::current(ui));
                 }
             });
     }
@@ -456,8 +477,8 @@ impl Reader {
                     .icon_only()
                     .tooltip(crate::i18n::label!("more"))
                     .response();
-                if self.restore_after_find(FindOrigin::Toolbar)
-                    || (narrow && self.restore_after_find(FindOrigin::List))
+                if self.restore_after_find(FindOrigin::Toolbar).is_some()
+                    || (narrow && self.restore_after_find(FindOrigin::List).is_some())
                 {
                     ui.focus(&more);
                 }
@@ -500,7 +521,7 @@ impl Reader {
                             && ui.menu_item(crate::i18n::label!("raw")).clicked()
                         {
                             self.raw = !self.raw;
-                            self.find_visible = false;
+                            self.close_find(FocusSource::current(ui));
                         }
                         if mail.missing.is_none()
                             && ui.menu_item(crate::i18n::label!("export")).clicked()
@@ -549,7 +570,7 @@ impl Reader {
         } else {
             &mail.html_text
         };
-        if self.find_visible {
+        if self.find_visible() {
             self.find_bar(ui, content);
         }
         if let Some(url) = self.destination.clone() {
@@ -791,7 +812,7 @@ impl Reader {
                                 .selectable();
                             return;
                         }
-                        if self.find_visible && !self.query.is_empty() {
+                        if self.find_visible() && !self.query.is_empty() {
                             self.matches(ui, content, 16.0 * scale);
                             self.jump_to_hit = false;
                             return;

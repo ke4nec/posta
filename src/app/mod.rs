@@ -616,11 +616,13 @@ impl Posta {
                 self.back_to_list(FocusSource::Keyboard);
             }
         }
-        if self.reader.restore_after_find(FindOrigin::Search) {
+        if self.reader.restore_after_find(FindOrigin::Search).is_some() {
             self.focus_search = true;
         }
-        if ui.window_size().0 >= 760. && self.reader.restore_after_find(FindOrigin::List) {
-            self.focus_selected_row(FocusSource::Keyboard);
+        if ui.window_size().0 >= 760.
+            && let Some(source) = self.reader.restore_after_find(FindOrigin::List)
+        {
+            self.focus_selected_row(source);
         }
         if ui.key_pressed(Key::F5) && self.inbox.is_some() {
             self.toggle_sync(ui);

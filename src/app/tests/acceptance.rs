@@ -629,6 +629,56 @@ fn assert_pointer_row_focus(h: &Harness<Posta>) {
 }
 
 #[test]
+fn closing_find_restores_the_list_ring_only_for_keyboard_input() {
+    for width in [760, 1280] {
+        let mut h = window(width);
+        h.settle();
+        let row = h.all(Role::ListBoxOption).into_iter().next().unwrap();
+        let id = row.id;
+        h.click_at(row.center());
+        h.settle();
+        h.shortcut(Shortcut::command('f'));
+        h.settle();
+        let find_y = h.get(Role::TextInput, zh::FIND).center().1;
+        let close = h
+            .all(Role::Button)
+            .into_iter()
+            .find(|button| {
+                button.name() == Some(zh::CLOSE) && (button.center().1 - find_y).abs() < 1.
+            })
+            .expect("close button in the find bar");
+        h.click_at(close.center());
+        h.settle();
+        assert!(h.find(Role::TextInput, zh::FIND).is_none());
+        assert_eq!(h.focused().unwrap().id, id);
+        assert_pointer_row_focus(&h);
+        capture(&h, &format!("find-pointer-{width}"));
+
+        // An open tooltip on the close button gets Escape first.
+        h.move_to(row.center());
+        h.shortcut(Shortcut::command('f'));
+        h.settle();
+        assert_eq!(h.focused().unwrap().name(), Some(zh::FIND));
+        h.key(Key::Escape);
+        h.settle();
+        assert!(h.find(Role::TextInput, zh::FIND).is_none());
+        assert_eq!(h.focused().unwrap().id, id);
+        assert_default_focus(&h, 1);
+        capture(&h, &format!("find-escape-{width}"));
+
+        h.shortcut(Shortcut::command('f'));
+        h.settle();
+        h.click(Role::Button, zh::MORE);
+        h.settle();
+        h.click(Role::MenuItem, zh::RAW);
+        h.settle();
+        assert!(h.find(Role::TextInput, zh::FIND).is_none());
+        assert_eq!(h.focused().unwrap().id, id);
+        assert_pointer_row_focus(&h);
+    }
+}
+
+#[test]
 fn enter_focuses_the_reader_and_escape_returns_to_the_selected_row() {
     for width in [1280, 900, 480] {
         let mut h = window(width);
