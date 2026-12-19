@@ -16,9 +16,14 @@ pub struct Transfers {
     choosing: Vec<Attachment>,
     result: Option<Receiver<Result<(), crate::i18n::Notice>>>,
     cancel: Arc<AtomicBool>,
+    preview_cleanup: Option<thread::JoinHandle<()>>,
 }
 
 impl Transfers {
+    pub fn start_preview_cleanup(&mut self, root: PathBuf) {
+        self.preview_cleanup = Some(thread::spawn(move || crate::cache::clear_preview(&root)));
+    }
+
     pub fn choose(&mut self, ui: &mut Ui<'_>, files: Vec<Attachment>) {
         if self.result.is_some() {
             return;
@@ -44,8 +49,17 @@ impl Transfers {
         self.cancel = Arc::new(AtomicBool::new(false));
         let cancel = self.cancel.clone();
         self.result = Some(rx);
+        // Transfers run one at a time. Only the first preview needs to wait for startup cleanup.
+        let cleanup = if open {
+            self.preview_cleanup.take()
+        } else {
+            None
+        };
         thread::spawn(move || {
             let result = (|| {
+                if let Some(cleanup) = cleanup {
+                    let _ = cleanup.join();
+                }
                 if open {
                     std::fs::create_dir_all(&directory)
                         .map_err(|_| crate::i18n::Notice::SaveFailed)?;
@@ -104,6 +118,44 @@ impl Transfers {
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
+}
+
+#[test]
+fn only_preview_writes_wait_for_startup_cleanup() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_owned();
+    let preview = root.join("cache/preview");
+    fs::create_dir_all(&preview).unwrap();
+    let old = preview.join("report.bin");
+    fs::write(&old, b"old").unwrap();
+    let (resume, paused) = mpsc::channel();
+    let timeout = Duration::from_secs(3);
+    let mut transfers = Transfers {
+        preview_cleanup: Some(thread::spawn(move || {
+            paused.recv_timeout(timeout).unwrap();
+            crate::cache::clear_preview(&root);
+        })),
+        ..Default::default()
+    };
+
+    // Exercise the write step without launching an external viewer.
+    let file = Attachment::new("report.bin", b"new".as_slice());
+    assert!(!file.can_open());
+    transfers.start(vec![file.clone()], dir.path().to_owned(), false);
+    let save = transfers.result.take().unwrap();
+    assert_eq!(save.recv_timeout(timeout).unwrap(), Ok(()));
+    transfers.start(vec![file], preview, true);
+    let opening = transfers.result.take().unwrap();
+    assert_eq!(
+        opening.recv_timeout(Duration::from_millis(100)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    );
+    resume.send(()).unwrap();
+    assert_eq!(opening.recv_timeout(timeout).unwrap(), Ok(()));
+    assert_eq!(fs::read(old).unwrap(), b"new");
+    assert_eq!(fs::read(dir.path().join("report.bin")).unwrap(), b"new");
 }
 
 /// Keep the original file name so a refreshed MIME index cannot silently

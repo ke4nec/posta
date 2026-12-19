@@ -181,7 +181,7 @@ impl Posta {
             preferences,
             ..Self::default()
         };
-        app.setup();
+        app.setup(platform::data_root());
         app
     }
 

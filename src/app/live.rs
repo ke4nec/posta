@@ -388,11 +388,12 @@ impl Live {
 }
 
 impl Posta {
-    pub(super) fn setup(&mut self) {
-        let result = platform::data_root()
+    pub(super) fn setup(&mut self, root: Option<PathBuf>) {
+        let result = root
             .ok_or(Error::Storage)
             .and_then(Live::open)
             .and_then(|live| {
+                self.transfers.start_preview_cleanup(live.root.clone());
                 self.inbox = Some(live.inbox()?);
                 self.live = Some(live);
                 Ok(())

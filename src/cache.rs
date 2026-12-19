@@ -4,6 +4,7 @@ use crate::{
 };
 use mail_parser::{Message, MessageParser, PartType};
 use rusqlite::{TransactionBehavior, params};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing {
@@ -238,6 +239,36 @@ impl Store {
     }
 }
 
+/// The preview directory is shared by all accounts. Clean it at startup, outside account cleanup.
+/// Files currently locked open by an external viewer are skipped.
+pub fn clear_preview(root: &Path) {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let cache = root.join("cache");
+    let dir = cache.join("preview");
+    for path in [&cache, &dir] {
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return;
+        };
+        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return;
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(meta) = std::fs::symlink_metadata(&path)
+            && meta.is_file()
+            && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,5 +379,58 @@ mod tests {
             assert!(files.body_text(0).is_none_or(|s| s.trim().is_empty()));
             assert!(files.attachments().zip(mail.attachments()).all(|(a,b)| a.contents()==b.contents()));
         }
+    }
+
+    #[test]
+    fn account_cache_clear_preserves_shared_previews_until_startup_cleanup() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        clear_preview(root);
+
+        let preview = root.join("cache").join("preview");
+        std::fs::create_dir_all(&preview).unwrap();
+        let first = preview.join("report.pdf");
+        let second = preview.join("report (1).pdf");
+        let sibling = root.join("cache").join("keep.txt");
+        std::fs::write(&first, b"one").unwrap();
+        std::fs::write(&second, b"two").unwrap();
+        std::fs::write(&sibling, b"keep").unwrap();
+
+        let mut db = Store::open(root).unwrap();
+        db.clear_cache(
+            "a",
+            Selection {
+                body: true,
+                attachments: false,
+                logs: false,
+            },
+        )
+        .unwrap();
+        assert!(first.exists() && second.exists());
+
+        db.clear_cache(
+            "a",
+            Selection {
+                body: false,
+                attachments: true,
+                logs: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"one");
+        assert_eq!(std::fs::read(&second).unwrap(), b"two");
+
+        let viewer = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&first)
+            .unwrap();
+        clear_preview(root);
+        assert!(first.exists() && !second.exists() && sibling.exists());
+        drop(viewer);
+        clear_preview(root);
+        assert!(!first.exists() && sibling.exists());
     }
 }

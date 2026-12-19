@@ -44,19 +44,15 @@ fn mailbox() -> tempfile::TempDir {
 }
 
 fn desktop(dir: &tempfile::TempDir) -> Harness<Posta> {
-    let live = live::Live::open(dir.path().to_owned()).unwrap();
-    let inbox = live.inbox().unwrap();
-    assert_eq!(inbox.visible.len(), 100000);
+    let mut app = Posta::default();
+    app.setup(Some(dir.path().to_owned()));
+    assert_eq!(app.inbox.as_ref().unwrap().visible.len(), 100000);
     Harness::with(
         Setup::new()
             .size(1280, 800)
             .fonts(options().fonts)
             .theme(Palette::theme(false)),
-        Posta {
-            live: Some(live),
-            inbox: Some(inbox),
-            ..Posta::default()
-        },
+        app,
     )
 }
 
