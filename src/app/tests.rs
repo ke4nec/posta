@@ -6417,6 +6417,136 @@ fn ac31_local_eml_keeps_wizard_input_and_disables_sending() {
     );
 }
 
+fn pending_mailto(app: &Posta) -> Option<&platform::Mailto> {
+    app.live.as_ref()?.wizard.as_ref()?.pending_mailto.as_ref()
+}
+
+fn sample_link() -> platform::Mailto {
+    platform::Mailto {
+        to: "user@example.org".into(),
+        cc: "copy@example.org".into(),
+        bcc: "hidden@example.org".into(),
+        subject: "Appointment".into(),
+        body: "Hello".into(),
+    }
+}
+
+#[test]
+fn ac31_link_can_be_dismissed_skipped_cancelled_or_abandoned_on_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(480);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.settle();
+    type_welcome_email(&mut h, "Reader", "icloud.com");
+    h.app.open_link(sample_link());
+    h.settle();
+    capture(&h, "ac31-mailto");
+    assert!(
+        h.find(
+            Role::Label,
+            "添加可发信的邮箱后，将为你填入邮件链接中的内容。"
+        )
+        .is_some()
+    );
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.mailto_prompt.is_none() && pending_mailto(&h.app).is_none());
+    h.app.open_link(sample_link());
+    h.settle();
+    h.click(Role::Button, "添加邮箱");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, zh::ACCOUNT_USERNAME).node.value(),
+        Some("Reader")
+    );
+    assert!(pending_mailto(&h.app).is_some());
+    h.click(Role::Button, "跳过");
+    h.settle();
+    assert!(pending_mailto(&h.app).is_none() && h.app.editor.is_none());
+    for quit in [false, true] {
+        h.app.open_link(sample_link());
+        h.settle();
+        h.click(Role::Button, "添加邮箱");
+        h.settle();
+        assert!(pending_mailto(&h.app).is_some());
+        if quit {
+            assert!(h.app.close_requested(Window::MAIN));
+        } else {
+            h.click(Role::Button, "取消");
+            h.settle();
+        }
+        assert!(pending_mailto(&h.app).is_none() && h.app.editor.is_none());
+    }
+}
+
+#[test]
+fn ac31_mailto_only_prefills_once_after_sending_is_configured() {
+    use crate::account::{
+        Account,
+        loopback::{probe_smtp, serve_pop},
+    };
+    use crate::components::wizard::Wizard;
+
+    for can_send in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = window(480);
+        h.app.setup(Some(dir.path().to_owned()));
+        let mut account = Account::preset("mail@example.org");
+        account.pop = true;
+        account.paused = true;
+        let (incoming, receive) = serve_pop(4, 3);
+        let (outgoing, send) = probe_smtp(can_send, "synthetic");
+        account.incoming = incoming;
+        account.outgoing = outgoing;
+        h.app.live.as_mut().unwrap().wizard = Some(Wizard::new(Some(&account)));
+        h.settle();
+        h.click(Role::PasswordInput, zh::INCOMING_PASSWORD);
+        h.type_text("synthetic");
+        h.app.open_link(sample_link());
+        h.settle();
+        h.click(Role::Button, "添加邮箱");
+        h.settle();
+        h.click(Role::Button, "测试连接");
+        let save = if can_send {
+            "保存并同步"
+        } else {
+            "仅保存收信"
+        };
+        wait_for_wizard_action(&mut h, save);
+        receive.join().unwrap();
+        send.join().unwrap();
+        h.click(Role::Button, save);
+        h.settle();
+        let live = h.app.live.as_ref().unwrap();
+        assert_eq!(live.accounts.len(), 1);
+        assert!(live.store.onboarding_complete().unwrap());
+        assert_eq!(live.store.pending_letters().unwrap(), 0);
+        assert!(pending_mailto(&h.app).is_none());
+        if can_send {
+            let editor = h.app.editor.as_ref().unwrap();
+            let link = sample_link();
+            assert_eq!(editor.to, link.to);
+            assert_eq!(editor.cc, link.cc);
+            assert_eq!(editor.bcc, link.bcc);
+            assert_eq!(editor.subject, link.subject);
+            assert_eq!(editor.body, link.body);
+            assert!(editor.draft.files.is_empty());
+            assert_eq!(editor.draft.content.account, account.id);
+            h.app.editor = None;
+            h.settle();
+        } else {
+            assert!(
+                h.find(Role::Label, "请补全发信配置后重新打开邮件链接。")
+                    .is_some()
+            );
+            h.click(Role::Button, "补全发信配置");
+            h.settle();
+            assert!(h.find(Role::PasswordInput, zh::INCOMING_PASSWORD).is_some());
+        }
+        assert!(h.app.editor.is_none());
+    }
+}
+
 #[test]
 fn ac31_cancel_add_returns_to_settings_and_removing_last_account_opens_empty_inbox() {
     let dir = tempfile::tempdir().unwrap();
@@ -6530,6 +6660,32 @@ fn ac31_removing_an_account_discards_its_wizard_behind_local_mail() {
             assert_eq!(h.focused().unwrap().name(), Some("添加邮箱"));
         }
     }
+}
+
+#[test]
+fn ac31_replacing_the_wizard_from_settings_discards_the_previous_mailto() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(1280);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.settle();
+    type_welcome_email(&mut h, "Reader", "icloud.com");
+    h.app.open_link(sample_link());
+    h.settle();
+    h.click(Role::Button, "添加邮箱");
+    h.settle();
+    assert!(pending_mailto(&h.app).is_some());
+
+    h.app.load("assets/mail/ride.eml".into());
+    acceptance::wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    h.click(Role::Button, zh::SETTINGS);
+    h.settle();
+    h.click(Role::Link, zh::ACCOUNT_SETTINGS);
+    h.settle();
+    h.click(Role::Button, "添加邮箱");
+    h.settle();
+    assert!(h.find(Role::Button, "取消").is_some());
+    assert!(pending_mailto(&h.app).is_none());
 }
 
 #[test]

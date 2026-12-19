@@ -125,6 +125,7 @@ enum Origin {
 
 pub struct Wizard {
     first_run: bool,
+    pub pending_mailto: Option<crate::platform::Mailto>,
     invalid_field: Option<AddressField>,
     focus_invalid: bool,
     domain_menu_open: bool,
@@ -417,6 +418,7 @@ impl Wizard {
             .unwrap_or_default();
         Self {
             first_run: false,
+            pending_mailto: None,
             invalid_field: None,
             focus_invalid: false,
             domain_menu_open: false,

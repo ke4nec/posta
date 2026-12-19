@@ -606,13 +606,21 @@ impl Posta {
                             live.skip_failed = false;
                             self.add_entry = None;
                         }
-                        live.wizard = None;
+                        let pending_mailto =
+                            live.wizard.take().and_then(|wizard| wizard.pending_mailto);
                         live.next_check = 0;
                         live.loaded = None;
                         if let Ok(index) = live.inbox() {
                             self.inbox = Some(index);
                         }
                         self.last_tick = 0;
+                        if let Some(link) = pending_mailto {
+                            if live.accounts.iter().any(|account| account.can_send) {
+                                self.compose_link(link);
+                            } else {
+                                self.message = Some(crate::i18n::Notice::ReopenMailto);
+                            }
+                        }
                         ui.request_repaint();
                     }
                     Err(e) => self.message = Some(crate::i18n::Notice::Error(e)),

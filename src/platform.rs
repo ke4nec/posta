@@ -149,16 +149,19 @@ pub fn logo() -> Bitmap {
 }
 
 #[derive(Debug, PartialEq)]
+pub struct Mailto {
+    pub to: String,
+    pub cc: String,
+    pub bcc: String,
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum Activation {
     Open(PathBuf),
     NewMessage,
-    Compose {
-        to: String,
-        cc: String,
-        bcc: String,
-        subject: String,
-        body: String,
-    },
+    Compose(Mailto),
     Inbox,
     Reminder(String),
     Sync,
@@ -197,7 +200,7 @@ fn activation(arg: OsString) -> Option<Activation> {
         if to.contains(['\r', '\n', '\0']) {
             return None;
         }
-        return Some(Activation::Compose {
+        return Some(Activation::Compose(Mailto {
             to: std::iter::once(to.into_owned())
                 .chain(extra)
                 .filter(|s| !s.is_empty())
@@ -207,7 +210,7 @@ fn activation(arg: OsString) -> Option<Activation> {
             bcc,
             subject,
             body,
-        });
+        }));
     }
     let path = PathBuf::from(arg);
     path.extension()
@@ -576,15 +579,15 @@ mod tests {
     fn mailto_preserves_plus_and_rejects_header_breaks() {
         assert_eq!(
             activation(
-                "mailto:a+tag%40example.org?subject=%E8%AF%95&body=line%0A2&attach=file".into()
+                "mailto:a+tag%40example.org?cc=copy%40example.org&bcc=hidden%40example.org&subject=%E8%AF%95&body=line%0A2&attach=file".into()
             ),
-            Some(Activation::Compose {
+            Some(Activation::Compose(Mailto {
                 to: "a+tag@example.org".into(),
-                cc: String::new(),
-                bcc: String::new(),
+                cc: "copy@example.org".into(),
+                bcc: "hidden@example.org".into(),
                 subject: "试".into(),
                 body: "line\n2".into()
-            })
+            }))
         );
         assert!(activation("mailto:a@x.test%0abcc:b@x.test".into()).is_none());
     }

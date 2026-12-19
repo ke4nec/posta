@@ -111,6 +111,7 @@ fn shown() -> usize {
 pub enum Notice {
     Error(crate::outbox::Error),
     LocalMail,
+    ReopenMailto,
     Synced,
     Paused,
     UpdateCredentials,
@@ -160,6 +161,7 @@ impl Notice {
         match self {
             Self::Error(error) => error.message(),
             Self::LocalMail => label!("local-mail"),
+            Self::ReopenMailto => label!("mailto-reopen"),
             Self::Synced => label!("synced"),
             Self::Paused => label!("paused"),
             Self::UpdateCredentials => label!("notice-update-credentials"),

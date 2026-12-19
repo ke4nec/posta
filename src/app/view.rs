@@ -283,20 +283,6 @@ impl Posta {
                                         .clicked();
                                 });
                             }
-                            if edit_account || switch {
-                                if let Some(editor) = &mut self.editor
-                                    && !editor.save(&mut live.store)
-                                {
-                                    return;
-                                }
-                                self.local = None;
-                                live.wizard = Some(if switch {
-                                    Wizard::imap_from_pop(profile)
-                                } else {
-                                    Wizard::new(Some(profile))
-                                });
-                                ui.close_dialog("nav");
-                            }
                             if let Some(progress) = worker.and_then(|w| w.progress.as_ref()) {
                                 crate::components::sync_progress(ui, progress);
                             }
@@ -316,8 +302,27 @@ impl Posta {
                                         ui.text(crate::i18n::label!("smtp-pending"))
                                             .text_sm()
                                             .text_color(palette.warning);
+                                        edit_account |= ui
+                                            .button(crate::i18n::label!("finish-smtp"))
+                                            .link()
+                                            .small()
+                                            .clicked();
                                     }
                                 });
+                            }
+                            if edit_account || switch {
+                                if let Some(editor) = &mut self.editor
+                                    && !editor.save(&mut live.store)
+                                {
+                                    return;
+                                }
+                                self.local = None;
+                                live.wizard = Some(if switch {
+                                    Wizard::imap_from_pop(profile)
+                                } else {
+                                    Wizard::new(Some(profile))
+                                });
+                                ui.close_dialog("nav");
                             }
                             if inbox.folders.iter().any(|(owner, _)| *owner == profile.id) {
                                 ui.key(("folders", &profile.id), |ui| {
@@ -797,6 +802,30 @@ impl Posta {
                     self.empty_inbox(ui);
                 }
                 return;
+            }
+            if let Some(live) = &mut self.live
+                && let [account] = live.accounts.as_slice()
+                && !bar.sidebar
+                && !account.can_send
+                && self.local.is_none()
+                && live.queue.is_none()
+            {
+                ui.row().w_fill().px(12).items_center().children(|ui| {
+                    ui.text(crate::i18n::label!("smtp-pending")).w_fill();
+                    if ui
+                        .button(crate::i18n::label!("finish-smtp"))
+                        .link()
+                        .clicked()
+                    {
+                        if let Some(editor) = &mut self.editor
+                            && !editor.save(&mut live.store)
+                        {
+                            return;
+                        }
+                        live.wizard = Some(Wizard::new(Some(account)));
+                        ui.request_repaint();
+                    }
+                });
             }
             self.buffers(ui);
             self.library(ui);

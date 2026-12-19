@@ -90,6 +90,7 @@ enum AddEntry {
 pub struct Posta {
     add_entry: Option<AddEntry>,
     focus_nav: bool,
+    mailto_prompt: Option<platform::Mailto>,
     desktop: Option<Desktop>,
     live: Option<live::Live>,
     startup_failure: Option<(Option<PathBuf>, crate::outbox::Error)>,
@@ -135,6 +136,7 @@ impl Default for Posta {
         Self {
             add_entry: None,
             focus_nav: false,
+            mailto_prompt: None,
             desktop: None,
             live: None,
             startup_failure: None,
@@ -304,6 +306,72 @@ impl Posta {
         self.live
             .as_ref()
             .is_some_and(|live| live.accounts.is_empty())
+    }
+
+    fn open_link(&mut self, link: platform::Mailto) {
+        if self.no_accounts() || self.startup_failure.is_some() {
+            if let Some(wizard) = self.live.as_mut().and_then(|live| live.wizard.as_mut()) {
+                wizard.pending_mailto = None;
+            }
+            self.mailto_prompt = Some(link);
+        } else {
+            self.compose_link(link);
+        }
+    }
+
+    fn compose_link(&mut self, link: platform::Mailto) {
+        let mut editor = Editor::mailto(link.to, link.subject, link.body);
+        editor.cc = link.cc;
+        editor.bcc = link.bcc;
+        self.compose(editor);
+    }
+
+    fn confirm_link(&mut self, ui: &mut Ui<'_>) {
+        const DIALOG: &str = "mailto-add";
+        if self.mailto_prompt.is_none() || self.startup_failure.is_some() {
+            return;
+        }
+        if !self.no_accounts() {
+            if let Some(link) = self.mailto_prompt.take() {
+                self.compose_link(link);
+            }
+            return;
+        }
+        if !ui.is_dialog_open(DIALOG) {
+            ui.open_dialog(DIALOG);
+        }
+        ui.dialog(DIALOG)
+            .title(crate::i18n::label!("mailto-add"))
+            .children(|ui| {
+                ui.text(crate::i18n::label!("mailto-add-help")).w_fill();
+                ui.row().w_fill().gap(8).children(|ui| {
+                    ui.spacer();
+                    if ui.button(crate::i18n::label!("cancel")).clicked() {
+                        self.mailto_prompt = None;
+                        ui.close_dialog(DIALOG);
+                    }
+                    if ui
+                        .button(crate::i18n::label!("add-account"))
+                        .primary()
+                        .clicked()
+                    {
+                        self.preferences.open = false;
+                        self.local = None;
+                        self.loading = None;
+                        self.reading = false;
+                        if let Some(live) = &mut self.live {
+                            let wizard = live.wizard.get_or_insert_with(|| {
+                                crate::components::wizard::Wizard::new(None)
+                            });
+                            wizard.pending_mailto = self.mailto_prompt.take();
+                        }
+                        ui.close_dialog(DIALOG);
+                    }
+                });
+            });
+        if ui.dialog_dismissed(DIALOG) {
+            self.mailto_prompt = None;
+        }
     }
 
     fn compose(&mut self, mut editor: Editor) {
@@ -601,18 +669,7 @@ impl App for Posta {
                         }
                     }
                     Activation::NewMessage => self.compose(Editor::default()),
-                    Activation::Compose {
-                        to,
-                        cc,
-                        bcc,
-                        subject,
-                        body,
-                    } => {
-                        let mut editor = Editor::mailto(to, subject, body);
-                        editor.cc = cc;
-                        editor.bcc = bcc;
-                        self.compose(editor)
-                    }
+                    Activation::Compose(link) => self.open_link(link),
                 }
             }
         }
@@ -683,6 +740,10 @@ impl App for Posta {
             self.message = Some(crate::i18n::Notice::SettingsFailed);
             return false;
         }
+        if let Some(live) = &mut self.live {
+            live.wizard = None;
+        }
+        self.mailto_prompt = None;
         true
     }
 
@@ -693,6 +754,7 @@ impl App for Posta {
             && ui.input().preedit.is_empty()
             && ui.take_key(Key::Escape);
         self.frame(ui);
+        self.confirm_link(ui);
         let quick = &mut self.preferences.quick;
         quick.menus(ui, cancel_menu);
         if let Some(choice) = quick.selected.take() {
@@ -827,6 +889,7 @@ impl Posta {
             live.reload = true;
         }
         if self.startup_failure.is_none()
+            && self.mailto_prompt.is_none()
             && !self.preferences.open
             && !self.preferences.quick.active()
             && self
