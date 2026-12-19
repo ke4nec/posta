@@ -252,6 +252,19 @@ impl Store {
     }
 
     pub fn fetch_body(&self, key: i64, profile: &Account, secret: Option<&str>) -> Result<Vec<u8>> {
+        self.fetch_body_cancelable(key, profile, secret, None)
+    }
+
+    pub(crate) fn fetch_body_cancelable(
+        &self,
+        key: i64,
+        profile: &Account,
+        secret: Option<&str>,
+        cancel: Option<&crate::account::SocketCancel>,
+    ) -> Result<Vec<u8>> {
+        if cancel.is_some_and(crate::account::SocketCancel::is_cancelled) {
+            return Err(Error::Canceled);
+        }
         let (folder, validity, uid, cached): (String, u32, u32, Option<Vec<u8>>) =
             self.0.query_row(
                 "SELECT folder,validity,uid,body FROM messages WHERE key=?1 AND account=?2",
@@ -271,18 +284,22 @@ impl Store {
             return Err(Error::LowSpace);
         }
         let secret = secret.ok_or(Error::SignIn)?;
-        self.download_body(key, profile, &folder, validity, uid, secret)
+        self.download_body(key, profile, &folder, validity, uid, secret, cancel)
+            .map_err(|error| cancel.map_or(error, |c| c.classify(error)))
             .inspect_err(|&error| {
-                crate::diagnostics::record(
-                    self.root(),
-                    &profile.id,
-                    crate::diagnostics::Phase::FetchBody,
-                    error,
-                    None,
-                );
+                if error != Error::Canceled {
+                    crate::diagnostics::record(
+                        self.root(),
+                        &profile.id,
+                        crate::diagnostics::Phase::FetchBody,
+                        error,
+                        None,
+                    );
+                }
             })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn download_body(
         &self,
         key: i64,
@@ -291,8 +308,10 @@ impl Store {
         validity: u32,
         uid: u32,
         secret: &str,
+        cancel: Option<&crate::account::SocketCancel>,
     ) -> Result<Vec<u8>> {
-        let mut session = profile.incoming.imap(&profile.id, secret)?;
+        let socket = profile.incoming.connect_cancelable(&profile.id, cancel)?;
+        let mut session = profile.incoming.imap_socket(secret, socket)?;
         let selected = session.examine(folder).map_err(|_| Error::Rejected)?;
         if selected.uid_validity != Some(validity) {
             return Err(Error::Conflict);
@@ -300,6 +319,9 @@ impl Store {
         let response = session
             .uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")
             .map_err(|_| Error::Network)?;
+        if cancel.is_some_and(crate::account::SocketCancel::is_cancelled) {
+            return Err(Error::Canceled);
+        }
         let raw = response
             .iter()
             .find(|f| f.uid == Some(uid))

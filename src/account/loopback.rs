@@ -58,6 +58,117 @@ fn command<S: Read + Write>(stream: &mut BufReader<S>, prefix: &str, reply: &str
 }
 
 #[test]
+fn body_download_logs_login_rejection_but_not_interrupted_login() {
+    use crate::diagnostics;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    let mut profile = Account::preset("reader@example.org");
+    db.0.execute(
+        "INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+         VALUES(1,?1,'INBOX',1,1,1,'','','','',0,0,0)",
+        [&profile.id],
+    ).unwrap();
+    for interrupt in [true, false] {
+        let (endpoint, server, acceptor) = fixture("localhost", false);
+        profile.incoming = endpoint;
+        let cancel = SocketCancel::default();
+        let stop = cancel.clone();
+        let peer = thread::spawn(move || {
+            let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+            stream.get_mut().write_all(b"* OK ready\r\n").unwrap();
+            command(
+                &mut stream,
+                "P3 CAPABILITY",
+                "* CAPABILITY IMAP4rev1\r\nP3 OK done\r\n",
+            );
+            let (tag, _) = imap_request(&mut stream, "LOGIN ");
+            if interrupt {
+                stop.cancel();
+            } else {
+                write!(stream.get_mut(), "{tag} NO rejected\r\n").unwrap();
+            }
+        });
+        let result = db.fetch_body_cancelable(1, &profile, Some("synthetic"), Some(&cancel));
+        peer.join().unwrap();
+        if interrupt {
+            assert_eq!(result, Err(Error::Canceled));
+            assert_eq!(diagnostics::log_bytes(dir.path()).unwrap(), 0);
+        } else {
+            assert_eq!(result, Err(Error::Auth));
+            cancel.cancel();
+            assert_eq!(cancel.classify(Error::Auth), Error::Auth);
+            let line = std::fs::read(dir.path().join("cache").join(diagnostics::LOGS[0])).unwrap();
+            let event: serde_json::Value = serde_json::from_slice(&line).unwrap();
+            assert_eq!(event["phase"], "FetchBody");
+            assert_eq!(event["error"], "Auth");
+        }
+    }
+}
+
+#[test]
+fn body_download_preserves_uid_conflicts_and_caches_the_matching_response() {
+    use crate::diagnostics;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    let mut profile = Account::preset("reader@example.org");
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    profile.incoming = endpoint;
+    db.0.execute(
+        "INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+         VALUES(1,?1,'INBOX',1,1,1,'','','','',0,0,0)",
+        [&profile.id],
+    ).unwrap();
+    let message = "From: reader@example.org\r\nSubject: test\r\n\r\nbody";
+    let peer = thread::spawn(move || {
+        for validity in [2, 1] {
+            let mut stream = BufReader::new(
+                acceptor
+                    .accept(accept(server.try_clone().unwrap()))
+                    .unwrap(),
+            );
+            stream.get_mut().write_all(b"* OK ready\r\n").unwrap();
+            command(
+                &mut stream,
+                "P3 CAPABILITY",
+                "* CAPABILITY IMAP4rev1\r\nP3 OK done\r\n",
+            );
+            imap_reply(&mut stream, "LOGIN ", "");
+            imap_reply(
+                &mut stream,
+                "EXAMINE ",
+                &format!("* 1 EXISTS\r\n* OK [UIDVALIDITY {validity}] valid\r\n"),
+            );
+            if validity == 1 {
+                let reply = format!(
+                    "* 1 FETCH (UID 1 BODY[] {{{}}}\r\n{message})\r\n",
+                    message.len()
+                );
+                imap_reply(&mut stream, "UID FETCH 1 ", &reply);
+            }
+        }
+    });
+    let fetch = || {
+        db.fetch_body_cancelable(
+            1,
+            &profile,
+            Some("synthetic"),
+            Some(&SocketCancel::default()),
+        )
+    };
+    assert_eq!(fetch(), Err(Error::Conflict));
+    let line = std::fs::read(dir.path().join("cache").join(diagnostics::LOGS[0])).unwrap();
+    let event: serde_json::Value = serde_json::from_slice(&line).unwrap();
+    assert_eq!(event["error"], "Conflict");
+    assert_eq!(fetch().unwrap(), message.as_bytes());
+    peer.join().unwrap();
+    assert_eq!(
+        db.fetch_body(1, &profile, None).unwrap(),
+        message.as_bytes()
+    );
+}
+
+#[test]
 fn encrypted_submission_recovers_attachment_and_checks_final_reply() {
     for upgrade in [true, false] {
         let (endpoint, server, acceptor) = fixture("localhost", upgrade);

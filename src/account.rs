@@ -6,7 +6,10 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
-    sync::{Arc, Condvar, LazyLock, Mutex},
+    sync::{
+        Arc, Condvar, LazyLock, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use zeroize::Zeroizing;
 
@@ -18,18 +21,69 @@ static AVAILABLE: Condvar = Condvar::new();
 struct ConnectionSlot(String);
 
 impl ConnectionSlot {
-    fn acquire(account: &str) -> Result<Self> {
+    fn acquire(account: &str, cancel: Option<&SocketCancel>) -> Result<Self> {
+        let is_cancelled = || cancel.is_some_and(SocketCancel::is_cancelled);
         let counts = CONNECTIONS.lock().unwrap();
         let (mut counts, timeout) = AVAILABLE
             .wait_timeout_while(counts, std::time::Duration::from_secs(25), |active| {
-                active.get(account).copied().unwrap_or_default() >= 2
+                !is_cancelled() && active.get(account).copied().unwrap_or_default() >= 2
             })
             .unwrap();
+        if is_cancelled() {
+            return Err(Error::Canceled);
+        }
         if timeout.timed_out() {
             return Err(Error::Network);
         }
         *counts.entry(account.to_owned()).or_default() += 1;
         Ok(Self(account.to_owned()))
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct SocketCancel(Arc<CancelState>);
+
+#[derive(Default)]
+struct CancelState {
+    dial: crate::platform::transport::DialCancel,
+    interrupted: AtomicBool,
+    // Observing a download must not keep its connection slot alive after an error.
+    active: Mutex<Weak<Connection>>,
+}
+
+impl SocketCancel {
+    pub fn is_cancelled(&self) -> bool {
+        self.0.dial.is_cancelled()
+    }
+
+    // TLS and IMAP can turn an aborted read into a handshake or login error.
+    pub fn classify(&self, error: Error) -> Error {
+        if self.0.interrupted.load(Ordering::Acquire) {
+            Error::Canceled
+        } else {
+            error
+        }
+    }
+
+    fn attach(&self, socket: &MailSocket) -> Result<()> {
+        let mut active = self.0.active.lock().unwrap();
+        if self.is_cancelled() {
+            return Err(Error::Canceled);
+        }
+        *active = Arc::downgrade(&socket.0);
+        Ok(())
+    }
+
+    pub fn cancel(&self) {
+        // Flip the flag under CONNECTIONS so waiters in ConnectionSlot::acquire cannot miss notify_all.
+        {
+            let _guard = CONNECTIONS.lock().unwrap();
+            self.0.dial.cancel();
+        }
+        if let Some(connection) = self.0.active.lock().unwrap().upgrade() {
+            MailSocket(connection).stop();
+        }
+        AVAILABLE.notify_all();
     }
 }
 
@@ -47,6 +101,7 @@ impl Drop for ConnectionSlot {
 
 struct Connection {
     stream: TcpStream,
+    cancel: Option<SocketCancel>,
     _slot: Option<ConnectionSlot>,
 }
 
@@ -60,26 +115,37 @@ impl From<TcpStream> for MailSocket {
     fn from(stream: TcpStream) -> Self {
         Self(Arc::new(Connection {
             stream,
+            cancel: None,
             _slot: None,
         }))
     }
 }
 
 impl MailSocket {
+    fn observe_io(&self, result: std::io::Result<usize>) -> std::io::Result<usize> {
+        if let Some(cancel) = &self.0.cancel
+            && cancel.is_cancelled()
+            && crate::platform::transport::was_stopped(&result)
+        {
+            cancel.0.interrupted.store(true, Ordering::Release);
+        }
+        result
+    }
+
     pub fn stop(&self) {
-        let _ = self.0.stream.shutdown(std::net::Shutdown::Both);
+        crate::platform::transport::stop(&self.0.stream);
     }
 }
 
 impl Read for MailSocket {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        (&self.0.stream).read(buf)
+        self.observe_io((&self.0.stream).read(buf))
     }
 }
 
 impl Write for MailSocket {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        (&self.0.stream).write(buf)
+        self.observe_io((&self.0.stream).write(buf))
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -214,12 +280,33 @@ impl Endpoint {
     }
 
     pub(crate) fn connect(&self, account: &str) -> Result<MailSocket> {
-        let slot = ConnectionSlot::acquire(account)?;
-        let stream = crate::platform::transport::connect(&self.host, self.port, &self.proxy)?;
-        Ok(MailSocket(Arc::new(Connection {
-            stream,
-            _slot: Some(slot),
-        })))
+        self.connect_cancelable(account, None)
+    }
+
+    pub(crate) fn connect_cancelable(
+        &self,
+        account: &str,
+        cancel: Option<&SocketCancel>,
+    ) -> Result<MailSocket> {
+        let slot = ConnectionSlot::acquire(account, cancel)?;
+        crate::platform::transport::connect(
+            &self.host,
+            self.port,
+            &self.proxy,
+            cancel.map(|c| &c.0.dial),
+            |stream| {
+                let socket = MailSocket(Arc::new(Connection {
+                    stream,
+                    cancel: cancel.cloned(),
+                    _slot: Some(slot),
+                }));
+                if let Some(cancel) = cancel {
+                    cancel.attach(&socket)?;
+                }
+                Ok(socket)
+            },
+        )
+        .map_err(|error| cancel.map_or(error, |c| c.classify(error)))
     }
 
     pub(crate) fn tls(&self, socket: MailSocket) -> Result<Secure> {
@@ -775,6 +862,127 @@ mod tests {
             Err(Error::Tls)
         ));
         join.join().unwrap();
+    }
+
+    #[test]
+    fn proxy_rejection_is_preserved_after_cancel() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = Endpoint {
+            proxy: format!("http://{addr}"),
+            ..Endpoint::new("imap.example", 993, "user")
+        };
+        let peer = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let mut stream = BufReader::new(socket);
+            let mut line = String::new();
+            while stream.read_line(&mut line).unwrap() != 0 && line != "\r\n" {
+                line.clear();
+            }
+            stream
+                .get_mut()
+                .write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                .unwrap();
+        });
+        let cancel = SocketCancel::default();
+        let account = format!("proxy-rejection-{addr}");
+        let result = endpoint.connect_cancelable(&account, Some(&cancel));
+        cancel.cancel();
+        assert_eq!(result.err(), Some(Error::Proxy));
+        assert_eq!(cancel.classify(Error::Proxy), Error::Proxy);
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn cancelling_http_connect_releases_the_account_slot() {
+        cancel_during_proxy_handshake(
+            "http",
+            b"CONNECT imap.example:993 HTTP/1.1\r\nHost: imap.example:993\r\n\r\n",
+        );
+    }
+
+    #[test]
+    fn cancelling_socks5_greeting_releases_the_account_slot() {
+        cancel_during_proxy_handshake("socks5", &[5, 1, 0]);
+    }
+
+    fn cancel_during_proxy_handshake(protocol: &str, request: &[u8]) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let endpoint = Endpoint {
+            proxy: format!("{protocol}://{address}"),
+            ..Endpoint::new("imap.example", 993, "user")
+        };
+        let account = format!("proxy-cancel-{address}");
+        let _sync = ConnectionSlot::acquire(&account, None).unwrap();
+        let cancel = SocketCancel::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let result = endpoint.connect_cancelable(&account, Some(&cancel));
+                tx.send(result.err()).unwrap();
+            });
+
+            // Wait for the request so cancellation happens while the proxy owes a reply.
+            let (mut peer, _) = listener.accept().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut bytes = vec![0; request.len()];
+            peer.read_exact(&mut bytes).unwrap();
+            assert_eq!(bytes, request);
+            cancel.cancel();
+            let outcome = rx.recv_timeout(Duration::from_secs(2));
+            drop(peer);
+            assert_eq!(outcome.unwrap(), Some(Error::Canceled));
+            let active = CONNECTIONS.lock().unwrap().get(&account).copied();
+            assert_eq!(active, Some(1));
+        });
+    }
+
+    #[test]
+    fn socket_cancel_wakes_slot_waiters_stops_active_socket_and_releases_slot() {
+        use std::sync::mpsc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = Endpoint {
+            proxy: String::new(),
+            ..Endpoint::new("127.0.0.1", listener.local_addr().unwrap().port(), "user")
+        };
+        let account = format!("cancel-test-{}", endpoint.port);
+        let first = endpoint.connect(&account).unwrap();
+        let second = endpoint.connect(&account).unwrap();
+
+        // A third waiter blocked on ConnectionSlot must wake immediately on cancel without holding a slot.
+        let cancel = SocketCancel::default();
+        let waiter_cancel = cancel.clone();
+        let waiter_endpoint = endpoint.clone();
+        let waiter_account = account.clone();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let result = waiter_endpoint.connect_cancelable(&waiter_account, Some(&waiter_cancel));
+            let _ = done_tx.send(result.err());
+        });
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        cancel.cancel();
+        assert_eq!(
+            done_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Some(Error::Canceled)
+        );
+        waiter.join().unwrap();
+
+        // Cancellation shuts down the stream; the last socket owner returns the slot.
+        let (_peer, _) = listener.accept().unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let live_cancel = SocketCancel::default();
+        live_cancel.attach(&second).unwrap();
+        live_cancel.cancel();
+        let mut buf = [0u8; 8];
+        assert_eq!(peer.read(&mut buf).unwrap(), 0);
+        drop((first, second));
+        assert!(!CONNECTIONS.lock().unwrap().contains_key(&account));
     }
 }
 #[cfg(test)]

@@ -73,6 +73,7 @@ fn remove_payload(raw: &[u8], mail: &Message<'_>, remove: Missing) -> Result<Vec
 }
 
 impl Store {
+    #[cfg(test)]
     pub fn read_mail(
         &self,
         key: i64,
@@ -80,7 +81,21 @@ impl Store {
         secret: Option<&str>,
         complete: bool,
     ) -> Result<crate::mail::Letter> {
+        self.read_mail_cancelable(key, profile, secret, complete, None)
+    }
+
+    pub(crate) fn read_mail_cancelable(
+        &self,
+        key: i64,
+        profile: &crate::account::Account,
+        secret: Option<&str>,
+        complete: bool,
+        cancel: Option<&crate::account::SocketCancel>,
+    ) -> Result<crate::mail::Letter> {
         use rusqlite::OptionalExtension;
+        if cancel.is_some_and(crate::account::SocketCancel::is_cancelled) {
+            return Err(Error::Canceled);
+        }
         if !complete {
             let cached: Option<(Vec<u8>, bool, String)> = self.0.query_row(
                 "SELECT p.mime,p.body_only,p.embedded FROM partial_cache p JOIN messages m ON m.key=p.message
@@ -112,7 +127,7 @@ impl Store {
                 return Ok(letter);
             }
         }
-        let raw = self.fetch_body(key, profile, secret)?;
+        let raw = self.fetch_body_cancelable(key, profile, secret, cancel)?;
         crate::mail::parse(&raw).map_err(|_| Error::Invalid)
     }
 

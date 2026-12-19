@@ -1,3 +1,6 @@
+mod dial;
+pub use dial::DialCancel;
+
 use crate::outbox::{Error, Result};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -148,18 +151,52 @@ impl ManualProxy {
     }
 }
 
-fn tcp(host: &str, port: u16) -> Result<TcpStream> {
-    let timeout = Duration::from_secs(12);
-    let socket = (host, port)
-        .to_socket_addrs()?
-        .find_map(|addr| TcpStream::connect_timeout(&addr, timeout).ok())
-        .ok_or(Error::Network)?;
+pub fn was_stopped(result: &std::io::Result<usize>) -> bool {
+    use windows_sys::Win32::Networking::WinSock::{
+        WSA_OPERATION_ABORTED, WSAEINTR, WSAENOTCONN, WSAESHUTDOWN,
+    };
+    match result {
+        Ok(bytes) => *bytes == 0,
+        Err(error) => matches!(
+            error.raw_os_error(),
+            Some(WSAEINTR | WSA_OPERATION_ABORTED | WSAESHUTDOWN | WSAENOTCONN)
+        ),
+    }
+}
+
+pub fn stop(stream: &TcpStream) {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::System::IO::CancelIoEx;
+
+    // Shutdown prevents new reads, but an outstanding Windows recv can still be waiting.
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+    // SAFETY: the borrowed stream keeps the socket live. This connection is being discarded.
+    unsafe {
+        CancelIoEx(stream.as_raw_socket() as _, std::ptr::null());
+    }
+}
+
+fn tcp(host: &str, port: u16, cancel: Option<&DialCancel>) -> Result<TcpStream> {
+    let socket = match cancel {
+        Some(cancel) => dial::tcp(host, port, cancel)?,
+        None => (host, port)
+            .to_socket_addrs()?
+            .find_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(12)).ok())
+            .ok_or(Error::Network)?,
+    };
     socket.set_read_timeout(Some(Duration::from_secs(25)))?;
     socket.set_write_timeout(Some(Duration::from_secs(25)))?;
     Ok(socket)
 }
 
-pub fn connect(host: &str, port: u16, mode: &str) -> Result<TcpStream> {
+/// Register the connected stream with its owner before any blocking proxy exchange.
+pub fn connect<S: Read + Write>(
+    host: &str,
+    port: u16,
+    mode: &str,
+    cancel: Option<&DialCancel>,
+    register: impl FnOnce(TcpStream) -> Result<S>,
+) -> Result<S> {
     if host.is_empty()
         || host.len() > 255
         || !host
@@ -175,10 +212,14 @@ pub fn connect(host: &str, port: u16, mode: &str) -> Result<TcpStream> {
         mode.to_owned()
     };
     if proxy.is_empty() {
-        return tcp(host, port);
+        return register(tcp(host, port, cancel)?);
     }
     let proxy = ManualProxy::parse(&proxy)?;
-    let stream = tcp(&proxy.host, proxy.port).map_err(|_| Error::Proxy)?;
+    let stream = tcp(&proxy.host, proxy.port, cancel).map_err(|error| match error {
+        Error::Network => Error::Proxy,
+        other => other,
+    })?;
+    let stream = register(stream)?;
     match proxy.protocol {
         ProxyProtocol::Http => tunnel(stream, host, port),
         ProxyProtocol::Socks5 => socks(stream, host, port),
@@ -186,7 +227,7 @@ pub fn connect(host: &str, port: u16, mode: &str) -> Result<TcpStream> {
     .map_err(|_| Error::Proxy)
 }
 
-fn tunnel(mut stream: TcpStream, host: &str, port: u16) -> Result<TcpStream> {
+fn tunnel<S: Read + Write>(mut stream: S, host: &str, port: u16) -> Result<S> {
     let target = if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
@@ -211,7 +252,7 @@ fn tunnel(mut stream: TcpStream, host: &str, port: u16) -> Result<TcpStream> {
     Err(Error::Proxy)
 }
 
-fn socks(mut stream: TcpStream, host: &str, port: u16) -> Result<TcpStream> {
+fn socks<S: Read + Write>(mut stream: S, host: &str, port: u16) -> Result<S> {
     stream.write_all(&[5, 1, 0])?;
     let mut hello = [0; 2];
     stream.read_exact(&mut hello)?;
@@ -323,7 +364,7 @@ mod tests {
                         .unwrap();
                 }
             });
-            let mut client = connect("imap.example", 993, &address).unwrap();
+            let mut client = connect("imap.example", 993, &address, None, Ok).unwrap();
             let mut greeting = [0; 4];
             client.read_exact(&mut greeting).unwrap();
             assert_eq!(&greeting, b"* OK");

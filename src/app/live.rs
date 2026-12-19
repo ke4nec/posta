@@ -24,6 +24,19 @@ use std::{
     time::Duration,
 };
 
+struct BodyDownload {
+    rx: Receiver<Result<mail::Letter>>,
+    cancel: Option<crate::account::SocketCancel>,
+}
+
+impl Drop for BodyDownload {
+    fn drop(&mut self) {
+        if let Some(cancel) = &self.cancel {
+            cancel.cancel();
+        }
+    }
+}
+
 pub(super) struct Live {
     pub store: Store,
     pub root: PathBuf,
@@ -45,7 +58,7 @@ pub(super) struct Live {
     refresh_body_index: bool,
     pub body: Option<mail::Letter>,
     pub body_error: Option<Error>,
-    downloading: Option<Receiver<Result<mail::Letter>>>,
+    downloading: Option<BodyDownload>,
 }
 
 impl Live {
@@ -268,13 +281,28 @@ impl Live {
             .get(&profile.id)
             .and_then(|w| w.passwords.as_ref().map(|p| p.incoming.clone()));
         let (tx, rx) = mpsc::channel();
-        self.downloading = Some(rx);
+        let cancel = crate::account::SocketCancel::default();
+        self.downloading = Some(BodyDownload {
+            rx,
+            cancel: Some(cancel.clone()),
+        });
         self.body_error = None;
         thread::spawn(move || {
+            if cancel.is_cancelled() {
+                return;
+            }
             let result = Store::open(&root).and_then(|db| {
-                db.read_mail(key, &profile, secret.as_ref().map(|s| s.as_str()), complete)
+                db.read_mail_cancelable(
+                    key,
+                    &profile,
+                    secret.as_ref().map(|s| s.as_str()),
+                    complete,
+                    Some(&cancel),
+                )
             });
-            let _ = tx.send(result);
+            if !cancel.is_cancelled() {
+                let _ = tx.send(result);
+            }
         });
     }
 
@@ -288,14 +316,16 @@ impl Live {
                 self.load_mail(key, owner, false);
             }
         }
-        if let Some(rx) = &self.downloading {
-            match rx.try_recv() {
+        if let Some(download) = &mut self.downloading {
+            match download.rx.try_recv() {
                 Ok(Ok(letter)) => {
+                    download.cancel = None;
                     self.body = Some(letter);
                     self.reload |= std::mem::take(&mut self.refresh_body_index);
                     self.downloading = None;
                 }
                 Ok(Err(e)) => {
+                    download.cancel = None;
                     self.body_error = Some(e);
                     self.downloading = None;
                 }
@@ -303,6 +333,7 @@ impl Live {
                     ui.request_repaint_after(Duration::from_millis(40))
                 }
                 Err(_) => {
+                    download.cancel = None;
                     self.body_error = Some(Error::Network);
                     self.downloading = None;
                 }

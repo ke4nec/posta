@@ -32,6 +32,7 @@ pub enum Error {
     Rejected,
     TooLarge,
     Conflict,
+    Canceled,
 }
 
 // A text shown only through `Error` is named `error-<cause>` after its variant. `uidl-short`
@@ -54,6 +55,7 @@ impl Error {
             Self::Invalid => crate::i18n::label!("error-invalid"),
             Self::TooLarge => crate::i18n::label!("error-too-large"),
             Self::Conflict => crate::i18n::label!("error-conflict"),
+            Self::Canceled => crate::i18n::label!("canceled"),
         }
     }
 }
