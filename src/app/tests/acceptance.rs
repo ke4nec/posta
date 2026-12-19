@@ -1273,6 +1273,18 @@ fn external_eml_opens_above_settings_and_the_outbox_without_losing_a_draft() {
     let draft = h.app.editor.as_ref().unwrap();
     assert!(draft.collapsed);
     assert_eq!(draft.body, "保留输入的正文");
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.local.is_none());
+    assert!(
+        h.app
+            .live
+            .as_ref()
+            .unwrap()
+            .queue
+            .as_ref()
+            .is_some_and(|queue| queue.folder == Folder::Outbox)
+    );
     h.app
         .preferences
         .enter(h.app.inbox.as_ref().unwrap().library.criteria.sort);

@@ -373,7 +373,7 @@ impl Desktop {
     pub fn poll(&mut self, app: &mut AppControl<'_>) -> Vec<Activation> {
         self.instance.wake_with(app.waker());
         let mut events = std::mem::take(&mut self.initial);
-        let mut focus = false;
+        let mut focus = !events.is_empty();
         for launch in self.instance.activations() {
             focus = true;
             events.extend(

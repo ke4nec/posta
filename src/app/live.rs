@@ -421,17 +421,21 @@ impl Live {
 impl Posta {
     pub(super) fn setup(&mut self, root: Option<PathBuf>) {
         let result = root
+            .clone()
             .ok_or(Error::Storage)
             .and_then(Live::open)
             .and_then(|live| {
                 self.transfers.start_preview_cleanup(live.root.clone());
                 self.inbox = Some(live.inbox()?);
+                if let Some(mail) = &mut self.local {
+                    mail.over_wizard = live.wizard.is_some();
+                }
                 self.live = Some(live);
                 Ok(())
             });
         if let Err(e) = result {
-            self.message = Some(crate::i18n::Notice::Error(e));
-            self.inbox = Some(Inbox::live(&[], vec![], vec![]));
+            self.inbox = None;
+            self.startup_failure = Some((root, e));
         }
     }
 
@@ -527,13 +531,32 @@ impl Posta {
     }
 
     pub(super) fn live_frame(&mut self, ui: &mut Ui<'_>) -> bool {
+        let file_over_wizard = self.file_over_wizard();
         let Some(live) = &mut self.live else {
             return false;
         };
         if let Some(wizard) = &mut live.wizard
-            && self.local.is_none()
+            && !file_over_wizard
             && self.loading.is_none()
+            && !self.preferences.open
         {
+            if let Some(message) = self.message {
+                let width = ui.window_size().0 - 24.;
+                ui.overlay(cpui::Place::At(12., 50.))
+                    .w(width)
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().children(|ui| {
+                            ui.text(message).w_fill();
+                            if crate::components::action(
+                                ui,
+                                cpui::IconName::Close,
+                                crate::i18n::label!("clear"),
+                            ) {
+                                self.message = None;
+                            }
+                        });
+                    });
+            }
             match wizard.show(
                 ui,
                 &live.store,

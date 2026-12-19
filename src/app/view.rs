@@ -602,14 +602,17 @@ impl Posta {
             if !batch_panel {
                 self.organize(ui);
             }
-            if self.queue_view(ui) {
+            if self.local.is_none() && self.queue_view(ui) {
                 return;
             }
             if narrow {
                 if batch_panel {
                     self.restore_list = true;
                     self.organize(ui);
-                } else if self.reading && !self.live.as_ref().is_some_and(|l| l.actions.selecting) {
+                } else if self.local.is_some()
+                    || self.loading.is_some()
+                    || (self.reading && !self.live.as_ref().is_some_and(|l| l.actions.selecting))
+                {
                     self.read(ui, true);
                 } else {
                     self.list(ui);
@@ -1092,7 +1095,7 @@ impl Posta {
             ui.column().fill().center().children(|ui| {
                 ui.text(crate::i18n::label!("opening"));
                 if ui.button(crate::i18n::label!("cancel")).clicked() {
-                    self.back();
+                    self.loading = None;
                 }
             });
             return;
@@ -1259,7 +1262,7 @@ impl Posta {
                     ui.request_repaint();
                 }
             }
-            Some(Command::Back) if narrow => self.back_to_list(),
+            Some(Command::Back) if narrow || self.local.is_some() => self.back_to_list(),
             Some(Command::Back) => self.back(),
             Some(Command::DownloadComplete) => {
                 if let (Some(live), Some(key), Some(owner)) = (&mut self.live, inbox.key(), owner) {

@@ -429,6 +429,7 @@ sent-folder = 已发送文件夹
 welcome-hint = 输入邮箱用户名，并选择或输入邮箱域名。
 invalid-username = 请输入有效的邮箱用户名
 invalid-domain = 请输入有效的邮箱域名
+accounts-unavailable = 无法读取账户
 continue = 继续
 dialog-back = 返回
 test-connection = 测试连接

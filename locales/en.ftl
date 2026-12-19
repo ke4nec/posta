@@ -429,6 +429,7 @@ sent-folder = Sent folder
 welcome-hint = Enter your email username, then choose or type a domain.
 invalid-username = Enter a valid email username
 invalid-domain = Enter a valid email domain
+accounts-unavailable = Could not load accounts
 continue = Continue
 dialog-back = Back
 test-connection = Test connection

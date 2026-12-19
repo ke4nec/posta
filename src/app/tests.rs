@@ -6117,3 +6117,23 @@ fn ac31_account_changes_and_onboarding_commit_together() {
     assert!(reopened.accounts.is_empty());
     assert!(reopened.store.onboarding_complete().unwrap());
 }
+
+#[test]
+fn ac31_failed_startup_retries_the_same_profile_without_completing_setup() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    store
+        .0
+        .execute("INSERT INTO profiles VALUES('broken','{}')", [])
+        .unwrap();
+    let mut h = window(480);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.settle();
+    assert!(h.find(Role::Label, "无法读取账户").is_some());
+    assert!(h.app.live.is_none());
+    store.0.execute("DELETE FROM profiles", []).unwrap();
+    h.click(Role::Button, "重试");
+    h.settle();
+    assert!(h.app.live.as_ref().unwrap().wizard.is_some());
+    assert!(!store.onboarding_complete().unwrap());
+}

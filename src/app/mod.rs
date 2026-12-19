@@ -64,6 +64,8 @@ pub fn options() -> Options {
 struct LocalMail {
     letter: Letter,
     sent_account: Option<String>,
+    return_to_reader: bool,
+    over_wizard: bool,
 }
 
 impl LocalMail {
@@ -71,6 +73,8 @@ impl LocalMail {
         Self {
             letter,
             sent_account: None,
+            return_to_reader: false,
+            over_wizard: false,
         }
     }
 }
@@ -78,6 +82,7 @@ impl LocalMail {
 pub struct Posta {
     desktop: Option<Desktop>,
     live: Option<live::Live>,
+    startup_failure: Option<(Option<PathBuf>, crate::outbox::Error)>,
     settings: crate::settings::Settings,
     save_settings: bool,
     saved: crate::settings::SavedSettings,
@@ -120,6 +125,7 @@ impl Default for Posta {
         Self {
             desktop: None,
             live: None,
+            startup_failure: None,
             settings: Default::default(),
             save_settings: false,
             saved: Default::default(),
@@ -229,19 +235,15 @@ impl Posta {
         self.local = Some(LocalMail {
             letter,
             sent_account: Some(account),
+            return_to_reader: false,
+            over_wizard: false,
         });
         self.reading = true;
     }
 
     fn load(&mut self, path: PathBuf) {
-        if let Some(live) = &mut self.live {
-            live.actions.clear_selection();
-        }
         let (tx, rx) = mpsc::channel();
-        self.reader = Reader::new(&self.settings);
         self.loading = Some(rx);
-        self.local = None;
-        self.reading = true;
         self.message = None;
         thread::spawn(move || {
             let _ = tx.send(mail::open(&path));
@@ -257,10 +259,18 @@ impl Posta {
     }
 
     fn back_to_list(&mut self) {
-        if self.reading {
+        let return_to_reader = self
+            .local
+            .as_ref()
+            .is_some_and(|mail| mail.return_to_reader);
+        if self.reading && !return_to_reader {
             self.focus_selected_row();
         }
         self.back();
+        if return_to_reader {
+            self.reading = true;
+            self.restore_list = false;
+        }
     }
 
     fn back(&mut self) {
@@ -274,7 +284,20 @@ impl Posta {
         self.reading = false;
     }
 
+    fn file_over_wizard(&self) -> bool {
+        self.local.as_ref().is_some_and(|mail| mail.over_wizard)
+    }
+
+    fn no_accounts(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| live.accounts.is_empty())
+    }
+
     fn compose(&mut self, mut editor: Editor) {
+        if self.no_accounts() || self.startup_failure.is_some() {
+            return;
+        }
         if self.sender_picker.is_some() {
             self.message = Some(crate::i18n::Notice::Conflict);
             return;
@@ -344,7 +367,7 @@ impl Posta {
     }
 
     fn receive(&mut self, ui: &mut Ui<'_>) {
-        if self.inbox.is_none() {
+        if self.inbox.is_none() && self.startup_failure.is_none() {
             let samples = self.samples.get_or_insert_with(|| {
                 let (tx, rx) = mpsc::channel();
                 thread::spawn(move || {
@@ -363,14 +386,27 @@ impl Posta {
             match rx.try_recv() {
                 Ok(result) => {
                     self.loading = None;
-                    self.reader = Reader::new(&self.settings);
                     match result {
                         Ok(letter) => {
-                            self.reveal_mail();
-                            self.local = Some(LocalMail::file(letter));
+                            self.suspend_overlays();
+                            self.reader = Reader::new(&self.settings);
+                            if let Some(live) = &mut self.live {
+                                live.actions.clear_selection();
+                            }
+                            let return_to_reader = self
+                                .local
+                                .as_ref()
+                                .map_or(self.reading, |mail| mail.return_to_reader);
+                            let over_wizard =
+                                self.live.as_ref().is_some_and(|live| live.wizard.is_some());
+                            self.local = Some(LocalMail {
+                                return_to_reader,
+                                over_wizard,
+                                ..LocalMail::file(letter)
+                            });
+                            self.reading = true;
                         }
                         Err(e) => {
-                            self.back();
                             if self.preferences.open {
                                 self.preferences.message = Some(e.into());
                             } else {
@@ -383,7 +419,7 @@ impl Posta {
                     ui.request_repaint_after(Duration::from_millis(15))
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.back();
+                    self.loading = None;
                     self.message = Some(crate::i18n::Notice::ReadFailed);
                 }
             }
@@ -766,12 +802,13 @@ impl Posta {
             }
             live.reload = true;
         }
-        if !self.preferences.open
+        if self.startup_failure.is_none()
+            && !self.preferences.open
             && !self.preferences.quick.active()
             && self
                 .live
                 .as_ref()
-                .is_none_or(|l| l.exit.is_none() && (l.wizard.is_none() || self.local.is_some()))
+                .is_none_or(|l| l.exit.is_none() && (l.wizard.is_none() || self.file_over_wizard()))
         {
             self.shortcuts(ui);
         }
@@ -823,7 +860,18 @@ impl Posta {
                         crate::components::window_controls(ui);
                     });
                 ui.column().fill().center().children(|ui| {
-                    ui.text(crate::i18n::label!("opening"));
+                    if let Some((_, error)) = &self.startup_failure {
+                        ui.text(crate::i18n::label!("accounts-unavailable"))
+                            .font_semibold();
+                        ui.text(error.message()).muted();
+                        if ui.button(crate::i18n::label!("retry")).primary().clicked() {
+                            let (root, _) = self.startup_failure.take().unwrap();
+                            self.setup(root.or_else(platform::data_root));
+                            ui.request_repaint();
+                        }
+                    } else {
+                        ui.text(crate::i18n::label!("opening"));
+                    }
                 });
             });
         }
