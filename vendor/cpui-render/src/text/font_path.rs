@@ -1,3 +1,6 @@
+// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.3.0:
+// 1. `walk` reads each entry's kind from the entry itself, saving a file query per font.
+//
 //! Font file lookup by name: CoreText on Apple platforms, fontconfig on Linux, and file names in
 //! the usual font directories otherwise. Each `unsafe` block has a `// SAFETY:` comment.
 
@@ -368,7 +371,12 @@ fn walk(dir: &std::path::Path, out: &mut Vec<(String, PathBuf)>, depth: usize) {
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        // The entry says what it is; only a link to a folder needs another query to follow it.
+        let folder = match entry.file_type() {
+            Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+            _ => path.is_dir(),
+        };
+        if folder {
             walk(&path, out, depth + 1);
             continue;
         }

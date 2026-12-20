@@ -1,3 +1,6 @@
+// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.3.0:
+// 1. `scan` reads the files on several threads when there are many, keeping the result of one.
+//
 //! Installed fonts: family listing and lenient lookup by name.
 //!
 //! macOS asks CoreText; other platforms read the name tables of font files.
@@ -119,6 +122,68 @@ pub(super) fn list() -> Vec<FontFamily> {
 /// without drawable glyphs.
 #[cfg(any(not(target_vendor = "apple"), all(test, target_os = "macos")))]
 fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFamily> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Mutex, PoisonError};
+
+    type Found = Vec<(String, (RegularRank, FontFamily))>;
+
+    let paths: Vec<&std::path::PathBuf> = paths.collect();
+    // Reading hundreds of files one after another delays a start by tens of milliseconds.
+    const LEAST: usize = 64;
+    const STRIDE: usize = 16;
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    if threads < 2 || paths.len() < LEAST {
+        return read(paths.into_iter())
+            .into_iter()
+            .map(|(_, (_, family))| family)
+            .collect();
+    }
+    let chunks: Vec<&[&std::path::PathBuf]> = paths.chunks(STRIDE).collect();
+    let threads = threads.min(chunks.len());
+    let parts: Vec<Mutex<Found>> = chunks.iter().map(|_| Mutex::new(Vec::new())).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let chunk = next.fetch_add(1, Ordering::Relaxed);
+                let Some(paths) = chunks.get(chunk) else {
+                    return;
+                };
+                let found = read(paths.iter().copied());
+                *parts[chunk].lock().unwrap_or_else(PoisonError::into_inner) = found;
+            });
+        }
+    });
+    // Chunks merge in the order they were read, so ties keep the face one thread would pick.
+    keep(parts.into_iter().map(|part| {
+        part.into_inner().unwrap_or_else(PoisonError::into_inner)
+    }))
+}
+
+/// Of the families each part read, in order, keeps per family the face nearest regular and, of
+/// equals, the one read first.
+#[cfg(any(not(target_vendor = "apple"), all(test, target_os = "macos")))]
+fn keep(
+    parts: impl IntoIterator<Item = Vec<(String, (RegularRank, FontFamily))>>,
+) -> Vec<FontFamily> {
+    use std::collections::HashMap;
+
+    let mut found = HashMap::new();
+    for part in parts {
+        for (key, entry) in part {
+            if found.get(&key).is_none_or(|(best, _)| entry.0 < *best) {
+                found.insert(key, entry);
+            }
+        }
+    }
+    found.into_values().map(|(_, family)| family).collect()
+}
+
+/// Reads `paths` into (normalized family name, rank and family), in the order given.
+#[cfg(any(not(target_vendor = "apple"), all(test, target_os = "macos")))]
+fn read<'a>(
+    paths: impl Iterator<Item = &'a std::path::PathBuf>,
+) -> Vec<(String, (RegularRank, FontFamily))> {
     use std::collections::HashMap;
 
     let mut found: HashMap<String, (RegularRank, FontFamily)> = HashMap::new();
@@ -157,7 +222,7 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
             }
         }
     }
-    found.into_values().map(|(_, family)| family).collect()
+    found.into_iter().collect()
 }
 
 /// Returns the family name, preferring the typographic one that groups all weights.
