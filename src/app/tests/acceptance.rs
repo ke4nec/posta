@@ -4,7 +4,13 @@ use std::time::Instant;
 
 fn mailbox() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let db = Store::open(dir.path()).unwrap();
+    seed(dir.path());
+    dir
+}
+
+/// Fills the data `root` with the synthetic mailbox the Release profiles read.
+fn seed(root: &std::path::Path) {
+    let db = Store::open(root).unwrap();
     for id in ["a", "b", "c"] {
         let mut profile = Account::preset(&format!("{id}@example.org"));
         profile.id = id.to_string();
@@ -40,7 +46,6 @@ fn mailbox() -> tempfile::TempDir {
         },
     )
     .unwrap();
-    dir
 }
 
 fn desktop(dir: &tempfile::TempDir) -> Harness<Posta> {
@@ -146,6 +151,170 @@ fn offline_first_frame_and_queries() {
         }
         report(query, times);
     }
+}
+
+/// The frames between a start and the mailbox: the window shows at once, and none of them
+/// waits for the index.
+#[test]
+#[ignore = "Release: the frames drawn while the mailbox opens on its thread"]
+fn opening_profile() {
+    let dir = mailbox();
+    let (mut ready, mut worst) = (Vec::new(), Vec::new());
+    for _ in 0..5 {
+        let mut h = Harness::with(
+            Setup::new()
+                .size(1280, 800)
+                .fonts(options().fonts)
+                .theme(Palette::theme(false)),
+            Posta::default(),
+        );
+        h.app.open(Some(dir.path().to_owned()));
+        let start = Instant::now();
+        let mut slowest = 0;
+        let mut drawn = 0;
+        while h.app.live.is_none() {
+            let at = Instant::now();
+            h.frame();
+            slowest = slowest.max(at.elapsed().as_micros());
+            drawn += 1;
+            assert!(start.elapsed() < Duration::from_secs(12));
+            thread::sleep(Duration::from_millis(1));
+        }
+        eprintln!("frames drawn while opening: {drawn}");
+        ready.push(start.elapsed().as_micros());
+        worst.push(slowest);
+    }
+    report("open-to-inbox", ready);
+    report("open-worst-frame", worst);
+}
+
+fn frames(h: &mut Harness<Posta>, count: usize) -> Vec<u128> {
+    (0..count)
+        .map(|_| {
+            let start = Instant::now();
+            h.frame();
+            start.elapsed().as_micros()
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "Release home page profile. With POSTA_PERF_PROFILE=<dir> it only seeds that directory."]
+fn home_profile() {
+    use base64::Engine as _;
+
+    let owned = tempfile::tempdir().unwrap();
+    let dir = owned.path();
+    if let Some(root) = std::env::var_os("POSTA_PERF_PROFILE") {
+        seed(std::path::Path::new(&root));
+        return;
+    }
+    seed(dir);
+
+    // The work startup does before the first frame.
+    let (mut open, mut inbox, mut index) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..10 {
+        let start = Instant::now();
+        let live = live::Live::open(dir.to_owned()).unwrap();
+        open.push(start.elapsed().as_micros());
+        let start = Instant::now();
+        let _ = live.inbox().unwrap();
+        inbox.push(start.elapsed().as_micros());
+        let start = Instant::now();
+        let _ = live.store.index().unwrap();
+        index.push(start.elapsed().as_micros());
+    }
+    report("live-open", open);
+    report("store-index", index);
+    report("inbox-snapshot", inbox);
+
+    let mut h = desktop(&owned);
+    wait_until(&mut h, |app| {
+        app.live
+            .as_ref()
+            .is_some_and(|live| !live.reading_body() && live.body.is_some())
+    });
+    h.settle();
+    report("inbox-idle-frame", frames(&mut h, 60));
+    // A local change shows in the frame that follows it, without indexing the mailbox.
+    let touches = (0..10)
+        .map(|n| {
+            let live = h.app.live.as_mut().unwrap();
+            let (key, header) = {
+                let inbox = h.app.inbox.as_ref().unwrap();
+                let id = inbox.selected.unwrap();
+                (inbox.records[inbox.headers[id].sample].key, id)
+            };
+            live.store
+                .change(key, crate::organize::Change::Star(n % 2 == 0))
+                .unwrap();
+            live.touch([key]);
+            let start = Instant::now();
+            h.frame();
+            assert_eq!(
+                h.app.inbox.as_ref().unwrap().headers[header].starred,
+                n % 2 == 0
+            );
+            start.elapsed().as_micros()
+        })
+        .collect();
+    report("local-touch-frame", touches);
+    // A snapshot of everything loads on a thread; the frames it takes are drawn meanwhile.
+    h.app.live.as_mut().unwrap().reload = true;
+    let start = Instant::now();
+    let mut worst = 0;
+    while start.elapsed() < Duration::from_millis(1500) {
+        let at = Instant::now();
+        h.frame();
+        worst = worst.max(at.elapsed().as_micros());
+        thread::sleep(Duration::from_millis(1));
+    }
+    eprintln!("snapshot-worst-frame p95={worst}us max={worst}us");
+    let scrolls = (0..300)
+        .map(|_| {
+            let start = Instant::now();
+            h.scroll_at((365., 460.), 0., 45.);
+            start.elapsed().as_micros()
+        })
+        .collect();
+    report("list-scroll", scrolls);
+
+    let html: String = (0..400)
+        .map(|i| {
+            format!(
+                "<p>段落 {i} 这是一段用于测量的正文，包含 <b>粗体</b> 与 <a href=\"https://example.org/{i}\">链接</a>。</p>"
+            )
+        })
+        .collect();
+    let mail = format!(
+        "From: Lin <lin@example.org>\r\nTo: me@example.org\r\nSubject: 长邮件\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+        base64::engine::general_purpose::STANDARD.encode(html.as_bytes())
+    );
+    let db = Store::open(dir).unwrap();
+    db.0.execute("UPDATE messages SET body=?1 WHERE key=1", [mail.as_bytes()])
+        .unwrap();
+    drop(db);
+    h.app.live.as_mut().unwrap().invalidate_mail();
+    h.app.jump = Some(0);
+    wait_until(&mut h, |app| {
+        app.live.as_ref().is_some_and(|live| {
+            !live.reading_body() && live.loaded == Some(1) && live.body.is_some()
+        })
+    });
+    h.settle();
+    let body = h.app.live.as_ref().unwrap().body.as_ref().unwrap();
+    assert!(body.document.0.len() > 300, "{}", body.document.0.len());
+    report("reader-idle-frame", frames(&mut h, 60));
+    let top = h.app.top;
+    let scrolls = (0..200)
+        .map(|_| {
+            let start = Instant::now();
+            h.scroll_at((800., 460.), 0., 45.);
+            start.elapsed().as_micros()
+        })
+        .collect();
+    report("reader-scroll", scrolls);
+    assert_eq!(h.app.top, top);
 }
 
 #[test]
