@@ -1504,7 +1504,7 @@ impl Posta {
                     if self.message == Some(crate::i18n::Notice::NeedComplete) {
                         self.message = None;
                     }
-                    live.download_complete(key, owner);
+                    live.download_complete(key, owner, ui.waker());
                     ui.request_repaint();
                 }
             }

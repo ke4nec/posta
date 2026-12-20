@@ -320,14 +320,14 @@ impl Live {
         self.downloading = None;
     }
 
-    pub fn download_complete(&mut self, key: i64, owner: usize) {
+    pub fn download_complete(&mut self, key: i64, owner: usize, waker: cpui::Waker) {
         if self.downloading.is_none() && self.loaded == Some(key) {
             self.refresh_body_index = true;
-            self.load_mail(key, owner, true);
+            self.load_mail(key, owner, true, waker);
         }
     }
 
-    fn load_mail(&mut self, key: i64, owner: usize, complete: bool) {
+    fn load_mail(&mut self, key: i64, owner: usize, complete: bool, waker: cpui::Waker) {
         let Some(profile) = self.accounts.get(owner).cloned() else {
             return;
         };
@@ -356,20 +356,22 @@ impl Live {
                     Some(&cancel),
                 )
             });
-            if !cancel.is_cancelled() {
-                let _ = tx.send(result);
+            if !cancel.is_cancelled() && tx.send(result).is_ok() {
+                // Drawn as soon as it is read: a cached body opens without a frame of waiting.
+                waker.wake();
             }
         });
     }
 
-    fn read(&mut self, key: Option<i64>, account: Option<usize>, ui: &mut Ui<'_>) {
+    /// Returns whether a downloaded body changed the index, so its record is reread.
+    fn read(&mut self, key: Option<i64>, account: Option<usize>, waker: cpui::Waker) -> bool {
         if key != self.loaded {
             self.loaded = key;
             self.body = None;
             self.body_error = None;
             self.downloading = None;
             if let (Some(key), Some(owner)) = (key, account) {
-                self.load_mail(key, owner, false);
+                self.load_mail(key, owner, false, waker);
             }
         }
         if let Some(download) = &mut self.downloading {
@@ -377,17 +379,16 @@ impl Live {
                 Ok(Ok(letter)) => {
                     download.cancel = None;
                     self.body = Some(letter);
-                    self.reload |= std::mem::take(&mut self.refresh_body_index);
                     self.downloading = None;
+                    return std::mem::take(&mut self.refresh_body_index);
                 }
                 Ok(Err(e)) => {
                     download.cancel = None;
                     self.body_error = Some(e);
                     self.downloading = None;
                 }
-                Err(mpsc::TryRecvError::Empty) => {
-                    ui.request_repaint_after(Duration::from_millis(40))
-                }
+                // The thread wakes the loop when it has the body.
+                Err(mpsc::TryRecvError::Empty) => {}
                 Err(_) => {
                     download.cancel = None;
                     self.body_error = Some(Error::Network);
@@ -395,6 +396,7 @@ impl Live {
                 }
             }
         }
+        false
     }
 
     pub(super) fn poll(
@@ -703,7 +705,8 @@ impl Posta {
             && !ui.is_dialog_open("advanced")
             && (self.reading || ui.window_size().0 >= 760.)
         {
-            if inbox.key() != live.loaded {
+            let key = inbox.key();
+            if key != live.loaded {
                 if live.loaded.is_some() {
                     self.reader = super::Reader::new(&self.settings);
                 }
@@ -711,11 +714,11 @@ impl Posta {
                     .selected
                     .is_some_and(|i| !inbox.records[inbox.headers[i].sample].cached);
             }
-            live.read(
-                inbox.key(),
-                inbox.selected.map(|id| inbox.headers[id].account),
-                ui,
-            );
+            let owner = inbox.selected.map(|id| inbox.headers[id].account);
+            // A body that was missing changed its record's preview and attachment flags.
+            if live.read(key, owner, ui.waker()) {
+                live.touch(key);
+            }
         }
         false
     }
