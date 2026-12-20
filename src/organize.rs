@@ -402,9 +402,20 @@ impl Store {
         Ok(())
     }
 
+    /// Whether a held trash action ran out of time. A read comes first: the write lock is taken
+    /// only when a move is due, so the interface thread never waits behind a sync that writes.
     pub fn local_trash(&mut self) -> Result<bool> {
-        let tx = self.0.transaction()?;
         let stamp = now();
+        let due: bool = self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM actions WHERE validity=0 AND kind='move' AND phase='ready'
+                AND due<=?1 AND message IN (SELECT key FROM messages WHERE validity=0))",
+            [stamp],
+            |r| r.get(0),
+        )?;
+        if !due {
+            return Ok(false);
+        }
+        let tx = self.0.transaction()?;
         let count=tx.execute("UPDATE messages SET folder=(SELECT target FROM actions WHERE message=messages.key AND kind='move')
             WHERE validity=0 AND key IN (SELECT message FROM actions WHERE validity=0 AND kind='move' AND phase='ready' AND due<=?1)",[stamp])?;
         tx.execute(
@@ -757,6 +768,29 @@ mod tests {
         assert!(db.local_trash().unwrap());
         assert_eq!(db.locate(1).unwrap().folder, "Trash");
         assert!(db.job_list("a").unwrap().is_empty());
+    }
+    #[test]
+    fn local_trash_takes_no_write_lock_before_a_move_is_due() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Store::open(root.path()).unwrap();
+        db.0.execute_batch("INSERT INTO folders VALUES('a','INBOX',0),('a','Trash',0);
+            INSERT INTO roles VALUES('a','trash','Trash');
+            INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+            VALUES('a','INBOX',0,4,0,'A','','same','',1,0,0);").unwrap();
+        let location = db.locate(1).unwrap();
+        db.trash_batch(&[(1, location)]).unwrap();
+        // Checked every second from the interface thread, also while a sync holds the
+        // write lock: a wait for it there is a frozen window.
+        let mut rival = Store::open(root.path()).unwrap();
+        let held = rival
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        db.0.busy_timeout(std::time::Duration::from_millis(50))
+            .unwrap();
+        assert!(!db.local_trash().unwrap());
+        assert_eq!(db.locate(1).unwrap().folder, "INBOX");
+        drop(held);
     }
     #[test]
     fn trash_batch_excludes_refused_moves_and_never_retracts_expired_or_changed_actions() {
