@@ -86,7 +86,7 @@ impl Posta {
                     if let Err(error) = live.store.complete_due(target, due) {
                         self.message = Some(crate::i18n::Notice::Error(error));
                     }
-                    live.reload = true;
+                    live.touch([target]);
                     self.last_tick = 0;
                 }
                 MailAction::Contacts | MailAction::Files => {

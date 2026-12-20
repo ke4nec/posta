@@ -1084,6 +1084,39 @@ fn reminder_editor_requires_confirmation_and_preserves_the_old_deadline() {
 }
 
 #[test]
+fn relinking_a_missing_reminder_refreshes_the_selected_mail_and_dismisses_the_old_notice() {
+    let (dir, mut db) = mixed_mailbox_copies();
+    db.0.execute(
+        "UPDATE messages SET account='work', validity=1, uid=11 WHERE key=2",
+        [],
+    )
+    .unwrap();
+    let tag = db.tag(None, "待报销", 0, 0).unwrap();
+    db.apply_tag(&[2], tag, true).unwrap();
+    db.priority(&[2], 1).unwrap();
+    let now = crate::outbox::now();
+    db.schedule(2, now - 60, now - 120).unwrap();
+    db.prune("work", "INBOX", 1, &[10].into()).unwrap();
+
+    let mut h = window(480);
+    h.app.setup(Some(dir.path().to_owned()));
+    let (token, _) = due_notice(&mut h, &mut db, now);
+    assert!(h.app.activate_reminder(&token));
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+    h.click(Role::Button, "关联到当前选中的同账户邮件");
+    h.frame();
+
+    assert!(h.app.center.notice(&token).is_none());
+    let target = &h.app.inbox.as_ref().unwrap().records[0];
+    assert_eq!(target.key, 1);
+    assert_eq!(target.reminder, Some(now - 60));
+    assert_eq!(target.tags, [tag]);
+    assert_eq!(target.priority, 1);
+    assert!(!h.app.live.as_ref().unwrap().reading());
+}
+
+#[test]
 fn notification_dismisses_search_and_previous_reminders_before_reading() {
     let (_dir, mut h, token) = due_trip(1280);
     h.settle();

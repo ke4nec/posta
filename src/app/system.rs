@@ -408,8 +408,8 @@ impl Posta {
             self.desktop.as_ref(),
         ) {
             Ok((changed, jump)) => {
-                if changed {
-                    live.reload = true;
+                if let Some(key) = changed {
+                    live.touch([key]);
                     self.last_tick = 0;
                 }
                 if let Some(key) = jump {

@@ -379,7 +379,7 @@ impl Center {
         key: Option<i64>,
         settings: &mut Settings,
         desktop: Option<&Desktop>,
-    ) -> Result<(bool, Option<i64>)> {
+    ) -> Result<(Option<i64>, Option<i64>)> {
         if std::mem::take(&mut self.open) {
             self.filter.clear();
             self.editor = None;
@@ -387,7 +387,7 @@ impl Center {
         }
         if !ui.is_dialog_open(PANEL) {
             self.editor = None;
-            return Ok((false, None));
+            return Ok((None, None));
         }
         let reminders = db.reminders()?;
         if let Some(target) = self.focus.take() {
@@ -398,7 +398,7 @@ impl Center {
         let mut jump = None;
         if let Some(editor) = &mut self.editor {
             if editor.show(ui, db, accounts, settings, &Local)? {
-                changed = Some(editor.key);
+                changed = Some((editor.key, editor.key));
                 self.editor = None;
             }
         } else {
@@ -534,18 +534,19 @@ impl Center {
             }
             if let Some((key, done)) = finish {
                 db.finish_reminder(key, done)?;
-                changed = Some(key);
+                changed = Some((key, key));
             }
             if let Some((key, target)) = link {
                 db.relink(key, target)?;
-                changed = Some(key);
+                changed = Some((key, target));
             }
         }
-        if let Some(key) = changed {
+        let refresh = changed.map(|(notice_key, mail_key)| {
             ui.request_repaint();
-            self.dismiss_notices(desktop, |member| member == key);
-        }
-        Ok((changed.is_some(), jump))
+            self.dismiss_notices(desktop, |member| member == notice_key);
+            mail_key
+        });
+        Ok((refresh, jump))
     }
 }
 
