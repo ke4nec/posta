@@ -921,11 +921,11 @@ impl Posta {
             self.layout(ui);
             if let Some(live) = &mut self.live {
                 match live.actions.trash_notice(ui, &mut live.store) {
-                    Ok(true) => {
-                        live.reload = true;
+                    Ok(Some(restored)) => {
+                        live.touch(restored);
                         live.refresh();
                     }
-                    Ok(false) => {}
+                    Ok(None) => {}
                     Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),
                 }
             }

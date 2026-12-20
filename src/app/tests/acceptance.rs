@@ -82,6 +82,15 @@ pub(super) fn wait_until(h: &mut Harness<Posta>, ready: impl Fn(&Posta) -> bool)
     }
 }
 
+/// Waits for the mailbox a thread reads at the interface's request: a snapshot after a change
+/// that reindexes, or the one after a retry. A frame after the click shows it, and a test
+/// harness's waker asks for none.
+pub(super) fn snapshot(h: &mut Harness<Posta>) {
+    wait_until(h, |app| {
+        app.live.as_ref().is_none_or(|live| !live.reading())
+    });
+}
+
 #[test]
 #[ignore = "Release, synthetic offline profiles and rendered frames"]
 fn offline_first_frame_and_queries() {
@@ -2165,6 +2174,7 @@ fn pinned_folders_keep_account_identity_and_unread_navigation_stays_in_scope() {
     h.click(Role::Button, "整理");
     h.settle();
     h.click(Role::MenuItem, "取消固定");
+    snapshot(&mut h);
     h.settle();
     assert!(h.find(Role::Link, home).is_none());
     assert!(h.find(Role::Link, work).is_some());
@@ -2514,7 +2524,7 @@ fn arrivals_follow_the_view_and_preserve_scroll_and_selection() {
     let live = h.app.live.as_mut().unwrap();
     live.arrivals
         .extend(db.arrivals(&account.id, Some((1, 32)), 1, 33).unwrap());
-    live.sync_changed = true;
+    live.snapshot = true;
     wait_until(&mut h, |app| app.inbox.as_ref().unwrap().pending == 1);
     h.settle();
     let after = h.app.inbox.as_ref().unwrap();
@@ -2575,7 +2585,7 @@ fn scrolling_with_incremental_delivery() {
         while start.elapsed() < Duration::from_secs(60) {
             let t = Instant::now();
             if rx.try_iter().count() > 0 {
-                h.app.live.as_mut().unwrap().sync_changed = true;
+                h.app.live.as_mut().unwrap().snapshot = true;
             }
             h.scroll_at((365., 460.), 0., 45.);
             times.push(t.elapsed().as_micros());

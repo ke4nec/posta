@@ -367,7 +367,8 @@ pub struct Organizer {
 }
 
 impl Organizer {
-    pub fn trash_notice(&mut self, ui: &mut Ui<'_>, store: &mut Store) -> Result<bool> {
+    /// Returns the keys a dismissal of the notice restored, when the user undid a trash action.
+    pub fn trash_notice(&mut self, ui: &mut Ui<'_>, store: &mut Store) -> Result<Option<Vec<i64>>> {
         let stamp = millis();
         let notice = self
             .trash_notices
@@ -379,7 +380,7 @@ impl Organizer {
             super::transition(),
         );
         let Some(notice) = notice else {
-            return Ok(false);
+            return Ok(None);
         };
         let batch = &notice.batch;
         let remaining = batch.deadline_ms - stamp;
@@ -390,18 +391,19 @@ impl Organizer {
         });
         match event {
             Some(NoticeAction::Undo) => {
+                let restored = batch.keys().collect();
                 let removed = store.undo_trash(batch)?;
                 self.summary = Some(Summary::Undone(removed, batch.len()));
                 self.trash_notices.pop();
                 ui.request_repaint();
-                Ok(true)
+                Ok(Some(restored))
             }
             Some(NoticeAction::Dismiss) => {
                 notice.dismissed = true;
                 ui.request_repaint();
-                Ok(false)
+                Ok(None)
             }
-            None => Ok(false),
+            None => Ok(None),
         }
     }
 
@@ -689,6 +691,8 @@ impl Organizer {
         Ok(false)
     }
 
+    /// `touched` names the mail whose records a change made, which a caller can reread in place.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
@@ -697,6 +701,7 @@ impl Organizer {
         selection: Selection<'_>,
         rendered: bool,
         auto: &mut u8,
+        touched: &mut Vec<i64>,
     ) -> Result<bool> {
         let mut changed = false;
         let mut change = None;
@@ -877,6 +882,7 @@ impl Organizer {
         if let Some((id, key)) = redo {
             store.reapply(id, key)?;
             changed = true;
+            touched.push(key);
         }
         if let Some((id, copy)) = resolve {
             store.resolve(id, copy)?;
@@ -965,6 +971,9 @@ impl Organizer {
             None
         };
         let mut missing = trash.as_ref().is_some_and(|batch| batch.missing_mapping);
+        if let Some(batch) = &trash {
+            touched.extend(batch.keys());
+        }
         for (key, location) in targets {
             let account = &location.account;
             let count = counts.entry(account.clone()).or_default();
@@ -992,6 +1001,7 @@ impl Organizer {
             };
             if store.change(key, action).is_ok() {
                 count.0 += 1;
+                touched.push(key);
             } else {
                 count.1 += 1;
             }

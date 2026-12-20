@@ -42,7 +42,10 @@ pub(super) struct Live {
     pub root: PathBuf,
     indexing: Option<Receiver<Result<bool>>>,
     background: Option<Receiver<Result<Vec<crate::sync::Record>>>>,
-    pub(super) sync_changed: bool,
+    /// A snapshot of the mailbox is wanted; one loads while none is in flight.
+    pub(super) snapshot: bool,
+    /// Records a local change touched, reread in place before the next frame is laid out.
+    patch: Vec<i64>,
     pub(super) arrivals: std::collections::HashSet<i64>,
     pub accounts: Vec<Account>,
     pub wizard: Option<Wizard>,
@@ -93,7 +96,8 @@ impl Live {
         Ok(Self {
             indexing,
             background: None,
-            sync_changed: false,
+            snapshot: false,
+            patch: Vec::new(),
             arrivals: Default::default(),
             store,
             root,
@@ -135,14 +139,57 @@ impl Live {
     // Coalesce network updates while one snapshot is loading. Local actions take priority.
     pub(super) fn discard_snapshot(&mut self) {
         self.background = None;
-        self.sync_changed = false;
+        self.snapshot = false;
     }
 
-    fn next_inbox(&mut self, local_change: bool, waker: cpui::Waker) -> Result<Option<Inbox>> {
-        if local_change {
-            self.discard_snapshot();
-            return self.inbox().map(Some);
+    /// A snapshot is wanted or the thread reading it has not handed it over yet.
+    #[cfg(test)]
+    pub(super) fn reading(&self) -> bool {
+        self.snapshot || self.background.is_some()
+    }
+
+    /// Names records a local change touched. Their rows are reread before the next frame is laid
+    /// out, so the list shows the change at once without indexing the mailbox again.
+    pub fn touch(&mut self, keys: impl IntoIterator<Item = i64>) {
+        self.patch.extend(keys);
+    }
+
+    /// Reread the changed rows. A snapshot already in flight may still contain their old values.
+    fn refresh_records(&mut self, inbox: &mut Inbox, keys: &[i64]) -> Result<()> {
+        self.reload |= self.background.is_some();
+        let mut fresh = HashMap::with_capacity(keys.len());
+        for key in keys {
+            fresh.insert(*key, self.store.record(*key)?);
         }
+        let mut unread = vec![0; self.accounts.len()];
+        let mut complete = true;
+        for h in &mut inbox.headers {
+            let r = &mut inbox.records[h.sample];
+            if let Some(record) = fresh.get_mut(&r.key) {
+                match record.take() {
+                    // Body matches are found by the library, not stored.
+                    Some(mut record) => {
+                        (record.body_hit, record.body_field_hit) = (r.body_hit, r.body_field_hit);
+                        record.snippet = std::mem::take(&mut r.snippet);
+                        *r = record;
+                    }
+                    None => complete = false,
+                }
+            }
+            (h.unread, h.starred) = (r.unread, r.starred);
+            unread[h.account] += usize::from(r.unread && r.folder == "INBOX");
+        }
+        if !complete {
+            self.reload = true;
+            return Ok(());
+        }
+        inbox.unread = unread;
+        inbox.refresh();
+        Ok(())
+    }
+
+    // A snapshot never loads on the interface thread: indexing a large mailbox would freeze it.
+    fn next_inbox(&mut self, waker: cpui::Waker) -> Result<Option<Inbox>> {
         let mut next = None;
         if let Some(rx) = &self.background {
             match rx.try_recv() {
@@ -157,7 +204,7 @@ impl Live {
                 }
             }
         }
-        if std::mem::take(&mut self.sync_changed) {
+        if std::mem::take(&mut self.snapshot) {
             let (tx, rx) = mpsc::channel();
             self.background = Some(rx);
             let root = self.root.clone();
@@ -355,20 +402,26 @@ impl Live {
         waker: cpui::Waker,
         desktop: Option<&mut platform::Desktop>,
         notify: bool,
-    ) -> Result<bool> {
-        let mut reload = std::mem::take(&mut self.reload);
+    ) -> Result<()> {
+        // A local change outranks the snapshot in flight, which may predate it.
+        if std::mem::take(&mut self.reload) {
+            self.discard_snapshot();
+            self.snapshot = true;
+        }
         if let Some(rx) = &self.indexing
             && let Ok(result) = rx.try_recv()
         {
             self.indexing = None;
-            self.sync_changed |= result?;
+            self.snapshot |= result?;
         }
         let stamp = now();
         if stamp < self.next_check && self.next_check <= stamp + 1 {
-            return Ok(reload);
+            return Ok(());
         }
         self.next_check = stamp + 1;
-        reload |= self.store.local_trash()?;
+        if self.store.local_trash()? {
+            self.snapshot = true;
+        }
         self.actions.issues = self.store.issues()?;
         if self.actions.expire_trash(stamp) {
             self.refresh();
@@ -381,7 +434,7 @@ impl Live {
             }
             Ok(())
         })?;
-        Ok(reload)
+        Ok(())
     }
 
     pub(super) fn poll_accounts(
@@ -408,7 +461,7 @@ impl Live {
                 }
             }
             if worker.poll(&self.root, account, &self.store, self.exit.is_some())? {
-                self.sync_changed = true;
+                self.snapshot = true;
                 let arrivals = self
                     .store
                     .collect_arrivals(&account.id, worker.completed_sync)?;
@@ -452,10 +505,16 @@ impl Posta {
         let (Some(live), Some(inbox)) = (&mut self.live, &mut self.inbox) else {
             return;
         };
+        if !live.patch.is_empty() {
+            let keys = std::mem::take(&mut live.patch);
+            if let Err(error) = live.refresh_records(inbox, &keys) {
+                self.message = Some(crate::i18n::Notice::Error(error));
+            }
+        }
         let check_date = now() >= live.next_check;
         let update = live
             .poll(waker.clone(), self.desktop.as_mut(), self.settings.notify)
-            .and_then(|local| live.next_inbox(local, waker));
+            .and_then(|()| live.next_inbox(waker));
         match update {
             Ok(Some(mut next)) => {
                 let key = inbox.key();
@@ -610,9 +669,8 @@ impl Posta {
                             live.wizard.take().and_then(|wizard| wizard.pending_mailto);
                         live.next_check = 0;
                         live.loaded = None;
-                        if let Ok(index) = live.inbox() {
-                            self.inbox = Some(index);
-                        }
+                        // The list keeps the accounts it shows until a snapshot has the new one.
+                        live.snapshot = true;
                         self.last_tick = 0;
                         if let Some(link) = pending_mailto {
                             if live.accounts.iter().any(|account| account.can_send) {
@@ -703,6 +761,7 @@ impl Posta {
                 .is_some_and(|mail| mail.missing != Some(crate::cache::Missing::Body))
             && live.loaded == inbox.key()
             && (ui.window_size().0 >= 760. || self.reading);
+        let mut touched = Vec::new();
         let result = live.actions.show(
             ui,
             &mut live.store,
@@ -713,10 +772,16 @@ impl Posta {
             },
             rendered,
             &mut self.settings.auto_read,
+            &mut touched,
         );
         match result {
             Ok(true) => {
-                live.reload = true;
+                // A change to known mail is shown at once; folder operations need the mailbox.
+                if touched.is_empty() {
+                    live.reload = true;
+                } else {
+                    live.touch(touched);
+                }
                 live.refresh();
             }
             Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),

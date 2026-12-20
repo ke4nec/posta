@@ -133,6 +133,37 @@ pub fn encode_folder(name: &str) -> String {
     out
 }
 
+/// Every record a view can list, unordered. `Store::index` sorts them and `Store::record` keeps
+/// one, so a local change rereads its own rows instead of the whole mailbox.
+const INDEX: &str = "WITH folder_state AS MATERIALIZED (
+        SELECT f.account, f.name, f.validity,
+            EXISTS(SELECT 1 FROM roles WHERE account=f.account AND name=f.name AND role='junk') AS junk,
+            EXISTS(SELECT 1 FROM roles WHERE account=f.account AND name=f.name AND role='trash') AS trash,
+            NOT EXISTS(SELECT 1 FROM rights WHERE account=f.account AND folder=f.name AND validity=f.validity AND kind IN ('all','star'))
+            AND NOT EXISTS(SELECT 1 FROM roles WHERE account=f.account AND name=f.name AND role='drafts')
+            AND NOT EXISTS(SELECT 1 FROM folder_ops WHERE account=f.account AND folder=f.name AND state!='failed') AS star_writable
+        FROM folders f
+    )
+    SELECT m.key,m.account,m.folder,m.sender,m.address,m.subject,m.preview,m.stamp,
+    m.unread,m.starred,m.attachment,
+    EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND phase NOT IN ('conflict','preview')),
+    f.junk, f.trash,
+    (SELECT group_concat(tag) FROM tagged WHERE message=m.key),coalesce(p.value,0),
+    s.recipients,s.cc,s.files,s.bytes,(m.body IS NOT NULL OR c.body_only IS 1),(SELECT due FROM reminders WHERE message=m.key AND done=0),
+    (m.body IS NOT NULL OR c.body_only IS 0),
+    CASE WHEN m.folder != 'INBOX' THEN EXISTS(
+        SELECT 1 FROM actions a WHERE a.message=m.key AND a.kind='move'
+        AND a.target='INBOX' AND a.phase IN ('ready','transferring','copied')
+    ) ELSE 0 END,
+    f.star_writable
+    FROM messages m
+    JOIN folder_state f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
+    LEFT JOIN partial_cache c ON c.message=m.key
+    LEFT JOIN search_content s ON s.message=m.key
+    LEFT JOIN priorities p ON p.message=m.key
+    WHERE NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key)
+      AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped')";
+
 impl Store {
     pub fn collect_arrivals(&self, account: &str, completed: bool) -> Result<Vec<i64>> {
         use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
@@ -194,39 +225,18 @@ impl Store {
     }
 
     pub fn index(&self) -> Result<Vec<Record>> {
-        let mut query = self.0.prepare(
-            "WITH folder_state AS MATERIALIZED (
-                SELECT f.account, f.name, f.validity,
-                    EXISTS(SELECT 1 FROM roles WHERE account=f.account AND name=f.name AND role='junk') AS junk,
-                    EXISTS(SELECT 1 FROM roles WHERE account=f.account AND name=f.name AND role='trash') AS trash,
-                    NOT EXISTS(SELECT 1 FROM rights WHERE account=f.account AND folder=f.name AND validity=f.validity AND kind IN ('all','star'))
-                    AND NOT EXISTS(SELECT 1 FROM roles WHERE account=f.account AND name=f.name AND role='drafts')
-                    AND NOT EXISTS(SELECT 1 FROM folder_ops WHERE account=f.account AND folder=f.name AND state!='failed') AS star_writable
-                FROM folders f
-            )
-            SELECT m.key,m.account,m.folder,m.sender,m.address,m.subject,m.preview,
-            m.stamp,m.unread,m.starred,m.attachment,
-            EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND phase NOT IN ('conflict','preview')),
-            f.junk, f.trash,
-            (SELECT group_concat(tag) FROM tagged WHERE message=m.key),coalesce(p.value,0),
-            s.recipients,s.cc,s.files,s.bytes,(m.body IS NOT NULL OR c.body_only IS 1),(SELECT due FROM reminders WHERE message=m.key AND done=0),
-            (m.body IS NOT NULL OR c.body_only IS 0),
-            CASE WHEN m.folder != 'INBOX' THEN EXISTS(
-                SELECT 1 FROM actions a WHERE a.message=m.key AND a.kind='move'
-                AND a.target='INBOX' AND a.phase IN ('ready','transferring','copied')
-            ) ELSE 0 END,
-            f.star_writable
-            FROM messages m
-            JOIN folder_state f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
-            LEFT JOIN partial_cache c ON c.message=m.key
-            LEFT JOIN search_content s ON s.message=m.key
-            LEFT JOIN priorities p ON p.message=m.key
-            WHERE NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key)
-              AND NOT EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND a.phase='unmapped')
-            ORDER BY stamp DESC,key DESC",
-        )?;
+        self.indexed(&format!("{INDEX} ORDER BY stamp DESC,key DESC"), [])
+    }
+
+    /// The indexed record of `key`, or `None` when no view lists it.
+    pub fn record(&self, key: i64) -> Result<Option<Record>> {
+        Ok(self.indexed(&format!("{INDEX} AND m.key=?1"), [key])?.pop())
+    }
+
+    fn indexed(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Record>> {
+        let mut query = self.0.prepare_cached(sql)?;
         Ok(query
-            .query_map([], |row| {
+            .query_map(params, |row| {
                 Ok(Record {
                     key: row.get(0)?,
                     account: row.get(1)?,

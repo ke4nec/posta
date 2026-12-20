@@ -170,7 +170,15 @@ impl Posta {
                 self.message = Some(crate::i18n::Notice::Error(e));
             }
             lib.tags_open = ui.is_dialog_open("tags");
-            live.reload |= std::mem::take(&mut lib.needs_reload);
+            if std::mem::take(&mut lib.needs_reload) {
+                // The catalog holds tags and groups; the mail that was tagged is reread.
+                match live.store.catalog() {
+                    Ok(catalog) => lib.catalog = catalog,
+                    Err(e) => self.message = Some(crate::i18n::Notice::Error(e)),
+                }
+                lib.validate(&live.accounts, &inbox.folders);
+                live.touch(keys);
+            }
         }
         if lib.active() || !inbox.query.is_empty() {
             ui.row()

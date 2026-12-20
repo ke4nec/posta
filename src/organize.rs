@@ -38,6 +38,11 @@ impl TrashBatch {
         self.operations.len()
     }
 
+    /// The messages the batch trashed.
+    pub fn keys(&self) -> impl Iterator<Item = i64> + '_ {
+        self.operations.keys().copied()
+    }
+
     pub fn due(&self) -> i64 {
         // The durable queue stores seconds. Never let a worker start inside the undo window.
         (self.deadline_ms + 999) / 1000

@@ -1249,7 +1249,7 @@ impl Posta {
                     .change(key, crate::organize::Change::Star(!header.starred))
                 {
                     Ok(()) => {
-                        live.reload = true;
+                        live.touch([key]);
                         live.refresh();
                     }
                     Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),

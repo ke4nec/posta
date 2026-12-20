@@ -1367,13 +1367,13 @@ fn remote_content_consent_expires_on_automatic_selection_change() {
     allow_cover_and_wait(&mut h, &listener);
     db.0.execute("UPDATE messages SET starred=1 WHERE uid=2", [])
         .unwrap();
-    h.app.live.as_mut().unwrap().sync_changed = true;
+    h.app.live.as_mut().unwrap().snapshot = true;
     acceptance::wait_until(&mut h, |app| app.inbox.as_ref().unwrap().headers[0].starred);
     h.settle();
     assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_none());
     db.0.execute("UPDATE messages SET folder='Junk' WHERE uid=2", [])
         .unwrap();
-    h.app.live.as_mut().unwrap().sync_changed = true;
+    h.app.live.as_mut().unwrap().snapshot = true;
     wait_for_message(&mut h, "Message 1");
     assert!(h.find(Role::Button, zh::LOAD_IMAGES).is_some());
     assert_eq!(
@@ -2747,6 +2747,7 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
         rusqlite::params![profile.id,include_bytes!("../../assets/mail/ride.eml").as_slice()]).unwrap();
     let second = db.0.last_insert_rowid();
     h.app.live.as_mut().unwrap().reload = true;
+    acceptance::snapshot(&mut h);
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(first));
     h.click(Role::TextInput, zh::SEARCH);
@@ -6120,6 +6121,90 @@ fn ac31_account_changes_and_onboarding_commit_together() {
     let reopened = live::Live::open(root.to_owned()).unwrap();
     assert!(reopened.accounts.is_empty());
     assert!(reopened.wizard.is_none());
+}
+
+#[test]
+fn a_local_change_shows_in_the_next_frame_without_indexing_the_mailbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("reader@example.org");
+    profile.save(&store, None).unwrap();
+    store
+        .0
+        .execute_batch(&format!(
+            "INSERT INTO folders VALUES('{id}','INBOX',1);
+            INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+            VALUES('{id}','INBOX',1,1,100,'林夏','a@example.org','第一封','',1,0,0),
+                   ('{id}','INBOX',1,2,90,'林夏','a@example.org','第二封','',1,0,0);",
+            id = profile.id
+        ))
+        .unwrap();
+    drop(store);
+    let mut h = window(1280);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.settle();
+    let row = |h: &Harness<Posta>, key: i64| {
+        let inbox = h.app.inbox.as_ref().unwrap();
+        let id = inbox
+            .headers
+            .iter()
+            .position(|head| inbox.records[head.sample].key == key)
+            .unwrap();
+        (inbox.headers[id].starred, inbox.headers[id].unread)
+    };
+    let keys = |h: &Harness<Posta>| {
+        let inbox = h.app.inbox.as_ref().unwrap();
+        inbox
+            .headers
+            .iter()
+            .map(|head| inbox.records[head.sample].key)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!((row(&h, 1), row(&h, 2)), ((false, true), (false, true)));
+    assert_eq!(h.app.inbox.as_ref().unwrap().unread, [2]);
+    for (change, after, unread) in [
+        (crate::organize::Change::Star(true), (true, true), vec![2]),
+        (crate::organize::Change::Read(true), (true, false), vec![1]),
+    ] {
+        let live = h.app.live.as_mut().unwrap();
+        live.store.change(1, change).unwrap();
+        live.touch([1]);
+        h.frame();
+        assert_eq!(row(&h, 1), after);
+        assert_eq!(h.app.inbox.as_ref().unwrap().unread, unread);
+    }
+    // Nothing asked for a snapshot: the mailbox was not indexed again.
+    assert!(!h.app.live.as_ref().unwrap().reading());
+
+    // Let a snapshot finish reading the old state, but leave its result in the channel.
+    let (tx, ready) = mpsc::channel();
+    h.app.live.as_mut().unwrap().snapshot = true;
+    h.app
+        .poll_inbox(cpui::Waker::new(move || tx.send(()).unwrap()));
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    let live = h.app.live.as_mut().unwrap();
+    live.store
+        .change(2, crate::organize::Change::Read(true))
+        .unwrap();
+    live.touch([2]);
+    h.frame();
+    assert_eq!(row(&h, 2), (false, false));
+    assert_eq!(h.app.inbox.as_ref().unwrap().unread, [0]);
+    acceptance::snapshot(&mut h);
+    assert_eq!(h.app.inbox.as_ref().unwrap().unread, [0]);
+
+    // A record the mailbox no longer holds cannot be reread: the list needs a snapshot.
+    let live = h.app.live.as_mut().unwrap();
+    live.store
+        .0
+        .execute("DELETE FROM messages WHERE key=1", [])
+        .unwrap();
+    live.touch([1]);
+    h.frame();
+    assert!(h.app.live.as_ref().unwrap().reading());
+    acceptance::snapshot(&mut h);
+    h.settle();
+    assert_eq!(keys(&h), [2]);
 }
 
 #[test]
