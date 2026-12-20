@@ -1063,8 +1063,13 @@ impl Posta {
                 .show(|ui, row| {
                     let id = inbox.visible[row];
                     let h = &inbox.headers[id];
+                    // Days and times are formatted here, for the rows shown, not for the mailbox.
+                    let record = inbox.records.get(h.sample);
+                    let day;
+                    let clock;
                     let (name, subject, preview, time, portrait, attachment) =
-                        if let Some(r) = inbox.records.get(h.sample) {
+                        if let Some(r) = record {
+                            (day, clock) = r.day_time();
                             (
                                 &r.name,
                                 zh::subject(&r.subject),
@@ -1073,7 +1078,7 @@ impl Posta {
                                 } else {
                                     r.preview.as_str()
                                 },
-                                inbox.library.list_time(&r.day, &r.time),
+                                inbox.library.list_time(&day, &clock),
                                 None,
                                 r.attachment,
                             )
@@ -1088,7 +1093,6 @@ impl Posta {
                                 !letter.attachments.is_empty(),
                             )
                         };
-                    let record = inbox.records.get(h.sample);
                     let row_view = MailRow {
                         request_focus: self
                             .focus_row

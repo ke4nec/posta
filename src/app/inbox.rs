@@ -225,23 +225,28 @@ impl Inbox {
             self.pending = 0;
             self.library.criteria.keyword.clone_from(&self.query);
             let criteria = &self.library.criteria;
-            let active = self.library.active();
-            let group = self
-                .library
-                .catalog
-                .tags
-                .iter()
-                .filter(|t| Some(t.parent) == criteria.group)
-                .map(|t| t.id)
-                .collect();
             if self.library.invalid {
                 self.selected = None;
                 return;
             }
+            let filter = self.library.active().then(|| {
+                let group = self
+                    .library
+                    .catalog
+                    .tags
+                    .iter()
+                    .filter(|t| Some(t.parent) == criteria.group)
+                    .map(|t| t.id)
+                    .collect();
+                (
+                    crate::catalog::Days::new(criteria, &self.library.month),
+                    group,
+                )
+            });
             for (id, h) in self.headers.iter().enumerate() {
                 let r = &self.records[h.sample];
-                let inside = if active {
-                    criteria.matching(r, &self.library.month, &group)
+                let inside = if let Some((days, group)) = &filter {
+                    criteria.matching(r, days, group)
                 } else {
                     match self.folder {
                         Folder::Inbox => r.folder == "INBOX",

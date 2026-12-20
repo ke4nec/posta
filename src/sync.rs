@@ -3,7 +3,7 @@ use crate::{
     outbox::{Error, Result, Store, now},
 };
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, TimeZone, Utc};
 use mail_parser::MessageParser;
 use rusqlite::params;
 
@@ -17,7 +17,8 @@ pub struct Record {
     pub tags: Vec<i64>,
     pub priority: i32,
     pub reminder: Option<i64>,
-    pub day: String,
+    /// Receive time in UTC seconds. The local day and clock time are formatted on demand.
+    pub stamp: i64,
     pub bytes: Option<u64>,
     pub files: Vec<crate::catalog::FileInfo>,
     pub to: String,
@@ -34,7 +35,6 @@ pub struct Record {
     pub address: String,
     pub subject: String,
     pub preview: String,
-    pub time: String,
     pub unread: bool,
     pub starred: bool,
     pub star_writable: bool,
@@ -43,6 +43,34 @@ pub struct Record {
     pub restoring: bool,
     pub junk: bool,
     pub trash: bool,
+}
+
+impl Record {
+    /// The local calendar day, as the list and the date filters name it.
+    pub fn day(&self) -> String {
+        self.local().format("%Y-%m-%d").to_string()
+    }
+
+    /// The local clock time.
+    pub fn time(&self) -> String {
+        self.local().format("%H:%M").to_string()
+    }
+
+    /// The local day and clock time, converted from the stamp once.
+    pub fn day_time(&self) -> (String, String) {
+        let local = self.local();
+        (
+            local.format("%Y-%m-%d").to_string(),
+            local.format("%H:%M").to_string(),
+        )
+    }
+
+    fn local(&self) -> DateTime<Local> {
+        Local
+            .timestamp_opt(self.stamp, 0)
+            .earliest()
+            .unwrap_or_default()
+    }
 }
 
 pub fn decode_folder(name: &str) -> String {
@@ -177,10 +205,10 @@ impl Store {
                 FROM folders f
             )
             SELECT m.key,m.account,m.folder,m.sender,m.address,m.subject,m.preview,
-            strftime('%H:%M',m.stamp,'unixepoch','localtime'),m.unread,m.starred,m.attachment,
+            m.stamp,m.unread,m.starred,m.attachment,
             EXISTS(SELECT 1 FROM actions a WHERE a.message=m.key AND phase NOT IN ('conflict','preview')),
             f.junk, f.trash,
-            (SELECT group_concat(tag) FROM tagged WHERE message=m.key),coalesce(p.value,0),strftime('%Y-%m-%d',m.stamp,'unixepoch','localtime'),
+            (SELECT group_concat(tag) FROM tagged WHERE message=m.key),coalesce(p.value,0),
             s.recipients,s.cc,s.files,s.bytes,(m.body IS NOT NULL OR c.body_only IS 1),(SELECT due FROM reminders WHERE message=m.key AND done=0),
             (m.body IS NOT NULL OR c.body_only IS 0),
             CASE WHEN m.folder != 'INBOX' THEN EXISTS(
@@ -207,13 +235,13 @@ impl Store {
                     address: row.get(4)?,
                     subject: row.get(5)?,
                     preview: row.get(6)?,
-                    time: row.get(7)?,
+                    stamp: row.get(7)?,
                     unread: row.get(8)?,
                     starred: row.get(9)?,
-                    star_writable: row.get(25)?,
+                    star_writable: row.get(24)?,
                     attachment: row.get(10)?,
                     pending: row.get(11)?,
-                    restoring: row.get(24)?,
+                    restoring: row.get(23)?,
                     junk: row.get(12)?,
                     trash: row.get(13)?,
                     tags: row
@@ -223,17 +251,18 @@ impl Store {
                         .filter_map(|s| s.parse().ok())
                         .collect(),
                     priority: row.get(15)?,
-                    day: row.get(16)?,
-                    to: row.get::<_, Option<_>>(17)?.unwrap_or_default(),
-                    cc: row.get::<_, Option<_>>(18)?.unwrap_or_default(),
+                    to: row.get::<_, Option<_>>(16)?.unwrap_or_default(),
+                    cc: row.get::<_, Option<_>>(17)?.unwrap_or_default(),
+                    // Most mail has no indexed file, and its stored list is this exact text.
                     files: row
-                        .get::<_, Option<String>>(19)?
+                        .get::<_, Option<String>>(18)?
+                        .filter(|s| s != "[]")
                         .and_then(|s| serde_json::from_str(&s).ok())
                         .unwrap_or_default(),
-                    bytes: row.get::<_, Option<i64>>(20)?.map(|n| n as u64),
-                    cached: row.get(21)?,
-                    reminder: row.get(22)?,
-                    files_cached: row.get(23)?,
+                    bytes: row.get::<_, Option<i64>>(19)?.map(|n| n as u64),
+                    cached: row.get(20)?,
+                    reminder: row.get(21)?,
+                    files_cached: row.get(22)?,
                     body_hit: false,
                     body_field_hit: false,
                     snippet: String::new(),

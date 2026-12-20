@@ -435,7 +435,7 @@ fn ac29_subjects_through_imap_pop_and_local_search() {
             };
             let hits = rows
                 .iter()
-                .filter(|r| criteria.matching(r, "", &Default::default()))
+                .filter(|r| criteria.matching(r, &Default::default(), &Default::default()))
                 .collect::<Vec<_>>();
             assert_eq!(hits.len(), 1);
             assert_eq!(hits[0].subject, "无主题");

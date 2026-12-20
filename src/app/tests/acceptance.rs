@@ -2346,7 +2346,8 @@ fn contact_files_retry_only_missing_attachments_across_accounts() {
     let item = inbox.records.iter().find(|r| r.key == 2).unwrap();
     let source = format!(
         "home@example.org · {} {} · 个人行程 · 8 B · 未下载",
-        item.day, item.time
+        item.day(),
+        item.time()
     );
     assert!(h.find(Role::Label, &source).is_some());
     assert!(h.find(Role::CheckBox, "other.pdf").is_none());
@@ -2701,7 +2702,7 @@ fn ac29_legacy_index_and_user_labels_survive_language_change_and_reopen() {
             let hits = inbox
                 .records
                 .iter()
-                .filter(|row| filter.matching(row, "", &Default::default()))
+                .filter(|row| filter.matching(row, &Default::default(), &Default::default()))
                 .collect::<Vec<_>>();
             assert_eq!(hits.len(), 1);
             let row = hits[0];

@@ -36,7 +36,7 @@ fn smart_search_keeps_identity_and_invalidates_deleted_references() {
         db.index()
             .unwrap()
             .iter()
-            .filter(|r| c.matching(r, &month, &HashSet::new()))
+            .filter(|r| c.matching(r, &Days::new(c, &month), &HashSet::new()))
             .map(|r| r.key)
             .collect::<Vec<_>>()
     };
@@ -63,6 +63,84 @@ fn smart_search_keeps_identity_and_invalidates_deleted_references() {
 }
 
 #[test]
+fn day_filters_compare_stamps_with_local_midnights() {
+    use chrono::{Local, TimeZone};
+    let (_dir, db) = sample();
+    let midnight = |day: &str| {
+        let local =
+            chrono::NaiveDateTime::parse_from_str(&format!("{day} 00:00:00"), "%Y-%m-%d %H:%M:%S")
+                .unwrap();
+        Local
+            .from_local_datetime(&local)
+            .earliest()
+            .unwrap()
+            .timestamp()
+    };
+    let before = midnight("2026-03-05") - 1;
+    let after = midnight("2026-03-07");
+    for (uid, stamp, subject) in [
+        (12, before, "earlier"),
+        (13, midnight("2026-03-05"), "first"),
+        (14, midnight("2026-03-07") - 1, "last"),
+        (15, after, "later"),
+        (16, midnight("2026-04-01"), "next month"),
+    ] {
+        db.0.execute(
+            "INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+             VALUES('a','INBOX',1,?1,?2,'林夏','a@example.org',?3,'',1,0,0)",
+            rusqlite::params![uid, stamp, subject],
+        )
+        .unwrap();
+    }
+    let subjects = |criteria: &Criteria, month: &str| -> Vec<String> {
+        db.index()
+            .unwrap()
+            .iter()
+            .filter(|r| criteria.matching(r, &Days::new(criteria, month), &HashSet::new()))
+            .map(|r| r.subject.clone())
+            .collect()
+    };
+    let range = Criteria {
+        from: "2026-03-05".into(),
+        through: "2026-03-06".into(),
+        ..Default::default()
+    };
+    let days = Days::new(&range, "");
+    // Both listed days are whole: the range ends where the day after the last one starts.
+    assert_eq!(
+        (days.from, days.through),
+        (Some(midnight("2026-03-05")), Some(after))
+    );
+    assert_eq!(days.month, None);
+    // The index lists the newest first.
+    assert_eq!(subjects(&range, ""), ["last", "first"]);
+    let month = Criteria {
+        month: true,
+        ..Default::default()
+    };
+    let days = Days::new(&month, "2026-03");
+    assert_eq!(
+        days.month,
+        Some((midnight("2026-03-01"), midnight("2026-04-01")))
+    );
+    // All of these are in March but the last, which is in April.
+    assert_eq!(
+        subjects(&month, "2026-03"),
+        ["later", "last", "first", "earlier"]
+    );
+    // A date that does not parse limits nothing.
+    let open = Criteria {
+        from: "yesterday".into(),
+        through: "2026-13-40".into(),
+        month: true,
+        ..Default::default()
+    };
+    let days = Days::new(&open, "March");
+    assert_eq!((days.month, days.from, days.through), (None, None, None));
+    assert_eq!(subjects(&open, "").len(), 7);
+}
+
+#[test]
 fn exact_address_and_body_search_are_independent_of_display_name() {
     let (_dir, db) = sample();
     let raw = "From: a@example.org\r\nTo: Lin <Other@example.org>\r\nCc: Test <cc@example.org>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n电子发票已开具 ABC";
@@ -76,8 +154,8 @@ fn exact_address_and_body_search_are_independent_of_display_name() {
         ..Default::default()
     };
     let entries = db.index().unwrap();
-    assert!(c.matching(&entries[0], "", &HashSet::new()));
-    assert!(!c.matching(&entries[1], "", &HashSet::new()));
+    assert!(c.matching(&entries[0], &Default::default(), &HashSet::new()));
+    assert!(!c.matching(&entries[1], &Default::default(), &HashSet::new()));
     let hits = db.body_hits("发票", "abc").unwrap();
     assert!(hits.keyword[&1].contains("发票") && hits.field.contains(&1));
     db.pin("a", "Archive", true).unwrap();
@@ -118,7 +196,10 @@ fn indexed_queries() {
             for r in &mut rows {
                 r.body_hit = hits.keyword.contains_key(&r.key);
             }
-            let n = rows.iter().filter(|r| c.matching(r, "", &group)).count();
+            let n = rows
+                .iter()
+                .filter(|r| c.matching(r, &Days::new(&c, ""), &group))
+                .count();
             assert_eq!(n, if smart { 100 } else { 102 });
             samples.push(t.elapsed().as_micros());
         }

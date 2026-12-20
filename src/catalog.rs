@@ -374,6 +374,51 @@ pub fn valid_dates(from: &str, through: &str) -> bool {
     valid_day(from) && valid_day(through) && (through.is_empty() || from <= through)
 }
 
+/// The local days a filter names, as UTC seconds. A record's stamp compares with them directly,
+/// which keeps a refresh from formatting the day of every message.
+#[derive(Default)]
+pub struct Days {
+    /// The month's first day, and the day after its last.
+    pub month: Option<(i64, i64)>,
+    /// The first listed day.
+    pub from: Option<i64>,
+    /// The day after the last listed day.
+    pub through: Option<i64>,
+}
+
+impl Days {
+    /// The days `criteria` lists within the month `month` (`YYYY-MM`); a date that does not
+    /// parse limits nothing.
+    pub fn new(criteria: &Criteria, month: &str) -> Self {
+        use chrono::{Datelike, Local, TimeZone};
+        let date = |text: &str| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok();
+        // The first instant of a local day. Where daylight saving skips midnight, it is the jump.
+        let start = |day: chrono::NaiveDate| -> Option<i64> {
+            let midnight = day.and_hms_opt(0, 0, 0)?;
+            (0..=2)
+                .find_map(|hours| {
+                    let local = midnight.checked_add_signed(chrono::Duration::hours(hours))?;
+                    Local.from_local_datetime(&local).earliest()
+                })
+                .map(|local| local.timestamp())
+        };
+        let whole_month = || -> Option<(i64, i64)> {
+            let first = date(&format!("{}-01", month.get(..7)?))?;
+            let (year, nth) = (first.year(), first.month());
+            let after =
+                chrono::NaiveDate::from_ymd_opt(year + i32::from(nth == 12), nth % 12 + 1, 1)?;
+            Some((start(first)?, start(after)?))
+        };
+        Self {
+            month: criteria.month.then(whole_month).flatten(),
+            from: date(&criteria.from).and_then(start),
+            through: date(&criteria.through)
+                .and_then(|day| day.succ_opt())
+                .and_then(start),
+        }
+    }
+}
+
 impl Criteria {
     pub fn valid(
         &self,
@@ -429,7 +474,7 @@ impl Criteria {
             && self.min_kb.parse::<u64>().unwrap_or_default()
                 <= self.max_kb.parse::<u64>().unwrap_or(u64::MAX)
     }
-    pub fn matching(&self, r: &Record, month: &str, group: &HashSet<i64>) -> bool {
+    pub fn matching(&self, r: &Record, days: &Days, group: &HashSet<i64>) -> bool {
         let flag = |mode: i32, v: bool| mode == 0 || (mode == 1) == v;
         let contains = |s: &str, q: &str| {
             if q.is_empty() {
@@ -469,9 +514,11 @@ impl Criteria {
             || !flag(self.attachment, r.attachment)
             || !flag(self.reminder, r.reminder.is_some())
             || (!self.priorities.is_empty() && !self.priorities.contains(&r.priority))
-            || (self.month && !r.day.starts_with(month))
-            || (!self.from.is_empty() && r.day < self.from)
-            || (!self.through.is_empty() && r.day > self.through)
+            || days
+                .month
+                .is_some_and(|(first, after)| r.stamp < first || r.stamp >= after)
+            || days.from.is_some_and(|first| r.stamp < first)
+            || days.through.is_some_and(|after| r.stamp >= after)
             || (!self.min_kb.is_empty()
                 && r.bytes.is_none_or(|n| {
                     n < self

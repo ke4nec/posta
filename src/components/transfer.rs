@@ -524,7 +524,7 @@ mod ac29 {
                     filename: (*name).into(),
                     ..Default::default()
                 };
-                assert!(criteria.matching(row, "", &Default::default()));
+                assert!(criteria.matching(row, &Default::default(), &Default::default()));
             }
             assert!(row.files.iter().all(|file| file.original_name));
         };

@@ -1192,7 +1192,11 @@ impl Library {
                     let needle = filters.name.trim().to_lowercase();
                     let mut found = false;
                     for r in records {
-                        if !r.attachment || !filters.matches_day(&r.day, self) {
+                        if !r.attachment {
+                            continue;
+                        }
+                        let day = r.day();
+                        if !filters.matches_day(&day, self) {
                             continue;
                         }
                         let account_name = accounts
@@ -1217,6 +1221,7 @@ impl Library {
                                 open = Some(r.key);
                             }
                         }
+                        let time = r.time();
                         for (n, f) in r.files.iter().enumerate() {
                             if !filters.matches_name(&f.name, &needle) {
                                 continue;
@@ -1263,8 +1268,8 @@ impl Library {
                                 ui.text(format!(
                                     "{} · {} {} · {} · {} · {}",
                                     account_name,
-                                    r.day,
-                                    r.time,
+                                    day,
+                                    time,
                                     crate::zh::subject(&r.subject),
                                     super::file_size(f.bytes),
                                     if r.files_cached {
