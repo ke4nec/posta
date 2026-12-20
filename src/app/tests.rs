@@ -6208,6 +6208,80 @@ fn a_local_change_shows_in_the_next_frame_without_indexing_the_mailbox() {
 }
 
 #[test]
+fn a_long_mail_lays_out_only_the_paragraphs_near_view() {
+    use base64::Engine as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("reader@example.org");
+    profile.save(&store, None).unwrap();
+    store
+        .0
+        .execute("INSERT INTO folders VALUES(?1,'INBOX',1)", [&profile.id])
+        .unwrap();
+    let pair = |i: usize| {
+        format!(
+            "<p>段落 {i} 这是一段用于测量的正文。</p><p><a href=\"https://example.org/{i}\">链接 {i}</a></p>"
+        )
+    };
+    // The last twenty pairs are in a quote, closed until the reader opens it.
+    let html = (0..100).map(pair).collect::<String>()
+        + &format!(
+            "<blockquote>{}</blockquote>",
+            (100..120).map(pair).collect::<String>()
+        );
+    let mail = format!(
+        "From: Lin <lin@example.org>\r\nTo: me@example.org\r\nSubject: 长邮件\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+        base64::engine::general_purpose::STANDARD.encode(html.as_bytes())
+    );
+    store
+        .0
+        .execute(
+            "INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment,body)
+             VALUES(?1,'INBOX',1,1,100,'林夏','lin@example.org','长邮件','摘要',1,0,0,?2)",
+            rusqlite::params![profile.id, mail.as_bytes()],
+        )
+        .unwrap();
+    drop(store);
+    let mut h = window(1280);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.app.jump = Some(0);
+    acceptance::wait_until(&mut h, |app| {
+        app.live.as_ref().is_some_and(|live| {
+            !live.reading_body() && live.loaded == Some(1) && live.body.is_some()
+        })
+    });
+    h.settle();
+    h.frame();
+    h.frame();
+    // Scrolls down until what is named is in view, as a reader does.
+    let reach = |h: &mut Harness<Posta>, role: Role, name: &str| {
+        for _ in 0..40 {
+            if h.find(role, name)
+                .is_some_and(|e| e.rect().y >= 0. && e.rect().bottom() <= 800.)
+            {
+                return;
+            }
+            h.scroll_at((800., 460.), 0., 600.);
+            h.settle();
+        }
+        panic!("{name} never came into view");
+    };
+    // Far from view a paragraph leaves the room it takes, and is not laid out.
+    assert!(h.find(Role::Link, "链接 0").is_some());
+    assert!(h.find(Role::Link, "链接 99").is_none());
+    reach(&mut h, Role::Link, "链接 99");
+    assert!(h.find(Role::Link, "链接 0").is_none());
+    // The paragraphs of a closed quote were never laid out, and have no height to stand in
+    // at: opened, each is laid out where it comes into view.
+    reach(&mut h, Role::Button, zh::QUOTE);
+    h.click(Role::Button, zh::QUOTE);
+    h.settle();
+    reach(&mut h, Role::Link, "链接 119");
+    assert!(h.find(Role::Link, "链接 0").is_none());
+}
+
+#[test]
 fn ac31_failed_startup_retries_the_same_profile_without_completing_setup() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::outbox::Store::open(dir.path()).unwrap();

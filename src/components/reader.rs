@@ -7,9 +7,114 @@ use crate::mail::{
     Letter,
     document::{Block, Image},
 };
-use cpui::{IconName, Key, Response, Ui};
+use cpui::{IconName, Key, Rect, Response, Ui};
 use std::collections::HashSet;
 use url::Url;
+
+/// The paragraphs of the body. Only those near view are laid out: shaping every paragraph took
+/// most of each frame of a long mail. The others stand in at the height they had, so the page
+/// keeps its length and the mail scrolls as it did.
+#[derive(Default)]
+pub(super) struct Body {
+    /// The message its heights were taken at: the address and length of its bytes, its number
+    /// of paragraphs, the remote images shown, the width and the zoom.
+    taken: (usize, usize, usize, usize, f32, f32),
+    /// What each paragraph took when it was last laid out, by its place in the document.
+    heights: Vec<Option<f32>>,
+    /// The scroll area of the pass before, and the offset that pass laid it out at.
+    area: Option<Response>,
+    offset: f32,
+    /// This pass: where the top of the area is in the layout of the pass before, how tall the
+    /// area is, and whether that layout was of this mail, so that it tells where its
+    /// paragraphs are.
+    plan: (f32, f32, bool),
+}
+
+/// The room above the mail in its scroll area.
+const LEAD: f32 = 8.;
+
+/// A mark of no size. Its rectangle is where the pass before laid out what it stands at, which
+/// is what the next pass decides by: a scroll area itself has none to give.
+fn mark(ui: &mut Ui<'_>) -> Response {
+    ui.column().w(1).h(0).children_with_response(|_| ()).1
+}
+
+impl Body {
+    /// Starts a pass over the paragraphs of `mail` in an area `width` wide at `zoom`, below
+    /// `origin`, the mark at the head of the scroll area's content.
+    fn start(
+        &mut self,
+        ui: &Ui<'_>,
+        mail: &Letter,
+        width: f32,
+        zoom: f32,
+        images: usize,
+        origin: Rect,
+    ) {
+        let offset = self.area.map_or(0., |area| ui.scroll_offset(&area));
+        let taken = (
+            mail.raw.as_ptr() as usize,
+            mail.raw.len(),
+            mail.document.0.len(),
+            images,
+            width,
+            zoom,
+        );
+        // Another mail, width or zoom lays every paragraph out again, to measure it.
+        if self.taken != taken {
+            self.taken = taken;
+            self.heights = vec![None; mail.document.0.len()];
+            self.area = None;
+        }
+        let room = self
+            .area
+            .and_then(|area| ui.scroll_metrics(&area))
+            .map_or(0., |m| m.viewport);
+        // The layout of the pass before tells where the paragraphs are only once the area has
+        // a size. The marks are window positions, moved by what it was scrolled then.
+        let (view, known) = if room > 0. {
+            (origin.y - LEAD + self.offset, true)
+        } else {
+            (0., false)
+        };
+        self.offset = offset;
+        self.plan = (view, room, known);
+    }
+
+    /// Places the paragraph `index`: laid out where it is near view, and as room of its own
+    /// height elsewhere.
+    pub(super) fn paragraph(
+        &mut self,
+        ui: &mut Ui<'_>,
+        index: usize,
+        render: impl FnOnce(&mut Ui<'_>),
+    ) {
+        let (view, room, known) = self.plan;
+        let height = self.heights[index];
+        ui.key(("paragraph", index), |ui| {
+            ui.column().w_fill().children(|ui| {
+                let top = ui.key("top", mark).rect();
+                // A screen beyond the area is laid out too, for the scroll to come into.
+                let near = |h: f32| top.y < view + room * 2. && top.y + h > view - room;
+                // A paragraph the pass before did not lay out has no place yet, and one never
+                // laid out has no height: one in a quote just opened, or of a mail just shown.
+                // It is laid out.
+                let stands = height.filter(|h| known && top.w == 1. && !near(*h));
+                if let Some(h) = stands {
+                    ui.row().w_fill().h(h);
+                } else {
+                    render(ui);
+                }
+                let bottom = ui.key("bottom", mark).rect();
+                // Room is not measured. Far from view the difference of its marks wavers by a
+                // hair from one pass to the next, and each change would lay the area out again.
+                if known && stands.is_none() && top.w == 1. && bottom.w == 1. {
+                    self.heights[index] = Some(bottom.y - top.y);
+                }
+            });
+        });
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum FindOrigin {
@@ -46,6 +151,7 @@ pub struct Reader {
     expanded_quotes: HashSet<usize>,
     plain: bool,
     destination: Option<Url>,
+    body: Body,
 }
 
 pub enum Command {
@@ -604,10 +710,11 @@ impl Reader {
             .scroll()
             .fill()
             .px(pad)
-            .pt(8)
+            .pt(LEAD)
             .pb(28)
             .items_center()
             .children_with_response(|ui| {
+                let head = ui.key("head", mark).rect();
                 ui.column().w_fill().max_w(620).children(|ui| {
                     let restoring = actions.is_some_and(|a| a.record.restoring);
                     let folder_notice = if self.junk {
@@ -825,11 +932,21 @@ impl Reader {
                                 .selectable();
                             return;
                         }
+                        self.body.start(
+                            ui,
+                            mail,
+                            content_width,
+                            scale,
+                            self.remote.loaded.len(),
+                            head,
+                        );
                         super::quotes::show(
                             ui,
                             &mail.document.0,
+                            0,
                             &mut self.expanded_quotes,
                             0,
+                            &mut self.body,
                             &mut |ui, paragraph| match &paragraph.block {
                                 Block::Table(table) => super::mail_table::show(ui, table, scale),
                                 Block::Text { heading, runs } => {
@@ -983,6 +1100,7 @@ impl Reader {
                     }
                 });
             });
+        self.body.area = Some(area);
         (command, area)
     }
 }
