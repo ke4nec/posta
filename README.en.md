@@ -35,7 +35,7 @@ If you keep separate addresses for personal mail, work and newsletters, Posta br
 
 There is no Posta account to sign up for, and your mail travels only between your computer and your mail servers.
 
-The interface is currently available in Simplified Chinese only.
+The interface is available in Simplified Chinese and English, follows the Windows display language on first launch, and can be switched from the title bar or settings.
 
 **Highlights**
 
@@ -63,7 +63,7 @@ The screenshots are rendered by the regression suite using bundled sample messag
 
 - **Unified inbox across accounts**: The inbox view aggregates every account's inbox (excluding spam and trash), with the folder tree of each account below it. Each account has its own short name, color, display name, signature, notification and sync settings.
 - **Provider presets**: Type an address and Posta fills in the servers, ports and encryption for QQ Mail (`qq.com`, `foxmail.com`), NetEase (`163.com`, `126.com`, `yeah.net`), Aliyun Mail (`aliyun.com`), iCloud (`icloud.com`, `me.com`), Gmail and Fastmail. Anything else can be configured manually with IMAP or POP3 + SMTP.
-- **Setup wizard**: Receiving and sending are tested separately before saving, with per-step progress and actionable messages (network or proxy, certificate, authentication, service not enabled, OAuth-only). Failed checks can be retried in place, and you can save a working receive setup while sending is still pending.
+- **Setup wizard**: Receiving and sending are tested separately before saving, with per-step progress and actionable messages in the current interface language (network or proxy, certificate, authentication, service not enabled, OAuth-only). Failed checks can be retried in place, and you can save a working receive setup while sending is still pending.
 - **Authentication**: Passwords and app passwords are supported, and receiving and sending may use different credentials. Credentials can be stored in Windows Credential Manager or kept in memory for the current session only. Providers that only offer OAuth 2.0 are detected and explained; see [current limitations](#current-limitations).
 - **IMAP**: Speaks IMAP4rev1 and enables IDLE, MOVE, UIDPLUS and other extensions as the server allows. It sends the IMAP ID command before login for compatibility with Chinese providers such as NetEase, and fully supports Modified UTF-7 folder names. The first sync fetches the newest 50 inbox headers, then indexes the configured window (90 days by default) in the background; bodies and attachments download on demand.
 - **POP3**: Downloads whole messages, keeps copies on the server, and relies on UIDL for incremental fetches. A message deleted locally is never downloaded again, and servers without UIDL are reported with a suggestion to switch to IMAP.
@@ -159,7 +159,6 @@ While a Chinese IME is composing, `Enter`, `Esc`, the arrow keys and `Ctrl+Enter
 ### System requirements
 
 - Windows 10 x64 or later (including Windows 11 x64)
-- The interface language is Simplified Chinese
 
 ### Download the installer
 
@@ -198,12 +197,12 @@ The script first builds `posta.exe` with the size-optimized `dist` profile (`car
 
 ## Quick start
 
-1. Start Posta, choose **添加邮箱** (add a mailbox) and type your address.
-2. Providers such as QQ Mail and 163.com require you to enable IMAP / SMTP in their webmail and generate an app password (授权码). Enter that code in place of your password. Gmail, iCloud and Fastmail use app passwords in the same way.
+1. Start Posta, choose **Add account** and enter your address, or choose **Skip** to open a local `.eml` file first.
+2. Providers such as QQ Mail and 163.com require you to enable IMAP / SMTP in their webmail and generate an app password. Enter that password in Posta. Gmail, iCloud and Fastmail use app passwords in the same way.
 3. Test receiving and sending. Save once both pass, or save with one of them pending and finish it later in settings.
 4. The first sync shows the newest inbox mail right away and fills in older mail in the background.
 
-To try the interface and the reader without an account, run `cargo run --release --locked -- assets/mail/trip.eml`, or drop any `.eml` file onto the main window.
+To try the interface and the reader without an account, open a sample message from `assets/mail/`, or drop any `.eml` file onto the main window.
 
 ## Data and privacy
 
@@ -222,7 +221,7 @@ Everything is stored under `%LOCALAPPDATA%\Posta\`, split by purpose:
 - **Remote content**: No remote images, styles or fonts are loaded by default, and read receipts are never returned.
 - **Attachment safety**: File names are cleaned of characters Windows forbids, of reserved names and of the direction-control characters used to disguise extensions. Saved files carry a Mark-of-the-Web (`Zone.Identifier`) so SmartScreen and similar protection still apply. Only common document and media types (PDF, Office, images, audio and video) open directly; everything else is save-only.
 - **No telemetry**: Posta has no usage statistics and no telemetry.
-- **Local data protection**: The mail database relies on Windows user isolation and full-disk encryption such as BitLocker. There is no separate master password in this release.
+- **Local data protection**: The mail database relies on Windows user isolation and full-disk encryption such as BitLocker.
 
 ## Performance
 
@@ -261,7 +260,6 @@ The verification records for every milestone are in the [docs](docs) directory, 
 - Composing is plain text only. Drafts are stored locally and are not synced to the server's Drafts folder.
 - Manual proxies must be unauthenticated HTTP or SOCKS5; proxy auto-configuration scripts (PAC) are not supported.
 - No master password.
-- The interface is Simplified Chinese only, and only Windows x64 is supported.
 
 ### Roadmap
 
@@ -275,25 +273,30 @@ posta/
 ├── assets/                 # app icon and sample messages (assets/mail/*.eml)
 ├── design/                 # HTML design mock-up
 ├── docs/                   # requirements, development plan, milestone records, images
+├── locales/                # Simplified Chinese and English UI strings (Fluent)
 ├── packaging/              # per-user installer (Setup.cs, build.proj, manifest)
 ├── src/
-│   ├── account.rs          # account model, provider presets, IMAP / SMTP connections, TLS
+│   ├── account.rs          # account model, provider presets, IMAP / POP3 / SMTP, TLS
 │   ├── app/                # application state, views, background workers, OS hooks
 │   ├── cache.rs            # selective cleanup of cached bodies and attachments
 │   ├── catalog.rs          # tags, groups, smart folders, favorite folders, search criteria
 │   ├── components/         # reusable UI: reader, editor, wizard, settings and more
 │   ├── diagnostics.rs      # rotating diagnostic logs and the sanitized diagnostics package
-│   ├── mail/               # MIME parsing, HTML sanitizing and document model, attachment safety
-│   ├── outbox/             # SQLite storage, drafts, outbox and SMTP submission
-│   ├── platform.rs         # Windows integration: single instance, tray, notifications, autostart
-│   ├── pop.rs              # POP3
-│   ├── sync.rs             # IMAP sync, folder-name encoding, new-mail accounting
-│   ├── organize.rs         # organize actions, offline queue, conflict handling
-│   ├── reminders.rs        # per-message reminders
 │   ├── folders.rs          # folder management and special-folder mapping
-│   ├── storage.rs          # space statistics, cache cleanup, export, account removal
+│   ├── fonts.rs            # font detection, fallback and settings
+│   ├── i18n.rs             # localization resources and message formatting
+│   ├── mail/               # MIME parsing, HTML sanitizing and document model, attachment safety
+│   ├── main.rs             # application entry point
+│   ├── organize.rs         # organize actions, offline queue, conflict handling
+│   ├── outbox/             # SQLite storage, drafts, outbox and SMTP submission
+│   ├── platform.rs         # Windows integration: single instance, tray, notifications, proxy, autostart, uninstall
+│   ├── pop.rs              # POP3
+│   ├── reminders.rs        # per-message reminders
 │   ├── settings.rs         # window and interface settings
-│   └── zh.rs               # Simplified Chinese UI strings
+│   ├── storage.rs          # space statistics, cache cleanup, export, account removal
+│   ├── sync.rs             # IMAP sync, folder-name encoding, new-mail accounting
+│   └── zh.rs               # localized helper strings for subjects, attachments and folders
+├── vendor/cpui-render/     # local cpui-render patches (fonts and performance)
 ├── AGENTS.md               # development commands, code style, commit conventions (Chinese)
 ├── Cargo.toml
 ├── LICENSE                 # MIT
@@ -311,7 +314,7 @@ Issues and pull requests are welcome at [github.com/ke4nec/posta](https://github
 - Name tests after the behavior they verify, for example `rejects_empty_input`. When fixing a bug, reproduce it first and add a regression test that would catch it.
 - Unit tests live next to the code they cover; other tests go in `tests/` at the repository root.
 - When user-visible behavior changes, update [docs/requirements.md](docs/requirements.md) and the matching acceptance record.
-- UI strings live in `src/zh.rs`.
+- UI strings are Fluent resources in `locales/zh-CN.ftl` and `locales/en.ftl`, loaded through `src/i18n.rs`.
 
 **Local checks**
 
@@ -330,6 +333,6 @@ Posta is released under the [MIT License](LICENSE). Licenses and copyright notic
 
 ## Acknowledgements
 
-- [CPUI](https://github.com/DEEIX-AI/cpui/) and cpui-desktop, cpui-notify and cpui-test: the immediate-mode GUI framework and its desktop components.
+- [CPUI](https://github.com/DEEIX-AI/cpui/): the immediate-mode GUI framework.
 - [Winc](https://github.com/DEEIX-AI/Winc): a reference for the split-pane layout, keyboard navigation and large-list scrolling.
 - The Rust ecosystem: [mail-parser](https://crates.io/crates/mail-parser), [lettre](https://crates.io/crates/lettre), [imap](https://crates.io/crates/imap), [imap-proto](https://crates.io/crates/imap-proto), [rusqlite](https://crates.io/crates/rusqlite), [scraper](https://crates.io/crates/scraper), [native-tls](https://crates.io/crates/native-tls) and more.

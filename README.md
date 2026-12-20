@@ -33,7 +33,7 @@ Posta 是一款面向个人的 Windows 桌面邮件客户端，用 Rust 和 [CPU
 
 生活、工作和订阅等多个邮箱被收进同一个收件箱（统一收件箱）。每封邮件都能看清来自哪个账户，回复时自动使用对应的身份和签名；邮件缓存在本机，断网后仍可阅读、搜索和整理。
 
-使用 Posta 不需要注册任何账号，邮件只在你的电脑和邮箱服务器之间传输。
+使用 Posta 不需要注册任何账号，邮件只在你的电脑和邮箱服务器之间传输。界面提供简体中文和 English，首次启动跟随 Windows 显示语言，可随时在标题栏或设置中切换。
 
 **核心特点**
 
@@ -61,7 +61,7 @@ Posta 是一款面向个人的 Windows 桌面邮件客户端，用 Rust 和 [CPU
 
 - **多账户统一收件箱**：聚合各账户的收件箱（不含垃圾邮件和回收站），下方按账户列出文件夹树。每个账户有自己的短名、识别色、显示名、签名、通知和同步设置。
 - **服务商预设**：输入邮箱地址后自动匹配 QQ 邮箱（`qq.com`、`foxmail.com`）、网易（`163.com`、`126.com`、`yeah.net`）、阿里邮箱（`aliyun.com`）、iCloud（`icloud.com`、`me.com`）、Gmail 和 Fastmail，并填好服务器、端口和加密方式。其他邮箱可以手动配置 IMAP 或 POP3 + SMTP。
-- **添加向导**：保存前分别测试收信和发信，分项显示进度，给出可操作的中文原因（网络或代理、证书、认证、服务未开启、仅支持 OAuth 等），失败项可以定位和重试。收信成功而发信失败时，可以先保存收信配置，稍后再补全。
+- **添加向导**：保存前分别测试收信和发信，分项显示进度，按当前界面语言给出可操作的原因（网络或代理、证书、认证、服务未开启、仅支持 OAuth 等），失败项可以定位和重试。收信成功而发信失败时，可以先保存收信配置，稍后再补全。
 - **认证方式**：支持密码和授权码（应用专用密码），收信和发信可以使用不同的授权码。凭据可以保存到 Windows 凭据管理器，或只在本次运行中使用。仅提供 OAuth 2.0 的邮箱会得到明确说明，见[当前限制](#当前限制)。
 - **IMAP**：兼容 IMAP4rev1，按服务器能力启用 IDLE、MOVE、UIDPLUS 等扩展；登录前发送 IMAP ID 命令，以兼容网易等国内服务器；完整支持 Modified UTF-7 中文文件夹名。首次同步先取收件箱最新的 50 封信头，再在后台补齐指定天数（默认 90 天）的索引，正文和附件按需下载。
 - **POP3**：整封下载到本机并保留服务器副本，增量收取依赖服务器的 UIDL。本机删除后不会再次拉取同一封邮件；服务器缺少 UIDL 时会引导改用 IMAP。
@@ -157,7 +157,6 @@ Posta 是一款面向个人的 Windows 桌面邮件客户端，用 Rust 和 [CPU
 ### 系统要求
 
 - Windows 10 x64 及以上（含 Windows 11 x64）
-- 界面语言为简体中文
 
 ### 下载安装包
 
@@ -196,12 +195,12 @@ cargo run --release --locked -- assets/mail/trip.eml   # 启动并打开一封�
 
 ## 快速上手
 
-1. 启动后进入“添加邮箱”，输入邮箱地址。
+1. 启动后进入“添加邮箱”，输入邮箱地址；也可以先选择“跳过”，打开本地 `.eml` 邮件。
 2. 国内邮箱（例如 QQ 邮箱、163）需要先在网页端开启 IMAP / SMTP 服务并生成授权码，在 Posta 中用授权码代替密码登录。Gmail、iCloud、Fastmail 同样使用应用专用密码。
 3. 分别测试收信和发信。两项都通过后保存；只有一项通过也可以先保存，之后在设置中补全。
 4. 首次同步会先显示收件箱里最新的邮件，再在后台补齐历史邮件。
 
-想先看看界面和阅读器，可以运行 `cargo run --release --locked -- assets/mail/trip.eml`，或者把任意 `.eml` 文件拖进主窗口。
+想先看看界面和阅读器，可以打开 `assets/mail/` 中的示例邮件，或者把任意 `.eml` 文件拖进主窗口。
 
 ## 数据与隐私
 
@@ -220,7 +219,7 @@ cargo run --release --locked -- assets/mail/trip.eml   # 启动并打开一封�
 - **远程内容**：默认不加载任何远程图片、样式和字体，也不回发已读回执。
 - **附件安全**：保存前清洗 Windows 非法文件名、保留名和用于伪装扩展名的方向控制符，并写入 Mark-of-the-Web（`Zone.Identifier`），让 SmartScreen 等系统防护继续生效。只有 PDF、Office 文档、图片和音视频等常规类型可以直接打开，其他类型只提供另存为。
 - **零遥测**：Posta 没有使用统计和遥测上报。
-- **本地数据保护**：邮件数据库依赖 Windows 用户账户隔离和系统磁盘加密（如 BitLocker）保护，首版没有独立的主密码。
+- **本地数据保护**：邮件数据库依赖 Windows 用户账户隔离和系统磁盘加密（如 BitLocker）保护。
 
 ## 性能
 
@@ -259,7 +258,6 @@ Posta 处于 v1.0 发布验收阶段，当前版本 0.1.0。功能已按[需求�
 - 写信只有纯文本。草稿只保存在本机，不同步到服务器的 Drafts 文件夹。
 - 手动代理只支持不带认证的 HTTP 和 SOCKS5 代理，系统代理的自动配置脚本（PAC）暂不支持。
 - 没有主密码。
-- 只提供简体中文界面，只支持 Windows x64。
 
 ### 后续计划
 
@@ -273,25 +271,30 @@ posta/
 ├── assets/                 # 应用图标与示例邮件（assets/mail/*.eml）
 ├── design/                 # HTML 设计稿
 ├── docs/                   # 需求基线、开发计划、里程碑验证记录与文档配图
+├── locales/                # 简体中文与 English 界面文案（Fluent）
 ├── packaging/              # 用户级安装器（Setup.cs、build.proj、清单）
 ├── src/
-│   ├── account.rs          # 账户模型、服务商预设、IMAP / SMTP 连接与 TLS
+│   ├── account.rs          # 账户模型、服务商预设、IMAP / POP3 / SMTP 连接与 TLS
 │   ├── app/                # 应用状态、视图、后台工作线程与系统集成
 │   ├── cache.rs            # 正文与附件缓存的分项清理
 │   ├── catalog.rs          # 标签、分组、智能文件夹、常用文件夹与检索条件
 │   ├── components/         # 可复用的界面组件：阅读器、编辑器、向导、设置等
 │   ├── diagnostics.rs      # 轮转诊断日志与脱敏诊断包
-│   ├── mail/               # MIME 解析、HTML 净化与文档模型、附件安全
-│   ├── outbox/             # SQLite 存储、草稿、发件队列与 SMTP 提交
-│   ├── platform.rs         # Windows 集成：单实例、托盘、通知、代理、自启
-│   ├── pop.rs              # POP3 收取
-│   ├── sync.rs             # IMAP 同步、文件夹名编码与新信统计
-│   ├── organize.rs         # 整理动作、离线队列与冲突处理
-│   ├── reminders.rs        # 单封邮件提醒
 │   ├── folders.rs          # 文件夹管理与特殊文件夹映射
-│   ├── storage.rs          # 空间统计、缓存清理、导出与账户移除
+│   ├── fonts.rs            # 字体检测、回退与设置
+│   ├── i18n.rs             # 多语言资源读取与文案格式化
+│   ├── mail/               # MIME 解析、HTML 净化与文档模型、附件安全
+│   ├── main.rs             # 程序入口
+│   ├── organize.rs         # 整理动作、离线队列与冲突处理
+│   ├── outbox/             # SQLite 存储、草稿、发件队列与 SMTP 提交
+│   ├── platform.rs         # Windows 集成：单实例、托盘、通知、代理、自启与卸载
+│   ├── pop.rs              # POP3 收取
+│   ├── reminders.rs        # 单封邮件提醒
 │   ├── settings.rs         # 窗口与界面设置
-│   └── zh.rs               # 简体中文界面文案
+│   ├── storage.rs          # 空间统计、缓存清理、导出与账户移除
+│   ├── sync.rs             # IMAP 同步、文件夹名编码与新信统计
+│   └── zh.rs               # 主题、附件名、文件夹名等辅助文案
+├── vendor/cpui-render/     # cpui-render 本地补丁（字体与性能）
 ├── AGENTS.md               # 开发命令、代码规范与提交约定
 ├── Cargo.toml
 ├── LICENSE                 # MIT 许可证
@@ -309,7 +312,7 @@ posta/
 - 测试以它验证的行为命名，例如 `rejects_empty_input`。修复缺陷时先复现问题，并补上能拦住它的回归测试。
 - 单元测试放在被测代码旁边，其他测试放在仓库根目录的 `tests/`。
 - 用户可见的行为发生变化时，同步更新 [docs/requirements.md](docs/requirements.md) 和对应的验收记录。
-- 界面文案统一放在 `src/zh.rs`。
+- 界面文案使用 Fluent 资源，放在 `locales/zh-CN.ftl` 和 `locales/en.ftl`，通过 `src/i18n.rs` 读取。
 
 **本地检查**
 
@@ -328,6 +331,6 @@ Posta 采用 [MIT 许可证](LICENSE)。第三方组件的许可证和版权声�
 
 ## 致谢
 
-- [CPUI](https://github.com/DEEIX-AI/cpui/) 以及 cpui-desktop、cpui-notify、cpui-test：即时模式的 GUI 框架及其桌面组件。
+- [CPUI](https://github.com/DEEIX-AI/cpui/)：即时模式的 GUI 框架。
 - [Winc](https://github.com/DEEIX-AI/Winc)：分栏布局、键盘操作和大列表滚动体验的参考。
 - Rust 生态：[mail-parser](https://crates.io/crates/mail-parser)、[lettre](https://crates.io/crates/lettre)、[imap](https://crates.io/crates/imap)、[imap-proto](https://crates.io/crates/imap-proto)、[rusqlite](https://crates.io/crates/rusqlite)、[scraper](https://crates.io/crates/scraper)、[native-tls](https://crates.io/crates/native-tls) 等。
