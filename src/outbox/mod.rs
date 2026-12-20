@@ -4,7 +4,7 @@ pub(crate) mod tests;
 
 use crate::mail::attachment::Attachment;
 use lettre::message::{Mailbox, Message, MultiPart, SinglePart, header::ContentType};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -290,20 +290,11 @@ pub struct Store(pub(crate) Connection, std::path::PathBuf);
 mod management;
 pub use management::{Decision, Entry, Recipient};
 
-impl Store {
-    pub fn root(&self) -> &Path {
-        &self.1
-    }
+// Keep the user_version written by the first versioned build. Future changes to existing
+// objects need an explicit migration from this version, even when the creation SQL changes.
+const SCHEMA_VERSION: i32 = 752_551_539;
 
-    pub fn open(root: &Path) -> Result<Self> {
-        let directory = root.join("protected");
-        std::fs::create_dir_all(&directory).map_err(|_| Error::Storage)?;
-        let conn = Connection::open(directory.join("mail.sqlite3"))?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        conn.execute_batch("
-            PRAGMA journal_mode=WAL;
-            PRAGMA synchronous=FULL;
-            PRAGMA foreign_keys=ON;
+const SCHEMA: &str = "
             CREATE TABLE IF NOT EXISTS vault_cleanup(key TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, config TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS onboarding(completed INTEGER PRIMARY KEY CHECK(completed=1));
@@ -353,8 +344,39 @@ impl Store {
                 code INTEGER, PRIMARY KEY(letter,address)
             );
             CREATE INDEX IF NOT EXISTS ready ON recipients(state,due);
-        ")?;
-        crate::catalog::schema(&conn)?;
+        ";
+
+impl Store {
+    pub fn root(&self) -> &Path {
+        &self.1
+    }
+
+    pub fn open(root: &Path) -> Result<Self> {
+        let directory = root.join("protected");
+        std::fs::create_dir_all(&directory).map_err(|_| Error::Storage)?;
+        let mut conn = Connection::open(directory.join("mail.sqlite3"))?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=FULL;
+            PRAGMA foreign_keys=ON;
+        ",
+        )?;
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        match version {
+            SCHEMA_VERSION => {}
+            0 => {
+                // New and unversioned mailboxes share the same initial schema.
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                tx.execute_batch(SCHEMA)?;
+                tx.execute_batch(crate::catalog::TABLES)?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+                tx.commit()?;
+            }
+            _ => return Err(Error::Storage),
+        }
+        crate::catalog::views(&conn)?;
         Ok(Self(conn, root.to_owned()))
     }
 

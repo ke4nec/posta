@@ -636,3 +636,43 @@ fn ac29_reopened_forwarded_draft_localizes_only_unnamed_attachments() {
     assert_eq!(reopened.files[2].display_name(), "attachment");
     assert_eq!(reopened.files[3].display_name(), "attachment.eml");
 }
+
+#[test]
+fn opening_migrates_unversioned_schema_without_locking_current_opens() {
+    let root = tempfile::tempdir().unwrap();
+    let version_of = |db: &Store| -> i32 {
+        db.0.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap()
+    };
+    let first = Store::open(root.path()).unwrap();
+    let version = version_of(&first);
+    assert_eq!(version, SCHEMA_VERSION);
+    drop(first);
+    // Opening a mailbox as it was left takes no write lock, which a sync may hold.
+    let mut rival = Store::open(root.path()).unwrap();
+    let held = rival
+        .0
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    let again = Store::open(root.path()).unwrap();
+    assert_eq!(version_of(&again), version);
+    drop(held);
+    drop(again);
+    // An unversioned mailbox gets the current tables and migration mark.
+    rival
+        .0
+        .execute_batch("DROP TABLE onboarding; PRAGMA user_version=0;")
+        .unwrap();
+    drop(rival);
+    let upgraded = Store::open(root.path()).unwrap();
+    assert!(!upgraded.onboarding_complete().unwrap());
+    assert_eq!(version_of(&upgraded), version);
+
+    // A newer database must not be downgraded by an older binary.
+    upgraded
+        .0
+        .pragma_update(None, "user_version", version + 1)
+        .unwrap();
+    assert!(Store::open(root.path()).is_err());
+    assert_eq!(version_of(&upgraded), version + 1);
+}

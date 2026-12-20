@@ -6,8 +6,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-pub fn schema(db: &Connection) -> Result<()> {
-    db.execute_batch("
+/// Part of the initial mailbox schema installed by `Store::open`.
+pub(crate) const TABLES: &str = "
     CREATE TABLE IF NOT EXISTS search_content(message INTEGER PRIMARY KEY REFERENCES messages(key) ON DELETE CASCADE,
         recipients TEXT DEFAULT '',cc TEXT DEFAULT '',body TEXT,files TEXT DEFAULT '[]',bytes INTEGER);
     CREATE TABLE IF NOT EXISTS groups_local(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE COLLATE NOCASE);
@@ -28,6 +28,23 @@ pub fn schema(db: &Connection) -> Result<()> {
         embedded TEXT NOT NULL);
     CREATE TRIGGER IF NOT EXISTS restored_mime AFTER UPDATE OF body ON messages
         WHEN NEW.body IS NOT NULL BEGIN DELETE FROM partial_cache WHERE message=NEW.key; END;
+    CREATE TABLE IF NOT EXISTS sent_targets(id INTEGER PRIMARY KEY AUTOINCREMENT,letter TEXT NOT NULL UNIQUE REFERENCES letters(id) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS sent_reminders(target INTEGER PRIMARY KEY REFERENCES sent_targets(id) ON DELETE CASCADE,
+        due INTEGER NOT NULL,done INTEGER DEFAULT 0,notified INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS reminders(message INTEGER PRIMARY KEY REFERENCES messages(key) ON DELETE CASCADE,
+        due INTEGER,done INTEGER DEFAULT 0,notified INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS reminder_deliveries(
+        message INTEGER NOT NULL REFERENCES reminders(message) ON UPDATE CASCADE ON DELETE CASCADE,
+        due INTEGER NOT NULL, PRIMARY KEY(message,due)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS sent_reminder_deliveries(
+        target INTEGER NOT NULL REFERENCES sent_reminders(target) ON DELETE CASCADE,
+        due INTEGER NOT NULL, PRIMARY KEY(target,due)) WITHOUT ROWID;
+    ";
+
+/// The views every connection has for its own over the tables.
+pub(crate) fn views(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "
     CREATE TEMP VIEW IF NOT EXISTS local_sent AS
         SELECT l.id,l.account FROM letters l JOIN profiles p ON p.id=l.account
         WHERE l.copy!='none' AND (l.copy!='saved' OR json_extract(p.config,'$.pop'));
@@ -40,18 +57,8 @@ pub fn schema(db: &Connection) -> Result<()> {
             AND NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key)
             AND NOT EXISTS(SELECT 1 FROM actions WHERE message=m.key)
             AND NOT EXISTS(SELECT 1 FROM folder_ops WHERE account=m.account AND folder=m.folder);
-    CREATE TABLE IF NOT EXISTS sent_targets(id INTEGER PRIMARY KEY AUTOINCREMENT,letter TEXT NOT NULL UNIQUE REFERENCES letters(id) ON DELETE CASCADE);
-    CREATE TABLE IF NOT EXISTS sent_reminders(target INTEGER PRIMARY KEY REFERENCES sent_targets(id) ON DELETE CASCADE,
-        due INTEGER NOT NULL,done INTEGER DEFAULT 0,notified INTEGER DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS reminders(message INTEGER PRIMARY KEY REFERENCES messages(key) ON DELETE CASCADE,
-        due INTEGER,done INTEGER DEFAULT 0,notified INTEGER DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS reminder_deliveries(
-        message INTEGER NOT NULL REFERENCES reminders(message) ON UPDATE CASCADE ON DELETE CASCADE,
-        due INTEGER NOT NULL, PRIMARY KEY(message,due)) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS sent_reminder_deliveries(
-        target INTEGER NOT NULL REFERENCES sent_reminders(target) ON DELETE CASCADE,
-        due INTEGER NOT NULL, PRIMARY KEY(target,due)) WITHOUT ROWID;
-    ")?;
+    ",
+    )?;
     Ok(())
 }
 

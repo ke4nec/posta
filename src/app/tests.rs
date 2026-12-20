@@ -6091,8 +6091,12 @@ fn ac31_account_changes_and_onboarding_commit_together() {
     profile.save(&store, None).unwrap();
     assert!(store.onboarding_complete().unwrap());
 
-    // A profile saved before onboarding was recorded must survive a failed removal.
-    store.0.execute_batch("DROP TABLE onboarding").unwrap();
+    // A profile saved before onboarding was recorded must survive a failed removal. Such a
+    // mailbox carries no schema version either, which is what makes `open` create the table.
+    store
+        .0
+        .execute_batch("DROP TABLE onboarding; PRAGMA user_version=0;")
+        .unwrap();
     drop(store);
     let mut live = live::Live::open(root.to_owned()).unwrap();
     assert!(live.wizard.is_none());
