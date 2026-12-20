@@ -307,6 +307,7 @@ expand = 最大化或还原
 close = 关闭
 min = 最小化
 opening = 正在读取邮件…
+opening-mailbox = 正在打开邮箱…
 temp = 仅本次运行保留
 remove-star = 取消星标
 add-star = 加星

@@ -76,7 +76,7 @@ pub(super) fn wait_until(h: &mut Harness<Posta>, ready: impl Fn(&Posta) -> bool)
         assert!(
             start.elapsed() < Duration::from_secs(12),
             "timeout, visible={}",
-            h.app.inbox.as_ref().unwrap().visible.len()
+            h.app.inbox.as_ref().map_or(0, |inbox| inbox.visible.len())
         );
         thread::sleep(Duration::from_millis(2));
     }
@@ -87,7 +87,7 @@ pub(super) fn wait_until(h: &mut Harness<Posta>, ready: impl Fn(&Posta) -> bool)
 /// harness's waker asks for none.
 pub(super) fn snapshot(h: &mut Harness<Posta>) {
     wait_until(h, |app| {
-        app.live.as_ref().is_none_or(|live| !live.reading())
+        app.opening.is_none() && app.live.as_ref().is_none_or(|live| !live.reading())
     });
 }
 

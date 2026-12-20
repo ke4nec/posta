@@ -6296,6 +6296,7 @@ fn ac31_failed_startup_retries_the_same_profile_without_completing_setup() {
     assert!(h.app.live.is_none());
     store.0.execute("DELETE FROM profiles", []).unwrap();
     h.click(Role::Button, "重试");
+    acceptance::snapshot(&mut h);
     h.settle();
     assert!(h.app.live.as_ref().unwrap().wizard.is_some());
     assert!(!store.onboarding_complete().unwrap());
@@ -6595,6 +6596,86 @@ fn sample_link() -> platform::Mailto {
 }
 
 #[test]
+fn opening_defers_mail_actions_until_the_selected_sender_is_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut work = crate::account::Account::preset("work@example.org");
+    work.primary = true;
+    let mut home = crate::account::Account::preset("home@example.org");
+    home.signature = "生活签名".into();
+    for profile in [&mut work, &mut home] {
+        profile.paused = true;
+        profile.can_send = true;
+        profile.save(&db, None).unwrap();
+    }
+    for event in [Activation::Compose(sample_link()), Activation::NewMessage] {
+        let mut h = window(480);
+        h.app.inbox = None;
+        h.app.open(Some(dir.path().to_owned()));
+        let mailto = matches!(event, Activation::Compose(_));
+        cpui::doctest::update(|app| {
+            h.app
+                .handle_activations(vec![Activation::Account(home.id.clone())], app);
+            let queued = h.app.pending_activations.as_ptr();
+            h.app.handle_activations(vec![], app);
+            assert_eq!(queued, h.app.pending_activations.as_ptr());
+            h.app.handle_activations(vec![event], app);
+        });
+        assert!(h.app.editor.is_none());
+        acceptance::snapshot(&mut h);
+        cpui::doctest::update(|app| h.app.handle_activations(vec![Activation::Inbox], app));
+        assert!(matches!(
+            h.app.inbox.as_ref().unwrap().folder,
+            inbox::Folder::Inbox
+        ));
+        let editor = h.app.editor.as_ref().unwrap();
+        assert_eq!(editor.draft.content.account, home.id);
+        assert_eq!(editor.from, home.email);
+        assert_eq!(editor.signature, home.signature);
+        assert_eq!(editor.to, if mailto { "user@example.org" } else { "" });
+        assert!(h.app.pending_activations.is_empty());
+    }
+}
+
+#[test]
+fn failed_opening_keeps_only_the_mailto_for_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    store
+        .0
+        .execute("INSERT INTO profiles VALUES('broken','{}')", [])
+        .unwrap();
+    let mut h = window(480);
+    h.app.inbox = None;
+    h.app.open(Some(dir.path().to_owned()));
+    cpui::doctest::update(|app| {
+        h.app.handle_activations(
+            vec![
+                Activation::NewMessage,
+                Activation::Compose(sample_link()),
+                Activation::Open("assets/mail/ride.eml".into()),
+            ],
+            app,
+        );
+        assert!(h.app.loading.is_some());
+    });
+    acceptance::snapshot(&mut h);
+    cpui::doctest::update(|app| h.app.handle_activations(vec![], app));
+    assert!(h.app.startup_failure.is_some());
+    assert!(h.app.pending_activations.is_empty());
+    assert_eq!(h.app.mailto_prompt, Some(sample_link()));
+    assert!(h.app.editor.is_none());
+    store.0.execute("DELETE FROM profiles", []).unwrap();
+    h.click(Role::Button, "重试");
+    assert!(h.app.editor.is_none());
+    acceptance::snapshot(&mut h);
+    h.settle();
+    assert!(h.find(Role::Button, "添加邮箱").is_some());
+    assert_eq!(h.app.mailto_prompt, Some(sample_link()));
+    assert!(h.app.editor.is_none());
+}
+
+#[test]
 fn ac31_link_can_be_dismissed_skipped_cancelled_or_abandoned_on_exit() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = window(480);
@@ -6868,6 +6949,7 @@ fn ac31_retrying_startup_keeps_an_open_eml_above_the_first_run_wizard() {
 
     store.0.execute("DELETE FROM profiles", []).unwrap();
     h.click(Role::Button, "重试");
+    acceptance::snapshot(&mut h);
     h.settle();
     assert!(h.find(Role::Label, "周六的骑行路线").is_some());
     assert!(h.get(Role::Button, "回复").node.is_disabled());

@@ -278,6 +278,8 @@ fn show_setup_notice() {
 pub struct Desktop {
     instance: SingleInstance,
     tray: Option<Tray>,
+    /// Whether the tray was asked for once: a desktop without a tray is not asked again.
+    tray_tried: bool,
     tray_status: TrayStatus,
     notifications: Option<Notifications>,
     initial: Vec<Activation>,
@@ -300,6 +302,7 @@ impl Desktop {
             instance,
             _session: session,
             tray: None,
+            tray_tried: false,
             tray_status: TrayStatus::default(),
             notifications: None,
             initial: std::env::args_os().skip(1).filter_map(activation).collect(),
@@ -307,8 +310,16 @@ impl Desktop {
     }
 
     pub fn start_tray(&mut self) {
+        self.tray_tried = true;
         self.tray = Tray::new(ID, &logo()).ok();
         self.refresh_tray_text();
+    }
+
+    /// Shows the tray icon once the window does; asking Explorer for it is not worth a late start.
+    pub fn ensure_tray(&mut self) {
+        if !self.tray_tried {
+            self.start_tray();
+        }
     }
 
     pub fn refresh_tray_text(&self) {

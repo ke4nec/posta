@@ -41,11 +41,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..settings::Settings::default()
     });
     i18n::init(settings.language);
-    desktop.start_tray();
+    // A launch into the tray keeps its window hidden, so the tray has to exist before it does.
+    // Any other launch shows the window first and the tray icon with its first update.
+    let tray_launch = std::env::args_os().skip(1).any(|arg| arg == "--tray");
+    if tray_launch {
+        desktop.start_tray();
+    }
     let active_fonts = fonts::resolve_current(&settings.font);
     let options = settings
         .window_with(app::base_options(), &active_fonts)
-        .visible(!(desktop.has_tray() && std::env::args_os().any(|arg| arg == "--tray")));
+        .visible(!(tray_launch && desktop.has_tray()));
+    // The mailbox is read on a thread of its own: the window shows while a large one is indexed.
     cpui::run(
         options,
         app::Posta::new(desktop, settings, save_settings, active_fonts),

@@ -19,7 +19,10 @@ use cpui::Ui;
 use std::collections::HashMap;
 use std::{
     path::PathBuf,
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Arc, OnceLock,
+        mpsc::{self, Receiver},
+    },
     thread,
     time::Duration,
 };
@@ -482,24 +485,79 @@ impl Live {
     }
 }
 
+/// The mailbox being read on a thread of its own, so the window shows before it is ready.
+pub(super) struct Opening {
+    root: Option<PathBuf>,
+    result: Receiver<Result<(Live, Inbox)>>,
+    /// Where the thread finds the waker once the event loop runs.
+    wake: Arc<OnceLock<cpui::Waker>>,
+}
+
+fn read_mailbox(root: Option<PathBuf>) -> Result<(Live, Inbox)> {
+    let live = Live::open(root.ok_or(Error::Storage)?)?;
+    let inbox = live.inbox()?;
+    Ok((live, inbox))
+}
+
 impl Posta {
+    /// Reads the mailbox `root` holds on a thread. Indexing takes as long as the mailbox is large.
+    pub(super) fn open(&mut self, root: Option<PathBuf>) {
+        let (tx, result) = mpsc::channel();
+        let wake = Arc::new(OnceLock::<cpui::Waker>::new());
+        let fired = Arc::clone(&wake);
+        let dir = root.clone();
+        thread::spawn(move || {
+            let opened = read_mailbox(dir);
+            if tx.send(opened).is_err() {
+                return;
+            }
+            if let Some(waker) = fired.get() {
+                waker.wake();
+            }
+        });
+        self.opening = Some(Opening { root, result, wake });
+    }
+
+    /// Takes the mailbox once its thread has read it.
+    pub(super) fn poll_opening(&mut self, waker: cpui::Waker) {
+        let Some(opening) = &mut self.opening else {
+            return;
+        };
+        let _ = opening.wake.set(waker);
+        let read = match opening.result.try_recv() {
+            Ok(read) => read,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(Error::Storage),
+        };
+        let root = opening.root.clone();
+        self.opening = None;
+        match read {
+            Ok((live, inbox)) => self.install(live, inbox),
+            Err(error) => {
+                self.inbox = None;
+                self.startup_failure = Some((root, error));
+            }
+        }
+    }
+
+    fn install(&mut self, live: Live, inbox: Inbox) {
+        self.transfers.start_preview_cleanup(live.root.clone());
+        if let Some(mail) = &mut self.local {
+            mail.over_wizard = live.wizard.is_some();
+        }
+        self.live = Some(live);
+        self.inbox = Some(inbox);
+    }
+
+    /// Tests read the mailbox at once, as the desktop does after the user retries.
+    #[cfg(test)]
     pub(super) fn setup(&mut self, root: Option<PathBuf>) {
-        let result = root
-            .clone()
-            .ok_or(Error::Storage)
-            .and_then(Live::open)
-            .and_then(|live| {
-                self.transfers.start_preview_cleanup(live.root.clone());
-                self.inbox = Some(live.inbox()?);
-                if let Some(mail) = &mut self.local {
-                    mail.over_wizard = live.wizard.is_some();
-                }
-                self.live = Some(live);
-                Ok(())
-            });
-        if let Err(e) = result {
-            self.inbox = None;
-            self.startup_failure = Some((root, e));
+        match read_mailbox(root.clone()) {
+            Ok((live, inbox)) => self.install(live, inbox),
+            Err(error) => {
+                self.inbox = None;
+                self.startup_failure = Some((root, error));
+            }
         }
     }
 

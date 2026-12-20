@@ -307,6 +307,7 @@ expand = Maximize or restore
 close = Close
 min = Minimize
 opening = Opening message…
+opening-mailbox = Opening mailbox…
 temp = This session only
 remove-star = Unstar
 add-star = Star

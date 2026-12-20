@@ -99,6 +99,10 @@ pub struct Posta {
     saved: crate::settings::SavedSettings,
     art: Artwork,
     inbox: Option<Inbox>,
+    /// Set while a thread reads the mailbox at a start.
+    opening: Option<live::Opening>,
+    /// Mailbox-dependent desktop events wait until the opening thread installs the mailbox.
+    pending_activations: Vec<Activation>,
     samples: Option<Receiver<Inbox>>,
     incoming: Option<Receiver<Vec<Header>>>,
     loading: Option<Receiver<Result<Letter, crate::i18n::Notice>>>,
@@ -145,6 +149,8 @@ impl Default for Posta {
             saved: Default::default(),
             art: Artwork::default(),
             inbox: None,
+            opening: None,
+            pending_activations: Vec::new(),
             samples: None,
             incoming: None,
             loading: None,
@@ -201,7 +207,8 @@ impl Posta {
             preferences,
             ..Self::default()
         };
-        app.setup(platform::data_root());
+        // The window shows while the mailbox is read; a large one takes a while to index.
+        app.open(platform::data_root());
         app
     }
 
@@ -329,7 +336,7 @@ impl Posta {
 
     fn confirm_link(&mut self, ui: &mut Ui<'_>) {
         const DIALOG: &str = "mailto-add";
-        if self.mailto_prompt.is_none() || self.startup_failure.is_some() {
+        if self.mailto_prompt.is_none() || self.live.is_none() {
             return;
         }
         if !self.no_accounts() {
@@ -416,6 +423,51 @@ impl Posta {
         self.editor = Some(editor);
     }
 
+    fn handle_activations(&mut self, events: Vec<Activation>, app: &mut AppControl<'_>) {
+        let opening = self.opening.is_some();
+        let pending = if opening {
+            Vec::new()
+        } else {
+            // Drain earlier requests first, including on failure, when open_link keeps the mailto.
+            std::mem::take(&mut self.pending_activations)
+        };
+        for event in pending.into_iter().chain(events) {
+            match event {
+                Activation::Open(path) => self.load(path),
+                Activation::Quit => {
+                    self.force_quit = true;
+                    app.request_close(Window::MAIN);
+                }
+                event if opening => self.pending_activations.push(event),
+                Activation::Inbox => self.activate_inbox(None),
+                Activation::Account(id) => self.activate_inbox(Some(&id)),
+                Activation::Sync | Activation::Pause(_) if self.no_accounts() => {}
+                Activation::Sync => {
+                    if let Some(live) = &mut self.live {
+                        live.refresh();
+                    }
+                }
+                Activation::Pause(paused) => {
+                    if let Some(live) = &mut self.live
+                        && let Err(error) = live.set_paused(paused)
+                    {
+                        self.message = Some(crate::i18n::Notice::Error(error));
+                        app.show_window(Window::MAIN);
+                        app.focus_window(Window::MAIN);
+                    }
+                }
+                Activation::Reminder(token) => {
+                    if self.activate_reminder(&token) {
+                        app.show_window(Window::MAIN);
+                        app.focus_window(Window::MAIN);
+                    }
+                }
+                Activation::NewMessage => self.compose(Editor::default()),
+                Activation::Compose(link) => self.open_link(link),
+            }
+        }
+    }
+
     fn toggle_sync(&mut self, ui: &Ui<'_>) {
         if let Some(live) = &mut self.live {
             live.refresh();
@@ -448,7 +500,10 @@ impl Posta {
     }
 
     fn receive(&mut self, ui: &mut Ui<'_>) {
-        if self.inbox.is_none() && self.startup_failure.is_none() {
+        // The thread wakes the loop once the mailbox is read.
+        self.poll_opening(ui.waker());
+        // Only a desktop without a mailbox shows the bundled sample mail.
+        if self.opening.is_none() && self.inbox.is_none() && self.startup_failure.is_none() {
             let samples = self.samples.get_or_insert_with(|| {
                 let (tx, rx) = mpsc::channel();
                 thread::spawn(move || {
@@ -637,44 +692,17 @@ impl App for Posta {
             app.quit();
             return;
         }
+        // A window that starts hidden, in the tray, has no frame to take the mailbox from.
+        self.poll_opening(app.waker());
+        if let Some(desktop) = &mut self.desktop {
+            desktop.ensure_tray();
+        }
         if let Err(e) = self.system_tick(app) {
             self.message = Some(crate::i18n::Notice::Error(e));
         }
         if let Some(desktop) = &mut self.desktop {
-            for event in desktop.poll(app) {
-                match event {
-                    Activation::Open(path) => self.load(path),
-                    Activation::Inbox => self.activate_inbox(None),
-                    Activation::Account(id) => self.activate_inbox(Some(&id)),
-                    Activation::Sync | Activation::Pause(_) if self.no_accounts() => {}
-                    Activation::Sync => {
-                        if let Some(l) = &mut self.live {
-                            l.refresh();
-                        }
-                    }
-                    Activation::Pause(paused) => {
-                        if let Some(live) = &mut self.live
-                            && let Err(error) = live.set_paused(paused)
-                        {
-                            self.message = Some(crate::i18n::Notice::Error(error));
-                            app.show_window(Window::MAIN);
-                            app.focus_window(Window::MAIN);
-                        }
-                    }
-                    Activation::Quit => {
-                        self.force_quit = true;
-                        app.request_close(Window::MAIN);
-                    }
-                    Activation::Reminder(token) => {
-                        if self.activate_reminder(&token) {
-                            app.show_window(Window::MAIN);
-                            app.focus_window(Window::MAIN);
-                        }
-                    }
-                    Activation::NewMessage => self.compose(Editor::default()),
-                    Activation::Compose(link) => self.open_link(link),
-                }
-            }
+            let events = desktop.poll(app);
+            self.handle_activations(events, app);
         }
     }
 
@@ -891,7 +919,7 @@ impl Posta {
             }
             live.reload = true;
         }
-        if self.startup_failure.is_none()
+        if self.inbox.is_some()
             && self.mailto_prompt.is_none()
             && !self.preferences.open
             && !self.preferences.quick.active()
@@ -935,6 +963,7 @@ impl Posta {
                 self.settings.collapsed = self.collapsed;
             }
         } else {
+            // The same title bar as the pages it stands in for, which then arrive without a jump.
             ui.column().fill().children(|ui| {
                 ui.row()
                     .w_fill()
@@ -947,6 +976,7 @@ impl Posta {
                         crate::components::logo::draw(ui, 18.0);
                         ui.text(zh::APP).font_semibold();
                         ui.spacer();
+                        self.preferences.quick.title_bar(ui, &self.settings);
                         crate::components::window_controls(ui);
                     });
                 ui.column().fill().center().children(|ui| {
@@ -956,11 +986,11 @@ impl Posta {
                         ui.text(error.message()).muted();
                         if ui.button(crate::i18n::label!("retry")).primary().clicked() {
                             let (root, _) = self.startup_failure.take().unwrap();
-                            self.setup(root.or_else(platform::data_root));
+                            self.open(root.or_else(platform::data_root));
                             ui.request_repaint();
                         }
                     } else {
-                        ui.text(crate::i18n::label!("opening"));
+                        ui.text(crate::i18n::label!("opening-mailbox"));
                     }
                 });
             });
