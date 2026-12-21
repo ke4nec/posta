@@ -778,7 +778,7 @@ fn header_details_close_before_leaving_the_message() {
     assert!(h.find(Role::Label, zh::CC).is_some());
     let recipient = &h.app.local.as_ref().unwrap().letter.recipient;
     let field = h.find(Role::Label, recipient).unwrap().rect();
-    assert!(field.h >= 40., "long recipients must wrap");
+    assert!(field.h >= 38., "long recipients must wrap");
     assert!(
         field.right() <= 480. - 18.,
         "recipient extends into the margin"

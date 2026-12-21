@@ -37,7 +37,7 @@ pub(super) fn show(
                 let line = Palette::for_theme(ui.theme()).line;
                 ui.row().w_fill().items_stretch().gap(14).children(|ui| {
                     ui.column().w(2).bg(line);
-                    ui.column().w_fill().gap(13).children(|ui| {
+                    ui.column().w_fill().gap(10).children(|ui| {
                         show(ui, group, start, expanded, depth + 1, body, render);
                     });
                 });

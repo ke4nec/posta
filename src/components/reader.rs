@@ -7,7 +7,7 @@ use crate::mail::{
     Letter,
     document::{Block, Image},
 };
-use cpui::{IconName, Key, Rect, Response, Ui};
+use cpui::{IconName, Key, Rect, Response, Theme, Ui};
 use std::collections::HashSet;
 use url::Url;
 
@@ -239,9 +239,9 @@ fn contact_menu(ui: &mut Ui<'_>, address: &str) -> Option<MailAction> {
 
 fn header_fields(ui: &mut Ui<'_>, mail: &Letter, width: f32) {
     const LABEL: f32 = 51.;
-    const GAP: f32 = 12.;
+    const GAP: f32 = 10.;
     let palette = Palette::for_theme(ui.theme());
-    ui.column().w_fill().pt(4).gap(2).children(|ui| {
+    ui.column().w_fill().pt(4).gap(1).children(|ui| {
         for (label, value) in [
             (crate::i18n::label!("to"), &mail.recipient),
             (crate::i18n::label!("cc"), &mail.cc),
@@ -255,13 +255,13 @@ fn header_fields(ui: &mut Ui<'_>, mail: &Letter, width: f32) {
             ui.row().w_fill().items_start().gap(GAP).children(|ui| {
                 ui.text(label)
                     .w(LABEL)
-                    .text_size(12.5)
-                    .line_height(20)
+                    .text_size(12)
+                    .line_height(19)
                     .muted();
                 ui.text(value)
                     .w(width - LABEL - GAP)
-                    .text_size(12.5)
-                    .line_height(20)
+                    .text_size(12)
+                    .line_height(19)
                     .when(reply, |text| text.text_color(palette.warning))
                     .selectable();
             });
@@ -455,7 +455,7 @@ impl Reader {
                 })
                 .w_fill()
                 .text_size(size)
-                .line_height(size * 1.82)
+                .line_height(size * 1.68)
                 .selectable()
                 .response();
             if self.jump_to_hit && (first..number).contains(&self.hit) {
@@ -504,48 +504,113 @@ impl Reader {
         } else if small_toolbar {
             10
         } else {
-            16
+            14
         };
-        ui.row()
-            .w_fill()
-            .px(inset)
-            .h(45)
-            .gap(if small_toolbar { 2 } else { 3 })
-            .items_center()
-            .children(|ui| {
-                if (narrow || origin.is_none())
-                    && action(ui, IconName::ArrowLeft, crate::i18n::label!("back"))
-                {
-                    command = Some(Command::Back);
-                }
-                let mail_button = |ui: &mut Ui<'_>, label: &str, icon| {
-                    if self.no_accounts {
-                        let button = ui
-                            .button(label)
-                            .icon(icon)
-                            .ghost()
-                            .disabled(true)
-                            .tooltip(crate::i18n::label!("add-to-reply"));
-                        if compact {
-                            button.icon_only();
+        let mut toolbar_theme = theme;
+        toolbar_theme.font_size = theme.text_size(12.5);
+        toolbar_theme.control_height =
+            (theme.control_height - 2.0).max(toolbar_theme.font_size + 10.0);
+        let icon_theme = Theme {
+            control_height: (theme.control_height - 4.0).max(toolbar_theme.font_size + 8.0),
+            ..toolbar_theme
+        };
+        let more = ui.with_theme(toolbar_theme, |ui| {
+            ui.row()
+                .w_fill()
+                .px(inset)
+                .h(if narrow { 45 } else { 42 })
+                .gap(2)
+                .items_center()
+                .children(|ui| {
+                    if (narrow || origin.is_none())
+                        && ui.with_theme(icon_theme, |ui| {
+                            action(ui, IconName::ArrowLeft, crate::i18n::label!("back"))
+                        })
+                    {
+                        command = Some(Command::Back);
+                    }
+                    let mail_button = |ui: &mut Ui<'_>, label: &str, icon| {
+                        if self.no_accounts {
+                            let button = ui
+                                .button(label)
+                                .icon(icon)
+                                .ghost()
+                                .disabled(true)
+                                .tooltip(crate::i18n::label!("add-to-reply"));
+                            if compact {
+                                button.icon_only();
+                            }
+                            return false;
                         }
-                        return false;
+                        if !compact {
+                            return ui.button(label).ghost().icon(icon).clicked();
+                        }
+                        // CPUI makes icon-only buttons square using the theme control height.
+                        let mut button_theme = theme;
+                        if single {
+                            button_theme.control_height =
+                                (theme.control_height - 3.0).max(theme.font_size + 9.0);
+                        }
+                        ui.with_theme(button_theme, |ui| action(ui, icon, label))
+                    };
+                    if mail_button(ui, crate::i18n::label!("reply"), IconName::Undo) {
+                        command = Some(Command::Reply);
                     }
-                    if !compact {
-                        return ui.button(label).ghost().icon(icon).clicked();
+                    if !reply_all_in_menu {
+                        let reply_all = ui.button(crate::i18n::label!("reply-all")).ghost();
+                        if self.no_accounts {
+                            reply_all
+                                .disabled(true)
+                                .tooltip(crate::i18n::label!("add-to-reply"));
+                        } else if reply_all.clicked() {
+                            command = Some(Command::ReplyAll);
+                        }
                     }
-                    // CPUI makes icon-only buttons square using the theme control height.
-                    let mut button_theme = theme;
-                    if single {
-                        button_theme.control_height = 29.;
+                    if mail_button(ui, crate::i18n::label!("forward"), IconName::Redo) {
+                        command = Some(Command::Forward);
                     }
-                    ui.with_theme(button_theme, |ui| action(ui, icon, label))
-                };
-                if mail_button(ui, crate::i18n::label!("reply"), IconName::Undo) {
-                    command = Some(Command::Reply);
-                }
-                if !reply_all_in_menu {
-                    let reply_all = ui.button(crate::i18n::label!("reply-all")).ghost();
+                    if let Some(actions) = actions {
+                        ui.column().w(1).h(18).mx(5).bg(palette.line);
+                        if let Some(a) = ui.with_theme(icon_theme, |ui| actions.filing(ui)) {
+                            command = Some(Command::Mail(a));
+                        }
+                    }
+                    ui.spacer();
+                    if let Some(actions) = actions {
+                        if let Some(a) = ui.with_theme(icon_theme, |ui| actions.organize(ui)) {
+                            command = Some(Command::Mail(a));
+                        }
+                    } else if mail.missing.is_none()
+                        && ui.with_theme(icon_theme, |ui| {
+                            action(ui, IconName::Download, crate::i18n::label!("export"))
+                        })
+                    {
+                        command = Some(Command::Save(vec![Attachment::eml(
+                            &mail.subject,
+                            mail.raw.clone(),
+                        )]));
+                    }
+                    let more = ui.with_theme(icon_theme, |ui| {
+                        ui.button(crate::i18n::label!("more"))
+                            .ghost()
+                            .icon(IconName::More)
+                            .icon_only()
+                            .tooltip(crate::i18n::label!("more"))
+                            .response()
+                    });
+                    if self.restore_after_find(FindOrigin::Toolbar).is_some()
+                        || (narrow && self.restore_after_find(FindOrigin::List).is_some())
+                    {
+                        ui.focus(&more);
+                    }
+                    more
+                })
+        });
+        self.more_open = ui
+            .dropdown_menu(&more)
+            .children(|ui| {
+                if reply_all_in_menu {
+                    let reply_all = ui.menu_item(crate::i18n::label!("reply-all"));
                     if self.no_accounts {
                         reply_all
                             .disabled(true)
@@ -554,122 +619,68 @@ impl Reader {
                         command = Some(Command::ReplyAll);
                     }
                 }
-                if mail_button(ui, crate::i18n::label!("forward"), IconName::Redo) {
-                    command = Some(Command::Forward);
-                }
-                if let Some(actions) = actions {
-                    ui.column().w(1).h(18).mx(5).bg(palette.line);
-                    if let Some(a) = actions.filing(ui) {
-                        command = Some(Command::Mail(a));
+                if ui.menu_item(crate::i18n::label!("copy")).clicked() {
+                    if self.plain {
+                        ui.copy_text(&mail.plain);
+                    } else {
+                        ui.copy_text(mail.document.text(|p| p.visible(&self.expanded_quotes)));
                     }
                 }
-                ui.spacer();
-                if let Some(actions) = actions {
-                    if let Some(a) = actions.organize(ui) {
-                        command = Some(Command::Mail(a));
-                    }
-                } else if mail.missing.is_none()
-                    && action(ui, IconName::Download, crate::i18n::label!("export"))
+                if ui
+                    .menu_item(if self.plain {
+                        crate::i18n::label!("rich")
+                    } else {
+                        crate::i18n::label!("source")
+                    })
+                    .clicked()
                 {
+                    self.set_plain(!self.plain);
+                }
+                if ui.menu_item(crate::i18n::label!("find")).clicked() {
+                    self.find(FindOrigin::Toolbar);
+                }
+                if mail.missing.is_none() && ui.menu_item(crate::i18n::label!("raw")).clicked() {
+                    self.raw = !self.raw;
+                    self.close_find(FocusSource::current(ui));
+                }
+                if mail.missing.is_none() && ui.menu_item(crate::i18n::label!("export")).clicked() {
                     command = Some(Command::Save(vec![Attachment::eml(
                         &mail.subject,
                         mail.raw.clone(),
                     )]));
                 }
-                let more = ui
-                    .button(crate::i18n::label!("more"))
-                    .ghost()
-                    .icon(IconName::More)
-                    .icon_only()
-                    .tooltip(crate::i18n::label!("more"))
-                    .response();
-                if self.restore_after_find(FindOrigin::Toolbar).is_some()
-                    || (narrow && self.restore_after_find(FindOrigin::List).is_some())
-                {
-                    ui.focus(&more);
+                if let Some(actions) = actions {
+                    if !actions.record.junk
+                        && !actions.record.trash
+                        && ui.menu_item(crate::i18n::label!("mark-as-junk")).clicked()
+                    {
+                        command = Some(Command::Mail(MailAction::Junk));
+                    }
+                    if !actions.record.trash
+                        && ui
+                            .menu_item(crate::i18n::label!("delete-permanently"))
+                            .danger()
+                            .clicked()
+                    {
+                        command = Some(Command::Mail(MailAction::Delete));
+                    }
                 }
-                self.more_open = ui
-                    .dropdown_menu(&more)
-                    .children(|ui| {
-                        if reply_all_in_menu {
-                            let reply_all = ui.menu_item(crate::i18n::label!("reply-all"));
-                            if self.no_accounts {
-                                reply_all
-                                    .disabled(true)
-                                    .tooltip(crate::i18n::label!("add-to-reply"));
-                            } else if reply_all.clicked() {
-                                command = Some(Command::ReplyAll);
-                            }
-                        }
-                        if ui.menu_item(crate::i18n::label!("copy")).clicked() {
-                            if self.plain {
-                                ui.copy_text(&mail.plain);
-                            } else {
-                                ui.copy_text(
-                                    mail.document.text(|p| p.visible(&self.expanded_quotes)),
-                                );
-                            }
-                        }
-                        if ui
-                            .menu_item(if self.plain {
-                                crate::i18n::label!("rich")
-                            } else {
-                                crate::i18n::label!("source")
-                            })
-                            .clicked()
-                        {
-                            self.set_plain(!self.plain);
-                        }
-                        if ui.menu_item(crate::i18n::label!("find")).clicked() {
-                            self.find(FindOrigin::Toolbar);
-                        }
-                        if mail.missing.is_none()
-                            && ui.menu_item(crate::i18n::label!("raw")).clicked()
-                        {
-                            self.raw = !self.raw;
-                            self.close_find(FocusSource::current(ui));
-                        }
-                        if mail.missing.is_none()
-                            && ui.menu_item(crate::i18n::label!("export")).clicked()
-                        {
-                            command = Some(Command::Save(vec![Attachment::eml(
-                                &mail.subject,
-                                mail.raw.clone(),
-                            )]));
-                        }
-                        if let Some(actions) = actions {
-                            if !actions.record.junk
-                                && !actions.record.trash
-                                && ui.menu_item(crate::i18n::label!("mark-as-junk")).clicked()
-                            {
-                                command = Some(Command::Mail(MailAction::Junk));
-                            }
-                            if !actions.record.trash
-                                && ui
-                                    .menu_item(crate::i18n::label!("delete-permanently"))
-                                    .danger()
-                                    .clicked()
-                            {
-                                command = Some(Command::Mail(MailAction::Delete));
-                            }
-                        }
-                        if ui
-                            .menu_item(crate::i18n::label!("zoom-in"))
-                            .disabled(self.zoom >= 6)
-                            .clicked()
-                        {
-                            self.zoom += 1;
-                        }
-                        if ui
-                            .menu_item(crate::i18n::label!("zoom-out"))
-                            .disabled(self.zoom <= -2)
-                            .clicked()
-                        {
-                            self.zoom -= 1;
-                        }
-                    })
-                    .is_some();
-            });
+                if ui
+                    .menu_item(crate::i18n::label!("zoom-in"))
+                    .disabled(self.zoom >= 6)
+                    .clicked()
+                {
+                    self.zoom += 1;
+                }
+                if ui
+                    .menu_item(crate::i18n::label!("zoom-out"))
+                    .disabled(self.zoom <= -2)
+                    .clicked()
+                {
+                    self.zoom -= 1;
+                }
+            })
+            .is_some();
         rule(ui);
         let content = if self.plain {
             &mail.plain
@@ -705,13 +716,13 @@ impl Reader {
             (window * 0.028).clamp(24.0, 48.0)
         };
         let content_width = (width - 2. * pad).clamp(200., 620.);
-        let sender_width = content_width - 38. - 11.;
+        let sender_width = content_width - 34. - 9.;
         let (_, area) = ui
             .scroll()
             .fill()
             .px(pad)
             .pt(LEAD)
-            .pb(28)
+            .pb(20)
             .items_center()
             .children_with_response(|ui| {
                 let head = ui.key("head", mark).rect();
@@ -773,7 +784,7 @@ impl Reader {
                     if !self.junk {
                         self.remote_notice(ui, mail);
                     }
-                    ui.row().w_fill().h(if single { 7 } else { 14 });
+                    ui.row().w_fill().h(if single { 2 } else { 6 });
                     if origin.is_none() {
                         ui.text(crate::i18n::label!("local"))
                             .text_sm()
@@ -782,7 +793,7 @@ impl Reader {
                     ui.row().w_fill().items_start().gap(4).children(|ui| {
                         ui.text(crate::zh::subject(&mail.subject))
                             .text_size(if single { 20 } else { 22 })
-                            .line_height(30)
+                            .line_height(if single { 26 } else { 29 })
                             .font_semibold()
                             .w_fill()
                             .selectable();
@@ -792,23 +803,23 @@ impl Reader {
                     });
                     ui.row()
                         .w_fill()
-                        .pt(14)
-                        .pb(13)
-                        .gap(11)
+                        .pt(10)
+                        .pb(9)
+                        .gap(9)
                         .items_start()
                         .children(|ui| {
-                            art.portrait(ui, origin.and_then(|o| o.0), &mail.name, 38);
+                            art.portrait(ui, origin.and_then(|o| o.0), &mail.name, 34);
                             ui.column().w_fill().gap(2).children(|ui| {
                                 ui.row().w_fill().items_start().gap(8).children(|ui| {
                                     ui.flow()
                                         .w_fill()
-                                        .gap_x(8)
-                                        .gap_y(4)
+                                        .gap_x(7)
+                                        .gap_y(2)
                                         .items_center()
                                         .children(|ui| {
                                             ui.text(&mail.name)
                                                 .font_semibold()
-                                                .text_size(14.5)
+                                                .text_size(14)
                                                 .tooltip(&mail.name);
                                             if let Some((_, index, label)) = origin {
                                                 account(ui, index, label, sender_width, 11.0, None);
@@ -824,7 +835,7 @@ impl Reader {
                                     if let Some(time) = mail.date.split_whitespace().nth(4) {
                                         ui.text(time.get(..5).unwrap_or(time))
                                             .muted()
-                                            .text_sm()
+                                            .text_size(11.5)
                                             .tooltip(&mail.date);
                                     }
                                 });
@@ -908,7 +919,7 @@ impl Reader {
                             }
                         });
                     }
-                    ui.column().pt(18).w_fill().gap(13).children(|ui| {
+                    ui.column().pt(12).w_fill().gap(10).children(|ui| {
                         if mail.missing == Some(crate::cache::Missing::Body) {
                             return;
                         }
@@ -927,7 +938,7 @@ impl Reader {
                         if self.plain {
                             ui.text(&mail.plain)
                                 .text_size(16.0 * scale)
-                                .line_height(29.12 * scale)
+                                .line_height(26.88 * scale)
                                 .w_fill()
                                 .selectable();
                             return;
@@ -985,7 +996,7 @@ impl Reader {
                                                 }
                                             })
                                             .text_size(size as f32 * scale)
-                                            .line_height(29.12 * scale)
+                                            .line_height(26.88 * scale)
                                             .w_fill()
                                             .selectable()
                                             .key_with_response();
@@ -1033,7 +1044,7 @@ impl Reader {
                         );
                     });
                     if !mail.attachments.is_empty() {
-                        ui.column().w_fill().pt(22).gap(12).children(|ui| {
+                        ui.column().w_fill().pt(14).gap(9).children(|ui| {
                             rule(ui);
                             if mail.attachments.len() > 1
                                 && ui
@@ -1048,9 +1059,9 @@ impl Reader {
                                 ui.row()
                                     .w_fill()
                                     .items_center()
-                                    .px(12)
-                                    .py(9)
-                                    .gap(11)
+                                    .px(10)
+                                    .py(8)
+                                    .gap(9)
                                     .rounded(9)
                                     .bg(theme.surface.mix(theme.muted, 0.58))
                                     .border(1, palette.line)
