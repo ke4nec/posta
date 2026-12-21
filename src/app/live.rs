@@ -40,6 +40,13 @@ impl Drop for BodyDownload {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SyncSummary {
+    pub text: String,
+    pub tooltip: String,
+    pub warn: bool,
+}
+
 pub(super) struct Live {
     pub store: Store,
     pub root: PathBuf,
@@ -124,15 +131,78 @@ impl Live {
         })
     }
 
-    pub(super) fn status(&self) -> &'static str {
-        match self.accounts.as_slice() {
-            [profile] => self
+    pub(super) fn sync_summary(&self, sidebar_visible: bool) -> Option<SyncSummary> {
+        if self.accounts.is_empty() {
+            return None;
+        }
+        if let [profile] = self.accounts.as_slice() {
+            let notice = self
                 .workers
                 .get(&profile.id)
-                .map(|worker| worker.status.text())
-                .unwrap_or(crate::i18n::label!("local-mail")),
-            _ => crate::i18n::label!("all-accounts"),
+                .map_or(crate::i18n::Notice::LocalMail, Worker::display_status);
+            if sidebar_visible && notice == crate::i18n::Notice::Synced {
+                return None;
+            }
+            if matches!(
+                notice,
+                crate::i18n::Notice::Error(_) | crate::i18n::Notice::UpdateCredentials
+            ) {
+                return Some(SyncSummary {
+                    text: crate::i18n::message("accounts-attention")
+                        .arg("count", 1usize)
+                        .to_string(),
+                    tooltip: notice.text().to_owned(),
+                    warn: true,
+                });
+            }
+            let text = notice.text().to_owned();
+            return Some(SyncSummary {
+                tooltip: text.clone(),
+                text,
+                warn: false,
+            });
         }
+        let (mut attention, mut paused, mut synced) = (0, 0, 0);
+        let mut syncing = false;
+        for profile in &self.accounts {
+            let worker = self.workers.get(&profile.id);
+            match worker.map_or(crate::i18n::Notice::LocalMail, |w| w.status) {
+                crate::i18n::Notice::Synced => synced += 1,
+                crate::i18n::Notice::LocalMail => {}
+                crate::i18n::Notice::Syncing => syncing = true,
+                crate::i18n::Notice::Paused => paused += 1,
+                crate::i18n::Notice::Error(_) | crate::i18n::Notice::UpdateCredentials => {
+                    attention += 1;
+                }
+                _ => {}
+            }
+        }
+        let (text, warn) = if attention > 0 {
+            (
+                crate::i18n::message("accounts-attention")
+                    .arg("count", attention)
+                    .to_string(),
+                true,
+            )
+        } else if syncing {
+            (crate::i18n::label!("notice-syncing").to_owned(), false)
+        } else if paused > 0 {
+            (
+                crate::i18n::message("accounts-paused")
+                    .arg("count", paused)
+                    .to_string(),
+                false,
+            )
+        } else if synced == self.accounts.len() {
+            (crate::i18n::label!("all-synced").to_owned(), false)
+        } else {
+            (crate::i18n::label!("local-mail").to_owned(), false)
+        };
+        Some(SyncSummary {
+            tooltip: text.clone(),
+            text,
+            warn,
+        })
     }
 
     pub(super) fn inbox(&self) -> Result<Inbox> {
@@ -456,14 +526,13 @@ impl Live {
             let enabled = notify && account.notify && !account.paused;
             if !enabled {
                 worker.notification = None;
+                worker.notification_failed = false;
             }
             if worker.notification.as_ref().is_some_and(|n| n.due <= stamp)
                 && let Some(batch) = worker.notification.take()
             {
                 let body = batch.body(&self.store, account)?;
-                if toast(account, &body).is_err() {
-                    worker.status = crate::i18n::Notice::NotifyFailed;
-                }
+                worker.notification_failed = toast(account, &body).is_err();
             }
             if worker.poll(&self.root, account, &self.store, self.exit.is_some())? {
                 self.snapshot = true;

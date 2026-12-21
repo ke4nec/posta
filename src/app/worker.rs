@@ -67,6 +67,7 @@ pub(super) struct Worker {
     next_send: i64,
     failures: usize,
     pub notification: Option<PendingNotice>,
+    pub notification_failed: bool,
     idle: Option<MailSocket>,
     refresh_after_sync: bool,
     pub backfill: bool,
@@ -117,6 +118,7 @@ impl Worker {
             next_send: 0,
             failures: 0,
             notification: None,
+            notification_failed: false,
             idle: None,
             refresh_after_sync: false,
             backfill: false,
@@ -125,6 +127,14 @@ impl Worker {
 
     pub(super) fn sync_failed(&self) -> bool {
         self.failures > 0 || self.passwords.is_none()
+    }
+
+    pub(super) fn display_status(&self) -> crate::i18n::Notice {
+        if self.notification_failed && self.status == crate::i18n::Notice::Synced {
+            crate::i18n::Notice::NotifyFailed
+        } else {
+            self.status
+        }
     }
 
     pub fn busy(&self) -> bool {
@@ -440,7 +450,7 @@ mod tests {
         live.workers.get_mut(&account.id).unwrap().sync = Some(rx);
     }
 
-    fn deliver_header(live: &mut Live, profile: &Account, validity: i64, uid: i64) {
+    fn insert_header(live: &Live, profile: &Account, validity: i64, uid: i64) {
         live.store
             .0
             .execute(
@@ -453,6 +463,10 @@ mod tests {
              VALUES(?1,'INBOX',?2,?3,100,'Lin','lin@example.org','周六骑行','',1,0,0)",
             rusqlite::params![profile.id, validity, uid],
         ).unwrap();
+    }
+
+    fn deliver_header(live: &mut Live, profile: &Account, validity: i64, uid: i64) {
+        insert_header(live, profile, validity, uid);
         sync_event(live, profile, Event::Complete);
     }
 
@@ -579,6 +593,81 @@ mod tests {
     }
 
     #[test]
+    fn delayed_notification_failure_preserves_sync_progress_and_errors() {
+        use crate::i18n::Notice;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        let mut a = Account::preset("a@example.org");
+        let mut b = Account::preset("b@example.org");
+        for profile in [&mut a, &mut b] {
+            profile.interval = u32::MAX;
+            profile.save(&db, None).unwrap();
+        }
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        for profile in [&a, &b] {
+            live.workers.get_mut(&profile.id).unwrap().passwords = Some("test".into());
+            deliver_header(&mut live, profile, 9, 10);
+        }
+        assert!(notifications(&mut live, 1, true).is_empty());
+
+        let (tx, rx) = mpsc::channel();
+        let worker = live.workers.get_mut(&a.id).unwrap();
+        worker.status = Notice::Syncing;
+        worker.sync = Some(rx);
+        let batch = |live: &Live, processed| {
+            insert_header(live, &a, 9, 10 + processed as i64);
+            tx.send(Event::Index(crate::sync::SyncProgress {
+                folder: "INBOX".into(),
+                processed,
+                total: Some(3),
+            }))
+            .unwrap();
+        };
+        let unavailable = |profile: &Account, _: &str| {
+            assert_eq!(profile.id, a.id);
+            Err("unavailable")
+        };
+
+        batch(&live, 1);
+        assert!(notifications(&mut live, 2, true).is_empty());
+        live.poll_accounts(7, true, unavailable).unwrap();
+        assert!(live.workers[&a.id].notification_failed);
+        assert_eq!(live.workers[&a.id].display_status(), Notice::Syncing);
+        assert_eq!(
+            live.sync_summary(true).unwrap().text,
+            Notice::Syncing.text()
+        );
+
+        batch(&live, 2);
+        assert!(notifications(&mut live, 8, true).is_empty());
+        tx.send(Event::Failed(Error::Network)).unwrap();
+        assert!(notifications(&mut live, 10, true).is_empty());
+        assert!(live.sync_summary(true).unwrap().warn);
+
+        live.poll_accounts(13, true, unavailable).unwrap();
+        assert_eq!(
+            live.workers[&a.id].display_status(),
+            Notice::Error(Error::Network)
+        );
+        assert!(live.sync_summary(true).unwrap().warn);
+        assert_eq!(live.tray_status().failed, 1);
+
+        sync_event(&mut live, &a, Event::Complete);
+        assert!(notifications(&mut live, 14, true).is_empty());
+        assert_eq!(
+            live.sync_summary(true).unwrap().text,
+            crate::i18n::label!("all-synced")
+        );
+        assert_eq!(live.tray_status().failed, 0);
+        assert_eq!(live.workers[&a.id].display_status(), Notice::NotifyFailed);
+        deliver_header(&mut live, &a, 9, 13);
+        assert!(notifications(&mut live, 15, true).is_empty());
+        assert_eq!(notifications(&mut live, 20, true).len(), 1);
+        assert_eq!(live.workers[&a.id].display_status(), Notice::Synced);
+    }
+
+    #[test]
     fn notifications_discard_muted_arrivals_and_pending_batches() {
         let dir = tempfile::tempdir().unwrap();
         let mut a = Account::preset("a@example.org");
@@ -681,7 +770,7 @@ mod tests {
         let mut db = Store::open(dir.path()).unwrap();
         account.save(&db, None).unwrap();
         let mut live = Live::open(dir.path().to_owned()).unwrap();
-        deliver_header(&mut live, &account, 0, 1);
+        insert_header(&live, &account, 0, 1);
         sync_event(
             &mut live,
             &account,

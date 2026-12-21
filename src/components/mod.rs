@@ -343,12 +343,15 @@ pub(crate) struct MailLayout {
 impl MailLayout {
     pub const TWO_PANE_WIDTH: f32 = 760.0;
     pub const SIDEBAR_WIDTH: f32 = 1080.0;
-    pub const PADDING: f32 = 12.0;
-    pub const GAP: f32 = 5.0;
+    pub const TITLE_BAR_HEIGHT: f32 = 48.0;
+    pub const LEFT_PADDING: f32 = 14.0;
+    pub const RIGHT_PADDING: f32 = 8.0;
+    pub const GAP: f32 = 8.0;
     const BUTTON: f32 = 32.0;
-    pub const RIGHT_CONTROLS: f32 = Self::PADDING + 6.0 * Self::BUTTON + 6.0 * Self::GAP + 1.0;
-    const LEFT_CONTROLS: f32 = Self::PADDING + 2.0 * (Self::BUTTON + Self::GAP);
-    const DRAG_WIDTH: f32 = 32.0;
+    pub const RIGHT_CONTROLS: f32 =
+        Self::RIGHT_PADDING + 6.0 * Self::BUTTON + 6.0 * Self::GAP + 1.0;
+    const LEFT_CONTROLS: f32 = Self::LEFT_PADDING + 2.0 * (Self::BUTTON + Self::GAP);
+    pub const DRAG_WIDTH: f32 = 32.0;
 
     pub fn new(width: f32, collapsed: bool) -> Self {
         Self {
@@ -448,11 +451,11 @@ pub fn sync_progress(ui: &mut Ui<'_>, progress: &crate::sync::SyncProgress) {
     } else {
         crate::sync::decode_folder(&progress.folder)
     };
-    ui.column().w_fill().gap(4).px(10).pb(6).children(|ui| {
+    ui.column().w_fill().gap(3).px(8).pb(4).children(|ui| {
         let fraction = progress
             .total
             .map(|total| progress.processed as f64 / total as f64);
-        ui.row().w_fill().gap(5).items_center().children(|ui| {
+        ui.row().w_fill().gap(4).items_center().children(|ui| {
             ui.text(&folder)
                 .text_sm()
                 .muted()

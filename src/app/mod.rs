@@ -39,6 +39,7 @@ const MAIL_PANELS: &[&str] = &[
     "delete-mail",
     "clear-folder",
     "wrap",
+    "sync-status",
 ];
 
 pub(crate) fn base_options() -> Options {
@@ -1032,5 +1033,6 @@ impl Posta {
                 self.preferences.resume();
             }
         }
+        self.sync_dialog(ui);
     }
 }

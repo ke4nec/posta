@@ -465,7 +465,7 @@ mod tests {
             );
         }
         // With the sidebar open its logo and title remain draggable at the left edge.
-        for x in [-980., 1650., 1848.] {
+        for x in [-966., 1650., 1848.] {
             let partial = Rect::new(x, 100., 1280., 800.);
             assert_eq!(
                 visible_bounds(partial, false, [primary].into_iter()),

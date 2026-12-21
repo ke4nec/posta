@@ -130,6 +130,7 @@ fn recipient_chips_keep_mixed_addresses_and_narrow_actions_accessible() {
 
 #[test]
 fn title_and_panes_follow_the_window() {
+    assert_eq!(crate::components::MailLayout::TITLE_BAR_HEIGHT, 48.0);
     let mut h = window(1080);
     h.settle();
     let check_bounds = |h: &Harness<Posta>, width: f32| {
@@ -3797,6 +3798,258 @@ fn send_buffer_preferences_validate_and_survive_reopening_without_changing_an_ex
 }
 
 #[test]
+fn sync_status_is_not_duplicated_between_title_bar_and_sidebar() {
+    let last_sync = crate::i18n::message("last-sync")
+        .arg("last", "12-21 10:05")
+        .to_string();
+    let synced = crate::i18n::label!("synced");
+    let all_synced = crate::i18n::label!("all-synced");
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("reader@example.org");
+    account.interval = u32::MAX;
+    account.save(&store, None).unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let worker = live.workers.get_mut(&account.id).unwrap();
+    worker.passwords = Some("test".into());
+    worker.status = crate::i18n::Notice::Synced;
+    worker.last_success = Some("12-21 10:05".into());
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    assert!(h.find(Role::Label, synced).is_none());
+    assert!(h.find(Role::Button, synced).is_none());
+    h.get(Role::Label, &last_sync);
+    {
+        let live = h.app.live.as_mut().unwrap();
+        let worker = live.workers.get_mut(&account.id).unwrap();
+        worker.status = crate::i18n::Notice::Error(crate::outbox::Error::Auth);
+        assert!(live.sync_summary(true).is_some_and(|summary| summary.warn));
+    }
+    h.settle();
+    h.get(
+        Role::Button,
+        &crate::i18n::message("accounts-attention")
+            .arg("count", 1)
+            .to_string(),
+    );
+    {
+        let live = h.app.live.as_mut().unwrap();
+        live.workers.get_mut(&account.id).unwrap().status = crate::i18n::Notice::Synced;
+        assert!(live.sync_summary(true).is_none());
+    }
+    h.settle();
+    assert!(h.find(Role::Button, synced).is_none());
+    h.resize(900, 800);
+    h.settle();
+    h.click(Role::Button, synced);
+    h.settle();
+    h.get(Role::Label, &last_sync);
+    h.click(Role::Button, crate::i18n::label!("close"));
+    h.settle();
+    assert!(h.find(Role::Label, &last_sync).is_none());
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    for address in ["home@example.org", "work@example.org"] {
+        let mut account = crate::account::Account::preset(address);
+        account.interval = u32::MAX;
+        account.save(&store, None).unwrap();
+    }
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    for account in &live.accounts {
+        let worker = live.workers.get_mut(&account.id).unwrap();
+        worker.passwords = Some("test".into());
+        worker.status = crate::i18n::Notice::Synced;
+        worker.last_success = Some("12-21 10:05".into());
+    }
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.get(Role::Button, all_synced);
+    assert!(h.find(Role::Label, synced).is_none());
+    assert_eq!(
+        h.all(Role::Label)
+            .into_iter()
+            .filter(|label| label.name() == Some(last_sync.as_str()))
+            .count(),
+        2
+    );
+    h.click(Role::Button, all_synced);
+    h.settle();
+    assert_eq!(
+        h.all(Role::Label)
+            .into_iter()
+            .filter(|label| label.name() == Some(synced))
+            .count(),
+        2
+    );
+    h.click(Role::Button, crate::i18n::label!("close"));
+    h.settle();
+    assert!(h.find(Role::Label, synced).is_none());
+    let first = h.app.live.as_ref().unwrap().accounts[0].id.clone();
+    h.app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&first)
+        .unwrap()
+        .status = crate::i18n::Notice::Paused;
+    h.settle();
+    h.get(
+        Role::Button,
+        &crate::i18n::message("accounts-paused")
+            .arg("count", 1)
+            .to_string(),
+    );
+    let second = h.app.live.as_ref().unwrap().accounts[1].id.clone();
+    h.app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&second)
+        .unwrap()
+        .status = crate::i18n::Notice::Error(crate::outbox::Error::Auth);
+    h.settle();
+    h.get(
+        Role::Button,
+        &crate::i18n::message("accounts-attention")
+            .arg("count", 1)
+            .to_string(),
+    );
+    h.get(Role::Label, crate::outbox::Error::Auth.message());
+    h.app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&first)
+        .unwrap()
+        .status = crate::i18n::Notice::LocalMail;
+    h.app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&second)
+        .unwrap()
+        .status = crate::i18n::Notice::Synced;
+    h.settle();
+    assert!(h.find(Role::Button, all_synced).is_none());
+    h.get(Role::Button, crate::i18n::label!("local-mail"));
+    // A failed toast cannot determine the sync result, even before the first batch.
+    {
+        let live = h.app.live.as_mut().unwrap();
+        live.workers.get_mut(&first).unwrap().status = crate::i18n::Notice::Synced;
+        let active = live.workers.get_mut(&second).unwrap();
+        active.status = crate::i18n::Notice::Syncing;
+        active.notification_failed = true;
+        assert_eq!(
+            live.sync_summary(true).map(|s| s.text),
+            Some(crate::i18n::label!("notice-syncing").to_owned())
+        );
+        live.workers.get_mut(&second).unwrap().status = crate::i18n::Notice::Synced;
+        assert_eq!(
+            live.sync_summary(true).map(|s| s.text),
+            Some(all_synced.to_owned())
+        );
+    }
+}
+
+#[test]
+fn sync_status_toggle_keeps_focus_and_dialog_stays_above_composer() {
+    let last_sync = crate::i18n::message("last-sync")
+        .arg("last", "12-21 10:05")
+        .to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("reader@example.org");
+    account.interval = u32::MAX;
+    account.save(&store, None).unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let worker = live.workers.get_mut(&account.id).unwrap();
+    worker.passwords = Some("test".into());
+    worker.status = crate::i18n::Notice::Syncing;
+    worker.last_success = Some("12-21 10:05".into());
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    h.key(Key::Tab);
+    h.key(Key::Tab);
+    h.settle();
+    assert_eq!(
+        h.focused().unwrap().name(),
+        Some(crate::i18n::label!("expand"))
+    );
+    h.app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&account.id)
+        .unwrap()
+        .status = crate::i18n::Notice::Synced;
+    h.settle();
+    assert_eq!(
+        h.focused().unwrap().name(),
+        Some(crate::i18n::label!("expand"))
+    );
+
+    // Wide sidebar at the 1080 breakpoint must shrink search instead of pushing window controls off-screen.
+    h.resize(1080, 800);
+    h.app.nav = 290.0;
+    h.app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&account.id)
+        .unwrap()
+        .notification_failed = true;
+    h.settle();
+    let search = h.get(Role::TextInput, crate::i18n::label!("search")).rect();
+    let summary = h
+        .get(Role::Button, crate::i18n::Notice::NotifyFailed.text())
+        .rect();
+    let refresh = h.get(Role::Button, crate::i18n::label!("refresh")).rect();
+    let close = h.get(Role::Button, crate::i18n::label!("close")).rect();
+    assert!(search.w > 80.0 && search.right() < summary.x);
+    assert!(summary.right() <= refresh.x && close.right() <= 1081.0);
+
+    // Sync details dialog must layer above an expanded compose editor so Close stays clickable.
+    h.app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&account.id)
+        .unwrap()
+        .notification_failed = false;
+    h.resize(900, 800);
+    h.settle();
+    h.click(Role::Button, zh::NEW);
+    h.settle();
+    assert!(h.app.editor.as_ref().is_some_and(|e| !e.collapsed));
+    h.click(Role::Button, crate::i18n::label!("synced"));
+    h.settle();
+    h.get(Role::Label, &last_sync);
+    h.click(Role::Button, crate::i18n::label!("close"));
+    h.settle();
+    assert!(h.find(Role::Label, &last_sync).is_none());
+    assert!(h.app.editor.as_ref().is_some_and(|e| !e.collapsed));
+}
+
+#[test]
 fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
     let dir = tempfile::tempdir().unwrap();
     let db = crate::outbox::Store::open(dir.path()).unwrap();
@@ -3825,8 +4078,9 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
             .iter()
             .filter(|item| item.name() == Some("正在同步…"))
             .count(),
-        2
+        1
     );
+    h.get(Role::Button, "正在同步…");
     for label in ["发信待配置", "上次同步 12-16 09:25", "已读取 50 封"] {
         assert!(h.find(Role::Label, label).is_some(), "{label}");
     }
@@ -3859,7 +4113,13 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
             .iter()
             .filter(|item| item.name() == Some(crate::outbox::Error::Auth.message()))
             .count(),
-        2
+        1
+    );
+    h.get(
+        Role::Button,
+        &crate::i18n::message("accounts-attention")
+            .arg("count", 1)
+            .to_string(),
     );
     capture(&h, "sync-error");
     let mut narrow = window(480);
@@ -5608,13 +5868,15 @@ fn ac29_progress_and_errors_follow_language_without_restarting_sync() {
             .filter(|e| e.name() == Some(label))
             .count()
     };
-    assert_eq!(statuses(&h, "正在同步…"), 2);
+    assert_eq!(statuses(&h, "正在同步…"), 1);
+    h.get(Role::Button, "正在同步…");
     h.click(Role::Button, "切换语言");
     h.settle();
     h.click(Role::MenuItemCheckBox, "English");
     h.settle();
     h.get(Role::Label, "42%");
-    assert_eq!(statuses(&h, "Syncing…"), 2);
+    assert_eq!(statuses(&h, "Syncing…"), 1);
+    h.get(Role::Button, "Syncing…");
     let worker = h
         .app
         .live
@@ -5629,14 +5891,38 @@ fn ac29_progress_and_errors_follow_language_without_restarting_sync() {
     worker.status = crate::i18n::Notice::Error(reason);
     h.settle();
     let english = reason.message();
-    assert_eq!(statuses(&h, english), 2);
+    assert_eq!(statuses(&h, english), 1);
+    h.get(Role::Button, "1 account needs attention");
+    // English attention summary must keep all right-side title-bar buttons in bounds even with a wide sidebar.
+    for (width, nav) in [(1080, 290.0), (821, 216.0)] {
+        h.resize(width, 800);
+        h.app.nav = nav;
+        h.settle();
+        let search = h.get(Role::TextInput, "Search mail").rect();
+        let summary = h.get(Role::Button, "1 account needs attention").rect();
+        let refresh = h.get(Role::Button, crate::i18n::label!("refresh")).rect();
+        let close = h.get(Role::Button, "Close").rect();
+        assert!(
+            search.w > 60.0 && search.right() < summary.x,
+            "width={width} search={search:?} summary={summary:?}"
+        );
+        assert!(
+            summary.right() <= refresh.x && close.right() <= width as f32 + 1.0,
+            "width={width} summary={summary:?} refresh={refresh:?} close={close:?}"
+        );
+    }
+    h.resize(1280, 800);
+    h.app.nav = 216.0;
+    h.settle();
     h.click(Role::Button, "Switch language");
     h.settle();
     h.click(Role::MenuItemCheckBox, "简体中文");
     h.settle();
     assert_ne!(reason.message(), english);
-    assert_eq!(statuses(&h, reason.message()), 2);
+    assert_eq!(statuses(&h, reason.message()), 1);
+    h.get(Role::Button, "1 个账户异常");
     assert!(h.find(Role::Label, english).is_none());
+    assert!(h.find(Role::Button, "1 account needs attention").is_none());
 }
 
 #[test]

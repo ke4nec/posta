@@ -647,6 +647,16 @@ draft-saved = Saved
 save-draft = Save draft
 local-mail = Local mail
 synced = Synced
+sync-status = Sync status
+all-synced = All synced
+accounts-attention = { $count ->
+    [one] 1 account needs attention
+   *[other] { $count } accounts need attention
+    }
+accounts-paused = { $count ->
+    [one] 1 account paused
+   *[other] { $count } accounts paused
+    }
 paused = Paused
 notice-update-credentials = Update your authorization code
 notice-syncing = Syncing…

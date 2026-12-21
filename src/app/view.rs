@@ -1,6 +1,7 @@
 use super::{
     AddEntry, FocusSource, Posta,
     inbox::{Filter, Folder},
+    worker::Worker,
 };
 use crate::components::{
     queue::{Folder as LocalFolder, Queue},
@@ -23,6 +24,7 @@ use cpui::{Color, FileDialog, FontWeight, IconName as I, Key, Response, Side, St
 // CPUI 0.3 includes a five-pixel handle in each horizontal split.
 const DIVIDER: f32 = 5.0;
 const MIN_READER: f32 = 348.0;
+const SYNC_DIALOG: &str = "sync-status";
 
 impl Posta {
     pub(super) fn layout(&mut self, ui: &mut Ui<'_>) {
@@ -78,18 +80,88 @@ impl Posta {
         }
     }
 
+    pub(super) fn sync_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open(SYNC_DIALOG) {
+            return;
+        }
+        let Some(live) = &self.live else {
+            ui.close_dialog(SYNC_DIALOG);
+            return;
+        };
+        let palette = Palette::for_theme(ui.theme());
+        let mut close = false;
+        ui.dialog(SYNC_DIALOG)
+            .title(crate::i18n::label!("sync-status"))
+            .children(|ui| {
+                ui.column().w_fill().gap(8).children(|ui| {
+                    for (i, account) in live.accounts.iter().enumerate() {
+                        let worker = live.workers.get(&account.id);
+                        let status =
+                            worker.map_or(crate::i18n::Notice::LocalMail, Worker::display_status);
+                        let name = account.short_name(&live.accounts);
+                        ui.column().w_fill().gap(2).children(|ui| {
+                            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                ui.row()
+                                    .size(7, 7)
+                                    .rounded_full()
+                                    .bg(palette.accounts[account.color.unwrap_or(i) % 3]);
+                                ui.text(name)
+                                    .font_semibold()
+                                    .w_fill()
+                                    .truncate()
+                                    .tooltip(name);
+                                let status_color = match status {
+                                    crate::i18n::Notice::Synced => palette.success,
+                                    crate::i18n::Notice::Error(_)
+                                    | crate::i18n::Notice::UpdateCredentials => palette.warning,
+                                    _ => ui.theme().muted_foreground,
+                                };
+                                ui.text(status.text())
+                                    .text_sm()
+                                    .text_color(status_color)
+                                    .truncate()
+                                    .tooltip(status.text());
+                            });
+                            if let Some(last) = worker.and_then(|w| w.last_success.as_deref()) {
+                                ui.text(
+                                    crate::i18n::message("last-sync")
+                                        .arg("last", last)
+                                        .to_string(),
+                                )
+                                .text_sm()
+                                .muted();
+                            }
+                        });
+                        if let Some(progress) = worker.and_then(|w| w.progress.as_ref()) {
+                            crate::components::sync_progress(ui, progress);
+                        }
+                    }
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.spacer();
+                        if ui.button(crate::i18n::label!("close")).primary().clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if close {
+            ui.close_dialog(SYNC_DIALOG);
+        }
+    }
+
     fn navigation(&mut self, ui: &mut Ui<'_>, drawer: bool) {
         let mut theme = ui.theme();
         let palette = Palette::for_theme(theme);
         theme.background = palette.side;
         theme.secondary = palette.nav;
         theme.muted = palette.nav;
+        theme.font_size = theme.text_size(13.0);
         ui.column().fill().bg(palette.side).children(|ui| {
             ui.row()
-                .h(52)
+                .h(48)
                 .w_fill()
-                .pl(18)
-                .pr(12)
+                .pl(14)
+                .pr(10)
                 .items_center()
                 .gap(9)
                 .drag_window()
@@ -109,7 +181,7 @@ impl Posta {
                 self.empty_navigation(ui, drawer);
                 return;
             }
-            ui.column().w_fill().px(14).pt(6).pb(12).children(|ui| {
+            ui.column().w_fill().px(12).pt(4).pb(8).children(|ui| {
                 if crate::components::compose_button(ui, &palette) {
                     ui.close_dialog("nav");
                     self.compose(Editor::default());
@@ -122,7 +194,7 @@ impl Posta {
             .then_some(inbox.folder);
             let mut current = previous;
             ui.with_theme(theme, |ui| {
-                ui.scroll().fill().px(10).gap(2).children(|ui| {
+                ui.scroll().fill().px(8).pb(8).children(|ui| {
                     ui.sidebar_item(
                         &mut current,
                         Some(Folder::Inbox),
@@ -236,44 +308,72 @@ impl Posta {
                         ui.tooltip(&response, name.as_str());
                         if let Some(live) = &mut self.live {
                             let profile = &mut live.accounts[i];
+                            let (status, last_text, synced) = {
+                                let worker = live.workers.get(&profile.id);
+                                let status = worker
+                                    .map_or(crate::i18n::Notice::LocalMail, Worker::display_status);
+                                let last_text =
+                                    worker.and_then(|w| w.last_success.as_deref()).map(|last| {
+                                        crate::i18n::message("last-sync")
+                                            .arg("last", last)
+                                            .to_string()
+                                    });
+                                (status, last_text, status == crate::i18n::Notice::Synced)
+                            };
+                            let primary = if synced {
+                                last_text.as_deref().unwrap_or(status.text())
+                            } else {
+                                status.text()
+                            };
                             let mut edit_account = false;
-                            ui.row().w_fill().items_center().gap(3).children(|ui| {
-                                let status = live
-                                    .workers
-                                    .get(&profile.id)
-                                    .map(|w| w.status.text())
-                                    .unwrap_or(crate::i18n::label!("local-mail"));
-                                ui.row()
-                                    .size(7, 7)
-                                    .rounded_full()
-                                    .bg(palette.accounts[profile.color.unwrap_or(i) % 3]);
-                                ui.text(status)
-                                    .text_sm()
-                                    .muted()
-                                    .truncate()
-                                    .w_fill()
-                                    .tooltip(status);
-                                if action(
-                                    ui,
-                                    if profile.paused { I::Refresh } else { I::Pause },
-                                    if profile.paused {
-                                        crate::i18n::label!("restore-mail")
-                                    } else {
-                                        crate::i18n::label!("pause")
-                                    },
-                                ) && let Err(error) = super::system::toggle_pause(
-                                    profile,
-                                    &live.store,
-                                    &mut live.workers,
-                                ) {
-                                    self.message = Some(crate::i18n::Notice::Error(error));
-                                }
-                                edit_account = action(
-                                    ui,
-                                    I::Edit,
-                                    crate::i18n::label!("edit-account-settings"),
-                                );
-                            });
+                            let current_theme = ui.theme();
+                            let compact = Theme {
+                                control_height: (current_theme.control_height - 10.0)
+                                    .max(current_theme.font_size + 6.0),
+                                foreground: current_theme.muted_foreground,
+                                ..current_theme
+                            };
+                            ui.row()
+                                .w_fill()
+                                .pl(10)
+                                .pr(2)
+                                .pb(2)
+                                .items_center()
+                                .gap(4)
+                                .children(|ui| {
+                                    ui.row()
+                                        .size(7, 7)
+                                        .rounded_full()
+                                        .bg(palette.accounts[profile.color.unwrap_or(i) % 3]);
+                                    ui.text(primary)
+                                        .text_size(11.5)
+                                        .muted()
+                                        .truncate()
+                                        .w_fill()
+                                        .tooltip(primary);
+                                    ui.with_theme(compact, |ui| {
+                                        if action(
+                                            ui,
+                                            if profile.paused { I::Refresh } else { I::Pause },
+                                            if profile.paused {
+                                                crate::i18n::label!("restore-mail")
+                                            } else {
+                                                crate::i18n::label!("pause")
+                                            },
+                                        ) && let Err(error) = super::system::toggle_pause(
+                                            profile,
+                                            &live.store,
+                                            &mut live.workers,
+                                        ) {
+                                            self.message = Some(crate::i18n::Notice::Error(error));
+                                        }
+                                        edit_account = action(
+                                            ui,
+                                            I::Edit,
+                                            crate::i18n::label!("edit-account-settings"),
+                                        );
+                                    });
+                                });
                             let worker = live.workers.get(&profile.id);
                             let mut switch = false;
                             if worker.is_some_and(|w| w.uidl_missing) {
@@ -291,29 +391,28 @@ impl Posta {
                             if let Some(progress) = worker.and_then(|w| w.progress.as_ref()) {
                                 crate::components::sync_progress(ui, progress);
                             }
-                            let last = worker.and_then(|w| w.last_success.as_deref());
-                            if last.is_some() || !profile.can_send {
-                                ui.column().w_fill().gap(2).px(10).pb(4).children(|ui| {
-                                    if let Some(last) = last {
-                                        ui.text(
-                                            crate::i18n::message("last-sync")
-                                                .arg("last", last)
-                                                .to_string(),
-                                        )
-                                        .text_sm()
-                                        .muted();
-                                    }
-                                    if !profile.can_send {
-                                        ui.text(crate::i18n::label!("smtp-pending"))
-                                            .text_sm()
-                                            .text_color(palette.warning);
-                                        edit_account |= ui
-                                            .button(crate::i18n::label!("finish-smtp"))
-                                            .link()
-                                            .small()
-                                            .clicked();
-                                    }
-                                });
+                            if (!synced && last_text.is_some()) || !profile.can_send {
+                                ui.column()
+                                    .w_fill()
+                                    .gap(2)
+                                    .pl(21)
+                                    .pr(2)
+                                    .pb(4)
+                                    .children(|ui| {
+                                        if !synced && let Some(last) = last_text.as_deref() {
+                                            ui.text(last).text_size(11).muted().w_fill().truncate();
+                                        }
+                                        if !profile.can_send {
+                                            ui.text(crate::i18n::label!("smtp-pending"))
+                                                .text_sm()
+                                                .text_color(palette.warning);
+                                            edit_account |= ui
+                                                .button(crate::i18n::label!("finish-smtp"))
+                                                .link()
+                                                .small()
+                                                .clicked();
+                                        }
+                                    });
                             }
                             if edit_account || switch {
                                 if let Some(editor) = &mut self.editor
@@ -407,47 +506,42 @@ impl Posta {
                 });
             });
             rule(ui);
-            ui.row()
-                .w_fill()
-                .h(42)
-                .items_center()
-                .px(10)
-                .children(|ui| {
-                    if let Some(live) = &mut self.live {
-                        let action = crate::components::library::navigation_footer(ui);
-                        match action {
-                            Some(NavigationAction::Settings) => {
-                                if let Some(editor) = &mut self.editor
-                                    && !editor.save(&mut live.store)
-                                {
-                                    return;
-                                }
-                                live.actions.interrupt_reading();
-                                self.preferences.enter(inbox.library.criteria.sort);
-                                ui.request_repaint();
-                                ui.close_dialog("nav");
+            ui.row().w_fill().h(38).items_center().px(8).children(|ui| {
+                if let Some(live) = &mut self.live {
+                    let action = crate::components::library::navigation_footer(ui);
+                    match action {
+                        Some(NavigationAction::Settings) => {
+                            if let Some(editor) = &mut self.editor
+                                && !editor.save(&mut live.store)
+                            {
                                 return;
                             }
-                            Some(NavigationAction::Folder) => {
-                                let owner = match inbox.folder {
-                                    Folder::Account(i) => Some(live.accounts[i].id.as_str()),
-                                    Folder::Server(i) => Some(inbox.folders[i].0.as_str()),
-                                    _ => inbox.selected.map(|i| {
-                                        live.accounts[inbox.headers[i].account].id.as_str()
-                                    }),
-                                };
-                                live.actions.create_folder(owner);
-                            }
-                            Some(NavigationAction::Tags) => inbox.library.create_tags = true,
-                            Some(NavigationAction::SmartFolder) => inbox.library.new_search(),
-                            None => return,
+                            live.actions.interrupt_reading();
+                            self.preferences.enter(inbox.library.criteria.sort);
+                            ui.request_repaint();
+                            ui.close_dialog("nav");
+                            return;
                         }
-                        live.queue = None;
-                        self.local = None;
-                        ui.close_dialog("nav");
-                        ui.request_repaint();
+                        Some(NavigationAction::Folder) => {
+                            let owner = match inbox.folder {
+                                Folder::Account(i) => Some(live.accounts[i].id.as_str()),
+                                Folder::Server(i) => Some(inbox.folders[i].0.as_str()),
+                                _ => inbox
+                                    .selected
+                                    .map(|i| live.accounts[inbox.headers[i].account].id.as_str()),
+                            };
+                            live.actions.create_folder(owner);
+                        }
+                        Some(NavigationAction::Tags) => inbox.library.create_tags = true,
+                        Some(NavigationAction::SmartFolder) => inbox.library.new_search(),
+                        None => return,
                     }
-                });
+                    live.queue = None;
+                    self.local = None;
+                    ui.close_dialog("nav");
+                    ui.request_repaint();
+                }
+            });
             if current != previous
                 && let Some(folder) = current
             {
@@ -468,7 +562,7 @@ impl Posta {
     }
 
     fn empty_navigation(&mut self, ui: &mut Ui<'_>, drawer: bool) {
-        ui.column().w_fill().px(14).pt(6).pb(12).children(|ui| {
+        ui.column().w_fill().px(12).pt(4).pb(8).children(|ui| {
             ui.button(crate::i18n::label!("compose-new"))
                 .primary()
                 .icon(I::Edit)
@@ -477,7 +571,7 @@ impl Posta {
                 .tooltip(crate::i18n::label!("add-to-compose"))
                 .aria_description(crate::i18n::label!("add-to-compose"));
         });
-        ui.column().fill().px(10).gap(2).children(|ui| {
+        ui.column().fill().px(8).gap(2).children(|ui| {
             if ui
                 .button(crate::i18n::label!("inbox"))
                 .icon(I::Inbox)
@@ -516,31 +610,26 @@ impl Posta {
             }
         });
         rule(ui);
-        ui.row()
-            .w_fill()
-            .h(42)
-            .items_center()
-            .px(10)
-            .children(|ui| {
-                if ui.button(crate::i18n::label!("settings")).ghost().clicked() {
-                    self.preferences
-                        .enter(self.inbox.as_ref().unwrap().library.criteria.sort);
-                    self.local = None;
-                    ui.close_dialog("nav");
-                    ui.request_repaint();
-                }
-            });
+        ui.row().w_fill().h(38).items_center().px(8).children(|ui| {
+            if ui.button(crate::i18n::label!("settings")).ghost().clicked() {
+                self.preferences
+                    .enter(self.inbox.as_ref().unwrap().library.criteria.sort);
+                self.local = None;
+                ui.close_dialog("nav");
+                ui.request_repaint();
+            }
+        });
     }
 
     fn empty_inbox(&mut self, ui: &mut Ui<'_>) {
         ui.row()
             .w_fill()
-            .h(54)
-            .px(22)
+            .h(46)
+            .px(18)
             .items_center()
             .children(|ui| {
                 ui.text(crate::i18n::label!("inbox"))
-                    .text_size(19)
+                    .text_size(17)
                     .font_semibold();
             });
         rule(ui);
@@ -564,10 +653,10 @@ impl Posta {
         }
         ui.column()
             .fill()
-            .px(24)
-            .pb(40)
+            .px(20)
+            .pb(32)
             .center()
-            .gap(12)
+            .gap(10)
             .children(|ui| {
                 crate::components::logo::draw(ui, 58.);
                 ui.text(crate::i18n::label!("empty-mailbox"))
@@ -617,11 +706,20 @@ impl Posta {
         };
         ui.column().h_fill().w(available).children(|ui| {
             ui.row()
-                .h(51)
+                .h(MailLayout::TITLE_BAR_HEIGHT)
                 .w_fill()
-                .px(MailLayout::PADDING)
                 .items_center()
-                .gap(MailLayout::GAP)
+                .pl(if narrow {
+                    8.0
+                } else {
+                    MailLayout::LEFT_PADDING
+                })
+                .pr(if narrow {
+                    6.0
+                } else {
+                    MailLayout::RIGHT_PADDING
+                })
+                .gap(if narrow { 2.0 } else { MailLayout::GAP })
                 .drag_window()
                 .children(|ui| {
                     if !bar.sidebar {
@@ -659,65 +757,77 @@ impl Posta {
                     }
                     let inbox = self.inbox.as_mut().unwrap();
                     ui.row()
-                        .w(bar.search_width)
+                        .w_fill()
                         .items_center()
-                        .gap(MailLayout::GAP)
+                        .when(!bar.sidebar && width > 820.0, |row| {
+                            row.pr(MailLayout::DRAG_WIDTH)
+                        })
                         .children(|ui| {
-                            let input = ui
-                                .text_input(&mut inbox.query)
-                                .placeholder(crate::i18n::label!("search"))
-                                .aria_label(crate::i18n::label!("search"))
-                                .icon(I::Search)
-                                .clearable()
-                                .disabled(empty)
+                            ui.row()
                                 .w_fill()
-                                .response();
-                            if empty {
-                                ui.tooltip(&input, crate::i18n::label!("add-to-search"));
-                            }
-                            self.search_editing = input.focused();
-                            if self.focus_search {
-                                ui.focus(&input);
-                                self.focus_search = false;
-                            }
-                            if input.changed() {
-                                if let Some(live) = &self.live {
-                                    if inbox.query.is_empty() {
-                                        inbox.library.restore = true;
-                                    } else if inbox.library.return_to.is_none() {
-                                        inbox.library.return_to =
-                                            Some(inbox.search_origin(self.top));
-                                        if !inbox.library.active() {
-                                            inbox.scope_current(&live.accounts);
-                                        }
+                                .max_w(bar.search_width)
+                                .items_center()
+                                .gap(MailLayout::GAP)
+                                .children(|ui| {
+                                    let input = ui
+                                        .text_input(&mut inbox.query)
+                                        .placeholder(crate::i18n::label!("search"))
+                                        .aria_label(crate::i18n::label!("search"))
+                                        .icon(I::Search)
+                                        .clearable()
+                                        .disabled(empty)
+                                        .w_fill()
+                                        .response();
+                                    if empty {
+                                        ui.tooltip(&input, crate::i18n::label!("add-to-search"));
                                     }
-                                }
-                                if self.live.is_some() {
-                                    // The library updates body matches and filters this frame.
-                                    inbox.library.criteria.keyword.clone_from(&inbox.query);
-                                } else {
-                                    inbox.refresh();
-                                }
-                                self.jump = Some(0);
-                                self.reading = false;
-                                self.local = None;
-                                self.loading = None;
-                                self.reader = Reader::new(&self.settings);
-                            }
-                            if !empty
-                                && width >= MailLayout::SIDEBAR_WIDTH
-                                && inbox.query.is_empty()
-                            {
-                                ui.text("Ctrl K").text_sm().muted();
-                            }
-                            if !empty
-                                && self.live.is_some()
-                                && action(ui, I::List, crate::i18n::label!("advanced-search"))
-                            {
-                                inbox.library.advanced = true;
-                            }
+                                    self.search_editing = input.focused();
+                                    if self.focus_search {
+                                        ui.focus(&input);
+                                        self.focus_search = false;
+                                    }
+                                    if input.changed() {
+                                        if let Some(live) = &self.live {
+                                            if inbox.query.is_empty() {
+                                                inbox.library.restore = true;
+                                            } else if inbox.library.return_to.is_none() {
+                                                inbox.library.return_to =
+                                                    Some(inbox.search_origin(self.top));
+                                                if !inbox.library.active() {
+                                                    inbox.scope_current(&live.accounts);
+                                                }
+                                            }
+                                        }
+                                        if self.live.is_some() {
+                                            // The library updates body matches and filters this frame.
+                                            inbox.library.criteria.keyword.clone_from(&inbox.query);
+                                        } else {
+                                            inbox.refresh();
+                                        }
+                                        self.jump = Some(0);
+                                        self.reading = false;
+                                        self.local = None;
+                                        self.loading = None;
+                                        self.reader = Reader::new(&self.settings);
+                                    }
+                                    if !empty
+                                        && width >= MailLayout::SIDEBAR_WIDTH
+                                        && inbox.query.is_empty()
+                                    {
+                                        ui.text("Ctrl K").text_sm().muted();
+                                    }
+                                    if !empty
+                                        && self.live.is_some()
+                                        && action(
+                                            ui,
+                                            I::List,
+                                            crate::i18n::label!("advanced-search"),
+                                        )
+                                    {
+                                        inbox.library.advanced = true;
+                                    }
+                                });
                         });
-                    ui.spacer();
                     if empty {
                         if !narrow {
                             ui.button(crate::i18n::label!("mailbox-sync"))
@@ -728,19 +838,36 @@ impl Posta {
                                 .aria_description(crate::i18n::label!("add-to-sync"));
                         }
                     } else {
-                        if width > 820.0 {
-                            let status = self
-                                .live
-                                .as_ref()
-                                .map(|l| l.status())
-                                .unwrap_or(crate::i18n::label!("demo"));
-                            ui.text(status)
-                                .w_fill()
-                                .truncate()
-                                .text_sm()
-                                .muted()
-                                .tooltip(status);
-                        }
+                        ui.key("sync-summary", |ui| {
+                            if width > 820.0 {
+                                if let Some(live) = &self.live {
+                                    if let Some(summary) = live.sync_summary(bar.sidebar) {
+                                        let theme = ui.theme();
+                                        let palette = Palette::for_theme(theme);
+                                        let style = Theme {
+                                            foreground: if summary.warn {
+                                                palette.warning
+                                            } else {
+                                                theme.muted_foreground
+                                            },
+                                            ..theme
+                                        };
+                                        if ui.with_theme(style, |ui| {
+                                            ui.button(summary.text.as_str())
+                                                .ghost()
+                                                .small()
+                                                .tooltip(summary.tooltip.as_str())
+                                                .clicked()
+                                        }) {
+                                            ui.open_dialog(SYNC_DIALOG);
+                                        }
+                                    }
+                                } else {
+                                    let status = crate::i18n::label!("demo");
+                                    ui.text(status).truncate().text_sm().muted().tooltip(status);
+                                }
+                            }
+                        });
                         let (icon, label) = if self.live.is_some() {
                             (I::Refresh, crate::i18n::label!("refresh"))
                         } else if self.incoming.is_some() {
