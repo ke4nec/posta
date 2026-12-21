@@ -199,58 +199,66 @@ body.focus #studio,body.focus #notes { display:none }
 #catalog h4 { color:var(--muted); font-size:12px; margin:0 0 5px 10px }
 #catalog section div { display:grid; grid-template-columns:repeat(auto-fill,minmax(165px,1fr)); gap:3px }
 #catalog button { display:block; padding:8px 10px; text-align:left; font-size:13px; white-space:normal }
-#app { position:absolute; inset:0; display:grid; grid-template-columns:var(--nav,216px) 1fr; grid-template-rows:52px minmax(0,1fr); --list:clamp(336px,28cqw,410px); --pad:clamp(24px,2.8cqw,48px); --row:32px; --measure:620px }
+#app { position:absolute; inset:0; display:grid; grid-template-columns:var(--nav,216px) 1fr; grid-template-rows:48px minmax(0,1fr); --list:clamp(336px,28cqw,410px); --pad:clamp(24px,2.8cqw,48px); --row:30px; --measure:620px }
 .logo { display:flex; align-items:center; gap:9px; font-weight:650; font-size:19px; line-height:1.1; letter-spacing:-.5px }
 .logo svg { width:26px; height:26px; border-radius:7px; background:linear-gradient(#42a5ff,#0075f2 56%,#055ed0); box-shadow:inset 0 1px 1px #ffffff42,0 1px 2px #00000012 }
 .sidebar { grid-row:1 / -1; background:var(--side); border-right:1px solid var(--line); overflow:hidden }
-.brand { height:52px; flex:none; padding:0 12px 0 18px }
-.composeBtn { min-height:38px; margin:6px 14px 12px; font-size:14px; flex:none; gap:8px; border-radius:9px }
+.brand { height:48px; flex:none; padding:0 10px 0 14px }
+.composeBtn { min-height:34px; margin:4px 12px 8px; font-size:13.5px; flex:none; gap:7px; border-radius:9px }
 .primary.composeBtn { background:var(--control); color:var(--accent); border:1px solid color-mix(in srgb,var(--accent) 18%,var(--line)); box-shadow:0 1px 2px #0000000a }
 button.primary.composeBtn:not(:disabled):hover { background:var(--tint); color:var(--accent); border-color:color-mix(in srgb,var(--accent) 30%,var(--line)) }
 .dark .primary.composeBtn { background:color-mix(in srgb,var(--accent) 13%,var(--side)); border-color:color-mix(in srgb,var(--accent) 26%,transparent); box-shadow:none }
 .dark button.primary.composeBtn:not(:disabled):hover { background:color-mix(in srgb,var(--accent) 21%,var(--side)); border-color:color-mix(in srgb,var(--accent) 38%,transparent) }
 button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-offset:1px }
-.navBody { padding:0 10px 10px }
-.navitem { width:100%; justify-content:flex-start; padding:0 10px; gap:10px; min-height:var(--row); margin:1px 0; font-size:13.5px; border-radius:8px; color:color-mix(in srgb,var(--ink) 88%,var(--muted)) }
-.navitem svg { width:16px; height:16px; color:var(--muted) }
+.navBody { padding:0 8px 8px }
+.navitem { width:100%; justify-content:flex-start; padding:0 9px; gap:8px; min-height:var(--row); margin:0; font-size:13px; border-radius:8px; color:color-mix(in srgb,var(--ink) 88%,var(--muted)) }
+.navitem svg { width:15px; height:15px; color:var(--muted) }
 .navitem.active svg { color:var(--accent) }
 .navitem.active { background:var(--nav-selection); color:var(--ink); font-weight:600 }
 .navitem span { text-align:left }
 .count { font-weight:500; font-size:11.5px; line-height:18px; padding:0 5px; border-radius:6px; color:var(--muted); font-variant-numeric:tabular-nums }
 .active .count { color:var(--ink); text-align:center; font-weight:600 }
-.navGroup { font-weight:600; margin-top:14px; color:color-mix(in srgb,var(--muted) 88%,transparent); padding-left:6px; font-size:11.5px; letter-spacing:.02em; gap:0 }
-.navGroup>button:first-child { justify-content:start; gap:5px; height:26px }
-.navGroup .ic { min-height:24px; width:24px; height:24px; opacity:.34 }
+.navGroup { font-weight:600; margin-top:10px; color:color-mix(in srgb,var(--muted) 88%,transparent); padding-left:4px; font-size:11px; letter-spacing:.02em; gap:0 }
+.navGroup>button:first-child { justify-content:start; gap:4px; height:24px }
+.navGroup .ic { min-height:22px; width:22px; height:22px; opacity:.34 }
 .navGroup:hover .ic,.navGroup:focus-within .ic { opacity:1 }
-.navGroup+.navitem,.navBody .minor { font-size:13px; min-height:28px }
-.navFoot { padding:6px 10px; border-top:1px solid var(--hairline) }
-.navFoot .btn { min-height:30px; padding:4px 10px; color:var(--muted) }
+.navGroup+.navitem,.navBody .minor { font-size:12.5px; min-height:26px }
+.navFoot { padding:4px 8px; border-top:1px solid var(--hairline) }
+.navFoot .btn { min-height:28px; padding:3px 8px; color:var(--muted) }
 .dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--color,var(--accent)); flex:none }
 .navitem .dot { width:8px; height:8px; margin:0 4px }
-.navitem .addrIcon { display:inline-grid; place-items:center; height:18px; width:18px; color:var(--color) }
+.navitem .addrIcon { display:inline-grid; place-items:center; height:16px; width:16px; color:var(--color) }
 .addrIcon svg { color:inherit }
-.top { padding:0 10px 0 18px; border-bottom:1px solid var(--hairline); gap:10px; min-width:0 }
-.search { background:var(--field); padding:0 6px 0 12px; border-radius:10px; gap:8px; color:var(--muted); height:34px; flex:1; max-width:clamp(360px,38cqw,620px); border:1px solid transparent; transition:background-color var(--ease),border-color var(--ease),box-shadow var(--ease) }
+.accountInfo { display:flex; align-items:center; gap:4px; min-height:24px; padding:0 2px 2px 10px; color:var(--muted); font-size:11.5px }
+.accountInfo .dot { width:7px; height:7px; margin:0 }
+.accountInfo .grow { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.accountInfo .ic { width:22px; height:22px; min-height:22px; color:var(--muted) }
+.accountInfo .ic:hover { color:var(--ink) }
+.accountSub { padding:0 2px 4px 21px; color:var(--muted); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.top { padding:0 8px 0 14px; border-bottom:1px solid var(--hairline); gap:8px; min-width:0 }
+.search { background:var(--field); padding:0 5px 0 10px; border-radius:10px; gap:6px; color:var(--muted); height:32px; flex:1; max-width:clamp(360px,38cqw,620px); border:1px solid transparent; transition:background-color var(--ease),border-color var(--ease),box-shadow var(--ease) }
 .search:hover { background:color-mix(in srgb,var(--field) 72%,var(--hover)) }
 .search kbd { border:none; background:transparent; padding:0 2px; opacity:.75 }
 .search .sep { background:color-mix(in srgb,var(--muted) 18%,transparent); margin:0 2px; height:14px }
 .search input,.address input,.findbar input { background:none; border:0; padding:0; flex:1; width:0; color:var(--ink); outline:0 }
 .search:focus-within { background:var(--surface); border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 14%,transparent) }
 .address:focus-within { border-bottom-color:var(--accent) }
-.search .ic { min-height:26px; width:26px; height:26px }
+.search .ic { min-height:24px; width:24px; height:24px }
 .search .pill { max-width:115px }
 .win { gap:1px }
-.win .ic { width:34px; color:var(--muted) }
+.win .ic { width:32px; color:var(--muted) }
 .win .ic:hover { color:var(--ink) }
 .chrome { height:42px; flex:none; padding:0 10px 0 14px; gap:5px; position:relative; z-index:4 }
 .chrome.bordered { background:var(--surface); border-bottom:1px solid var(--line) }
 .chrome .logo { font-size:15px; gap:8px }
 .chrome .logo svg { width:20px; height:20px; border-radius:5px }
 .hamburger,.back { display:none }
-.sync { margin-left:auto; gap:3px; color:var(--muted) }
+.sync { margin-left:auto; gap:4px; color:var(--muted) }
 .sync .btn { padding-inline:7px; gap:6px; font-size:12.5px; color:var(--muted) }
+.sync-status { color:var(--muted); font-size:12px; white-space:nowrap }
+.sync-status.warn { color:var(--orange) }
 .quickTools { position:relative; gap:2px; flex:none }
-.quickTools .ic { width:32px; height:32px }
+.quickTools .ic { width:30px; height:30px }
 .quickTools [aria-expanded=true] { color:var(--accent); background:var(--tint) }
 .quickMenu { position:absolute; z-index:10; top:calc(100% + 6px); right:0; width:184px; padding:5px; background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow) }
 .quickMenu button { width:100%; min-height:34px; padding:6px 10px; font-size:13px; justify-content:flex-start; gap:9px }
@@ -266,67 +274,73 @@ button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-o
 .single>.stack { height:100% }
 .list,.reader { background:var(--surface); position:relative; overflow:hidden }
 .list { border-right:1px solid var(--line) }
-.listHead { padding:13px 14px 8px 18px; gap:4px }
-.listHead .ic { color:var(--muted); width:28px; height:28px }
-.filters { padding:0 14px 9px 16px; gap:8px }
+.listHead { padding:9px 12px 5px 16px; gap:2px }
+.listHead .ic { color:var(--muted); width:26px; height:26px }
+.filters { padding:0 12px 6px 14px; gap:6px }
+.filters>.ic { width:26px; height:26px }
 .filterGroup { flex:1; padding:2px; border-radius:8px }
-.filterGroup .tab { flex:1; min-height:25px; padding:2px 6px; font-size:12.5px; color:var(--muted); border-radius:6px }
-.rows { padding:0 8px 14px }
-.mail { position:relative; padding:11px 12px 11px 18px; gap:10px; align-items:flex-start; border-radius:9px; cursor:pointer; margin:1px 0; outline-offset:-2px; transition:background-color var(--ease) }
+.filterGroup .tab { flex:1; min-height:24px; padding:1px 6px; font-size:12px; color:var(--muted); border-radius:6px }
+.rows { padding:0 6px 10px }
+.mail { position:relative; padding:8px 10px 8px 16px; gap:8px; align-items:flex-start; border-radius:9px; cursor:pointer; margin:1px 0; outline-offset:-2px; transition:background-color var(--ease) }
 .mail:not(.chosen):hover { background:var(--hover) }
 .mail:not(.chosen)+.mail:not(.chosen):before { content:""; position:absolute; top:-1px; height:1px; background:var(--hairline); left:60px; right:12px }
 .mail:hover+.mail:before,.mail.chosen+.mail:before { opacity:0 }
 .mail.chosen { background:var(--tint) }
-.mail .unreadMark { position:absolute; left:6px; top:25px }
-.compact .mail .unreadMark { top:22px }
+.mail .unreadMark { position:absolute; left:4px; top:20px }
+.mail.no-preview { padding-block:9px }
+.mail.no-preview .line3 { display:none }
+.compact .mail .unreadMark { top:20px }
 .mail:focus-visible { outline:2px solid var(--accent) }
 .avatar { flex:none; height:32px; width:32px; border-radius:50%; overflow:hidden; display:inline-grid; place-items:center; font-size:13.5px; background:var(--avatar,#ededf0); color:var(--tone,#444447); font-weight:600 }
 .avatar svg { width:100%; height:100% }
-.mail>.avatar { margin-top:2px }
-.line1,.line2,.line3 { display:flex; align-items:center; gap:6px; min-width:0 }
-.line1 { min-height:20px }
-.line1 time { color:var(--muted); font-size:11.5px; font-variant-numeric:tabular-nums; margin-left:auto }
-.sender { font-size:14px; font-weight:600; letter-spacing:-.1px }
-.account { font-size:11px; display:inline-flex; gap:4px; align-items:center; white-space:nowrap; color:var(--muted) }
+.mail>.avatar { width:30px; height:30px; margin-top:1px; font-size:13px }
+.line1,.line2,.line3 { display:flex; align-items:center; gap:5px; min-width:0 }
+.line1 { min-height:19px; line-height:19px }
+.line1 time { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; margin-left:auto }
+.sender { font-size:13.5px; font-weight:600; letter-spacing:-.1px }
+.account { font-size:10.5px; display:inline-flex; gap:3px; align-items:center; white-space:nowrap; color:var(--muted); min-width:0; flex:0 1 auto }
+.line1 .account { max-width:56% }
 .account .dot { width:5.5px; height:5.5px }
-.line2 { margin-top:2px; font-size:13.5px; line-height:20px; color:color-mix(in srgb,var(--ink) 92%,var(--muted)) }
-.line2 .ic,.line1 .ic { width:18px; height:18px; min-height:0 }
+.line2 { margin-top:1px; font-size:13px; line-height:18px; color:color-mix(in srgb,var(--ink) 92%,var(--muted)) }
+.line2 .ic,.line1 .ic { width:16px; height:16px; min-height:0 }
 .mail .line2 .ic:not(.starred) { opacity:0 }
 .mail.chosen .line2 .ic:not(.starred) { opacity:.42 }
 .mail:hover .line2 .ic:not(.starred),.mail:focus-within .line2 .ic:not(.starred),.mail .line2 .ic:not(.starred):hover { opacity:1 }
-.line3 { font-size:12.5px; margin-top:3px; color:color-mix(in srgb,var(--muted) 90%,transparent); line-height:18px }
+.line3 { font-size:12px; margin-top:1px; color:color-mix(in srgb,var(--muted) 90%,transparent); line-height:17px }
 .unread .sender,.unread .subject { font-weight:700; color:var(--ink) }
 .unreadMark { background:var(--indicator); width:7px; height:7px; border-radius:50%; flex:none }
 .starred svg { color:var(--star); fill:currentColor }
-.tag { font-size:11px; line-height:17px; padding:0 5px; background:color-mix(in srgb,var(--color) 11%,var(--surface)); color:color-mix(in srgb,var(--color) 52%,var(--ink)); border-radius:4px; white-space:nowrap }
-.toolbar { padding:0 16px; flex:none; min-height:46px; border-bottom:1px solid var(--hairline); gap:3px }
-.toolbar .btn { padding-inline:8px; gap:6px; color:color-mix(in srgb,var(--ink) 80%,var(--muted)); font-weight:500 }
+.tag { font-size:10.5px; line-height:16px; padding:0 4px; background:color-mix(in srgb,var(--color) 11%,var(--surface)); color:color-mix(in srgb,var(--color) 52%,var(--ink)); border-radius:4px; white-space:nowrap }
+.rows>.link { min-height:28px; padding-block:4px; font-size:12.5px }
+.toolbar { padding:0 14px; flex:none; min-height:42px; border-bottom:1px solid var(--hairline); gap:2px }
+.toolbar .btn { padding:5px 7px; gap:6px; font-size:12.5px; min-height:30px; color:color-mix(in srgb,var(--ink) 80%,var(--muted)); font-weight:500 }
+.toolbar .ic { width:28px; height:28px; min-height:28px }
 .toolbar button svg { color:var(--muted) }
 .toolbar button:not(:disabled):hover { color:var(--ink) }
 .toolbar button:not(:disabled):hover svg { color:var(--accent) }
-.readScroll { flex:1; min-height:0; padding:0 var(--pad) 28px; overflow-wrap:anywhere }
-.headline { padding-top:22px; gap:4px }
-.headline h1,.listHead h2 { letter-spacing:-.35px }
+.readScroll { flex:1; min-height:0; padding:0 var(--pad) 20px; overflow-wrap:anywhere }
+.headline { padding-top:14px; gap:2px }
+.headline h1,.listHead h2 { letter-spacing:-.35px; line-height:1.3 }
 .readScroll>:is(.headline,.from,.headerFields,.findbar,.banner,.attach,details) { max-width:var(--measure); margin-inline:auto }
-.headline .ic { width:30px }
-.from { align-items:flex-start; padding:14px 0 13px; gap:11px; border-bottom:1px solid var(--hairline); margin-bottom:18px }
-.from .avatar { width:38px; height:38px; font-size:15px; margin-top:2px }
-.from .flex { flex-wrap:wrap; gap:4px 8px }
-.from .btn { padding:0; font-size:14.5px; font-weight:600; min-height:21px }
-.from .account { font-size:12px }
-.recipientSummary { color:var(--muted); font-size:12px; padding:2px 5px; margin:2px 0 0 -5px; min-height:23px; border-radius:5px; flex-wrap:wrap; justify-content:flex-start }
+.headline .ic { width:28px }
+.from { align-items:flex-start; padding:10px 0 9px; gap:9px; border-bottom:1px solid var(--hairline); margin-bottom:12px }
+.from .avatar { width:34px; height:34px; font-size:14px; margin-top:1px }
+.from .flex { flex-wrap:wrap; gap:2px 7px }
+.from .btn { padding:0; font-size:14px; font-weight:600; min-height:20px }
+.from .account { font-size:11px; max-width:100% }
+.recipientSummary { color:var(--muted); font-size:11.5px; padding:1px 5px; margin:1px 0 0 -5px; min-height:21px; border-radius:5px; flex-wrap:wrap; justify-content:flex-start }
 .recipientSummary[aria-expanded=true] { color:var(--accent) }
 .recipientSummary[aria-expanded=true] svg { transform:rotate(180deg) }
-.headerFields { display:grid; grid-template-columns:auto minmax(0,1fr); gap:2px 12px; margin:6px 0 0; font-size:12.5px; line-height:20px; user-select:text }
+.headerFields { display:grid; grid-template-columns:auto minmax(0,1fr); gap:1px 10px; margin:4px 0 0; font-size:12px; line-height:19px; user-select:text }
 .headerFields dt { color:var(--muted) }
 .headerFields dd { margin:0; overflow-wrap:anywhere }
-.from time { align-self:flex-start; font-size:12px; margin-top:3px; color:var(--muted); font-variant-numeric:tabular-nums }
-.letter { max-width:var(--measure); font-size:var(--bodySize,16px); line-height:1.82; margin:0 auto; user-select:text }
-.letter p { margin-bottom:.82em }
+.from time { align-self:flex-start; font-size:11.5px; margin-top:2px; color:var(--muted); font-variant-numeric:tabular-nums }
+.letter { max-width:var(--measure); font-size:var(--bodySize,16px); line-height:1.68; margin:0 auto; user-select:text }
+.letter p { margin-bottom:.62em }
 .letter p:last-child { margin-bottom:0 }
-.scene { display:block; width:100%; border-radius:10px; aspect-ratio:3.85; object-fit:cover; margin:16px 0 18px }
-.attach { margin-top:22px; padding-top:14px; border-top:1px solid var(--hairline) }
-.file { gap:11px; background:color-mix(in srgb,var(--field) 58%,var(--surface)); padding:9px 12px; border:1px solid var(--hairline); border-radius:9px; margin:6px 0; font-size:13px; transition:border-color var(--ease),background-color var(--ease) }
+.scene { display:block; width:100%; border-radius:10px; aspect-ratio:3.85; object-fit:cover; margin:12px 0 13px }
+.attach { margin-top:14px; padding-top:10px; border-top:1px solid var(--hairline) }
+.file { gap:9px; background:color-mix(in srgb,var(--field) 58%,var(--surface)); padding:8px 10px; border:1px solid var(--hairline); border-radius:9px; margin:4px 0; font-size:12.5px; transition:border-color var(--ease),background-color var(--ease) }
 .file:hover { border-color:var(--line); background:var(--field) }
 .fileIcon { width:28px; height:34px; border-radius:5px; display:grid; place-items:end center; padding-bottom:4px; color:white; background:#c6453e; font:700 10px 'Segoe UI'; clip-path:polygon(0 0,68% 0,100% 26%,100% 100%,0 100%); position:relative; flex:none }
 .fileIcon:after { content:""; position:absolute; right:0; top:0; width:9px; height:9px; background:#ffffff66; border-bottom-left-radius:3px }
@@ -336,8 +350,8 @@ blockquote { margin:10px 0 10px 4px; padding-left:14px; border-left:2px solid va
 .pill { display:inline-flex; align-items:center; font-size:12px; padding:2px 8px; border-radius:6px; gap:5px; background:var(--tint); color:var(--accent) }
 .empty { display:grid; place-items:center; text-align:center; align-content:center; gap:10px; padding:24px 14px; flex:1; min-height:200px }
 .emptyInbox { display:flex; flex-direction:column; min-width:0; min-height:0; overflow:auto }
-.emptyInbox>h2 { padding:14px 22px; border-bottom:1px solid var(--hairline) }
-.emptyInbox .empty { padding:32px 24px 72px; min-height:min-content }
+.emptyInbox>h2 { padding:10px 18px; border-bottom:1px solid var(--hairline) }
+.emptyInbox .empty { padding:28px 20px 60px; min-height:min-content }
 .emptyInbox .empty h3 { font-size:19px }
 .emptyInbox .empty small { max-width:390px; font-size:14px; line-height:1.65 }
 .emptyInbox .btns { justify-content:center; margin-top:10px; gap:10px }
@@ -353,13 +367,13 @@ blockquote { margin:10px 0 10px 4px; padding-left:14px; border-left:2px solid va
 .shade { position:absolute; inset:0; z-index:6; display:grid; place-items:center; padding:18px; overflow:auto }
 .sheet,.panel,.menu,.wizard { background:var(--surface); border-radius:13px; box-shadow:var(--shadow); border:1px solid var(--line) }
 .sheet { width:min(100%,var(--size,480px)); max-height:100%; position:relative; overflow:hidden }
-.sheet>header,.panel>header { padding:16px 20px 12px; gap:10px }
+.sheet>header,.panel>header { padding:13px 18px 10px; gap:8px }
 .sheet>header>svg,.panel>header>svg { color:var(--accent) }
 .sheet h2,.panel h2 { font-size:16.5px }
-.sheet .content,.panel .content { padding:4px 20px 18px; line-height:1.72; overflow-wrap:anywhere }
-.sheet footer,.panel footer,.wizard footer { background:color-mix(in srgb,var(--field) 55%,var(--surface)); padding:11px 18px; border-top:1px solid var(--hairline); justify-content:end; gap:8px; flex-wrap:wrap }
+.sheet .content,.panel .content { padding:4px 18px 14px; line-height:1.72; overflow-wrap:anywhere }
+.sheet footer,.panel footer,.wizard footer { background:color-mix(in srgb,var(--field) 55%,var(--surface)); padding:9px 16px; border-top:1px solid var(--hairline); justify-content:end; gap:6px; flex-wrap:wrap }
 .menu { position:absolute; min-width:206px; padding:5px; z-index:8; max-height:85%; overflow:auto }
-.menu>button { width:100%; justify-content:start; gap:9px; padding:6px 10px; font-size:13px; min-height:30px }
+.menu>button { width:100%; justify-content:start; gap:8px; padding:5px 9px; font-size:13px; min-height:28px }
 .line3>span[tabindex] { flex:none; white-space:nowrap }
 .navitem[data-act="outbox"] .count { color:var(--accent); font-weight:600 }
 .menu { max-width:calc(100% - 32px) }
@@ -368,16 +382,16 @@ blockquote { margin:10px 0 10px 4px; padding-left:14px; border-left:2px solid va
 #app .stack .content { overflow-wrap:anywhere }
 #app .address>.pill { max-width:100%; white-space:normal; overflow-wrap:anywhere }
 #app .work.single { overflow:auto }
-#app .findbar { margin-top:9px }
+#app .findbar { margin-top:7px }
 #app .from .sub,.line2 { overflow-wrap:anywhere }
 @container window (max-width:759.98px) {
   #app .menu:not(.domainMenu):not([style*="bottom"]) { left:50%!important; right:auto!important; transform:translateX(-50%); max-height:62% }
   #app .toolbar { order:0 }
 }
-.menu hr { margin:5px }
-.menu small { padding:6px 10px }
+.menu hr { margin:4px }
+.menu small { padding:5px 9px }
 .menu kbd { margin-left:auto }
-.banner { display:flex; align-items:center; gap:10px; padding:11px 13px; font-size:13px; line-height:1.6; margin:8px 0; background:var(--tint); border-radius:var(--round); color:var(--accent); overflow-wrap:anywhere }
+.banner { display:flex; align-items:center; gap:8px; padding:9px 11px; font-size:13px; line-height:1.6; margin:7px 0; background:var(--tint); border-radius:var(--round); color:var(--accent); overflow-wrap:anywhere }
 .banner.warn,.banner.danger,.banner.good { color:var(--orange); background:color-mix(in srgb,#f5a943 13%,var(--surface)) }
 .banner.danger { color:var(--red); background:color-mix(in srgb,#df5059 10%,var(--surface)) }
 .banner.good { color:var(--green); background:color-mix(in srgb,#38ba97 12%,var(--surface)) }
@@ -390,14 +404,14 @@ blockquote { margin:10px 0 10px 4px; padding-left:14px; border-left:2px solid va
 .dark .avatar { filter:brightness(.89) }
 .dark #frame { box-shadow:var(--shadow) }
 .primary:focus-visible,.red:focus-visible { outline-color:white; outline-offset:-4px }
-.form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:13px 0 }
+.form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 12px; margin:10px 0 }
 .form>*,.field { min-width:0 }
 .wide { grid-column:1/-1 }
-.field { display:flex; flex-direction:column; gap:5px; font-size:13px; font-weight:500 }
-input:not([type=checkbox],[type=radio]),select,textarea { display:block; border:1px solid var(--line); border-radius:7px; padding:7px 10px; font-size:13.5px; width:100%; font-weight:400; background:var(--surface); line-height:1.45; transition:border-color var(--ease),box-shadow var(--ease) }
+.field { display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:500 }
+input:not([type=checkbox],[type=radio]),select,textarea { display:block; border:1px solid var(--line); border-radius:7px; padding:6px 9px; font-size:13.5px; width:100%; font-weight:400; background:var(--surface); line-height:1.45; transition:border-color var(--ease),box-shadow var(--ease) }
 input:not([type=checkbox],[type=radio]):hover,select:hover,textarea:hover { border-color:color-mix(in srgb,var(--muted) 32%,var(--line)) }
 .search input[type=search],.address input[type=text],.findbar input[type=search] { border:0; padding:0; background:transparent; width:0; outline:0; box-shadow:none }
-select { appearance:none; -webkit-appearance:none; display:inline-block; width:auto; max-width:100%; min-height:32px; padding:5px 28px 5px 10px; font-size:13px; white-space:nowrap; text-overflow:ellipsis; cursor:pointer; background:var(--surface) var(--select-arrow) no-repeat right 9px center / 12px 12px }
+select { appearance:none; -webkit-appearance:none; display:inline-block; width:auto; max-width:100%; min-height:30px; padding:5px 26px 5px 9px; font-size:13px; white-space:nowrap; text-overflow:ellipsis; cursor:pointer; background:var(--surface) var(--select-arrow) no-repeat right 9px center / 12px 12px }
 select::picker-icon { display:none }
 .field>select { display:block; width:100% }
 .check { display:flex; gap:8px; align-items:center; font-size:13px; padding:4px 0 }
@@ -406,24 +420,24 @@ input[type=checkbox].switch { appearance:none; width:36px; height:20px; backgrou
 .switch:before { content:""; display:block; height:15px; width:15px; border-radius:50%; background:white; box-shadow:0 1px 2px #00000024; transition:transform var(--ease) }
 input.switch:checked { background:var(--button) }
 .switch:checked:before { transform:translateX(16px) }
-.setting { display:flex; gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid var(--hairline); flex-wrap:wrap }
+.setting { display:flex; gap:10px; align-items:center; padding:9px 0; border-bottom:1px solid var(--hairline); flex-wrap:wrap }
 .setting>.grow { min-width:min(145px,100%) }
 .setting:last-child { border:0 }
-.setting small { margin-top:2px }
+.setting small { margin-top:1px }
 .setting>.ic+.ic { margin-left:-6px }
 .setting select { max-width:100% }
 .setting>.avatar { height:32px; width:32px }
-.fontField { display:flex; flex-direction:column; gap:8px }
+.fontField { display:flex; flex-direction:column; gap:7px }
 .fontHead { display:flex; align-items:flex-end; flex-wrap:wrap; gap:8px 10px }
 .fontHead .field { flex:1 1 220px }
 .fontReset { flex:none; margin-bottom:3px }
 .fontPolicy { color:var(--muted); font-size:12.5px; line-height:1.65 }
-.fontPreview { display:flex; flex-direction:column; gap:6px; padding:11px 13px 12px; background:var(--field); border:1px solid var(--line); border-radius:9px; min-width:0 }
+.fontPreview { display:flex; flex-direction:column; gap:6px; padding:9px 12px 10px; background:var(--field); border:1px solid var(--line); border-radius:9px; min-width:0 }
 .fontPreviewMeta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; color:var(--muted); font-size:11.5px; font-weight:500 }
 .fontPreviewMeta span:last-child { min-width:0; text-align:right; overflow-wrap:anywhere }
 .fontPreviewText { font-size:17px; line-height:1.55; overflow-wrap:anywhere }
 .fontPreviewText small { margin-top:3px; font-size:12.5px; line-height:1.5 }
-.sectionTitle { margin:20px 0 8px; font-size:13px; font-weight:600; color:var(--muted) }
+.sectionTitle { margin:14px 0 6px; font-size:13px; font-weight:600; color:var(--muted) }
 .progress { height:5px; border-radius:8px; background:var(--line); display:flex; overflow:hidden; margin:8px 0 }
 .progress i { background:var(--button); border-radius:8px }
 .mono,pre { font:12.5px/1.75 "JetBrains Mono","Cascadia Mono",Consolas,monospace; overflow-wrap:anywhere; white-space:pre-wrap; background:var(--field); padding:12px; border-radius:var(--round) }
@@ -432,42 +446,42 @@ td,th { border-bottom:1px solid var(--hairline); white-space:nowrap; padding:9px
 th { background:color-mix(in srgb,var(--field) 65%,var(--surface)); font-weight:500; color:var(--muted); font-size:12px }
 mark { background:var(--mark-bg); color:var(--mark-ink); border-radius:2px }
 mark.current { background:var(--match); outline:1px solid var(--orange) }
-.panel { position:absolute; overflow:hidden; z-index:5; right:18px; bottom:16px; width:min(620px,calc(100% - 36px)); max-height:calc(100% - 40px); height:580px; border:1px solid color-mix(in srgb,var(--muted) 16%,var(--line)) }
+.panel { position:absolute; overflow:hidden; z-index:5; right:18px; bottom:16px; width:min(620px,calc(100% - 36px)); max-height:calc(100% - 40px); height:552px; border:1px solid color-mix(in srgb,var(--muted) 16%,var(--line)) }
 .panel:not(.minDraft,.detached) { grid-row:2; max-height:calc(100% - 16px) }
 .panel>header { background:var(--surface); border-bottom:1px solid var(--hairline); padding:10px 14px 10px 16px; gap:6px }
-.panel .content { padding:2px 18px 14px }
-.address { display:flex; align-items:center; gap:8px; min-height:38px; border-bottom:1px solid var(--hairline); flex-wrap:wrap; padding-block:3px }
-.address>span:first-child { color:var(--muted); font-size:12.5px; width:44px }
+.panel .content { padding:2px 16px 12px }
+.address { display:flex; align-items:center; gap:7px; min-height:34px; border-bottom:1px solid var(--hairline); flex-wrap:wrap; padding-block:2px }
+.address>span:first-child { color:var(--muted); font-size:12.5px; width:42px }
 .address select { border:0; background-color:transparent; padding:4px 24px 4px 2px; min-height:28px; font-size:13.5px }
 .address input[type=text] { min-width:40px; font-size:13.5px }
-.panel textarea { min-height:152px; flex:1; resize:none; border:none; padding:14px 0 6px; font-size:14.5px; line-height:1.78 }
+.panel textarea { min-height:132px; flex:1; resize:none; border:none; padding:10px 0 4px; font-size:14.5px; line-height:1.7 }
 .panel footer { justify-content:start; background:var(--surface) }
 .minDraft { bottom:0; height:auto; max-width:348px; border-radius:10px 10px 0 0 }
 .settings { grid-row:1/-1; grid-column:1/-1; height:100%; overflow:hidden; background:var(--page) }
 .settingsBody { display:grid; grid-template-columns:216px minmax(0,1fr); grid-template-rows:minmax(0,1fr); min-height:0; overflow:hidden }
-.settings aside { padding:16px 12px; border-right:1px solid var(--line); background:var(--side) }
-.settings aside h2 { margin:14px 10px 12px; font-size:18px }
-.settings .navitem { margin:2px 0; min-height:34px }
+.settings aside { padding:12px 10px; border-right:1px solid var(--line); background:var(--side) }
+.settings aside h2 { margin:10px 10px 8px; font-size:18px }
+.settings .navitem { margin:1px 0; min-height:30px }
 .settings .navitem span { white-space:normal; overflow-wrap:anywhere }
-.settings .navitem { padding-block:5px }
-.settings .appearanceGrid { margin:0; padding-block:14px }
+.settings .navitem { padding-block:4px }
+.settings .appearanceGrid { margin:0; padding-block:10px }
 .settings .appearanceGrid label { gap:6px }
 #app:lang(en) .toolbar .btn { padding-inline:7px }
 #app:lang(en) .filters .tab { padding-inline:8px }
-.settings article,.page { padding:26px clamp(20px,4.5cqw,64px); width:100%; max-width:920px; margin-inline:auto }
-.box { padding:4px 18px; margin-top:10px; background:var(--surface); border:1px solid var(--line); border-radius:11px }
-.page { padding:24px 3.2cqw 40px; max-width:1040px; height:100%; overflow:auto }
-.page .tabs,.settings .tabs { margin:14px 0 10px }
+.settings article,.page { padding:20px clamp(20px,4.2cqw,56px) 28px; width:100%; max-width:920px; margin-inline:auto }
+.box { padding:2px 16px; margin-top:8px; background:var(--surface); border:1px solid var(--line); border-radius:11px }
+.page { padding:20px 3.2cqw 28px; max-width:1040px; height:100%; overflow:auto }
+.page .tabs,.settings .tabs { margin:10px 0 8px }
 .gateway { grid-column:1/-1; grid-row:1/-1; overflow:hidden; background:var(--page) }
-.gatewayBody { display:flex; flex-direction:column; padding:8px 20px 28px }
+.gatewayBody { display:flex; flex-direction:column; padding:6px 16px 20px }
 .wizard { width:min(100%,600px); margin:auto; overflow:hidden; flex:none }
-.wizard>header { padding:18px 26px 0 }
-.wizard>header>.link { padding:4px 8px; min-height:28px; font-size:13px }
-.wizard>section { padding:16px 26px 22px }
-.wizard h1 { margin-bottom:8px }
+.wizard>header { padding:14px 22px 0 }
+.wizard>header>.link { padding:3px 7px; min-height:26px; font-size:13px }
+.wizard>section { padding:14px 22px 18px }
+.wizard h1 { margin-bottom:6px }
 .wizard>footer { border-radius:0 0 13px 13px }
 .wizard:has(.domainMenu:not([hidden])) { overflow:visible }
-.welcomeLabel { margin:16px 0 6px; font-size:13px; font-weight:600 }
+.welcomeLabel { margin:12px 0 5px; font-size:13px; font-weight:600 }
 .welcomeAddress { display:flex; align-items:center; gap:6px; min-width:0 }
 .welcomeAddress>input { flex:1; min-width:0 }
 .welcomeAddress .at { flex:none; color:var(--muted); font-weight:600 }
@@ -478,7 +492,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
 .domainMenu>button { overflow-wrap:anywhere; white-space:normal }
 .drawer { place-items:start; padding:0 }
 .drawer .sidebar { height:100%; width:232px; box-shadow:var(--shadow) }
-.findbar { padding:5px 8px; background:var(--field); border:1px solid var(--line); border-radius:8px; margin-bottom:12px }
+.findbar { padding:4px 7px; background:var(--field); border:1px solid var(--line); border-radius:8px; margin-bottom:12px }
 .compact .line3 { display:none }
 .compact .mail { padding-block:8px }
 @container window (max-width:1220px) {
@@ -499,11 +513,11 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
   .settingsBody { grid-template-columns:192px minmax(0,1fr) }
 }
 @container window (max-width:759.98px) {
-  #frame #app { --pad:18px; grid-template-rows:52px minmax(0,1fr) }
+  #frame #app { --pad:18px; grid-template-rows:48px minmax(0,1fr) }
   #app .work { grid-template-columns:minmax(0,1fr) }
   .work:not(.open)>.reader,.work.open>.list { display:none }
   .back { display:flex }
-  .sync .btn:not(.warn),.sync .btn span,.search .sep,.search .extra,.accountInfo { display:none!important }
+  .sync .btn:not(.warn),.sync .btn span,.sync .sync-status:not(.warn),.search .sep,.search .extra { display:none!important }
   #app .toolbar { position:static; flex-direction:row; width:100%; padding:0 8px; border-radius:0; min-height:45px }
   #app .toolbar .grow { display:flex }
   #app .headline { padding-top:15px }
@@ -582,6 +596,11 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
 #app .minDraft { height:auto; min-height:0; top:auto; bottom:0 }
 #app .sync .btn:not(.warn) svg { color:var(--muted) }
 #app .sync .warn { color:var(--orange) }
+.scrollText { display:block; max-width:100%; min-width:0; overflow:hidden; white-space:nowrap; vertical-align:bottom }
+.scrollText>span { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom }
+.scrollText.scrolling>span { max-width:none; overflow:visible; animation:scrollText var(--scroll-duration,2.4s) ease-in-out infinite alternate }
+@keyframes scrollText { 0%,12% { transform:translateX(0) } 88%,100% { transform:translateX(var(--scroll-shift,-0px)) } }
+
 </style>
 </head>
 <body>
@@ -612,7 +631,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
           <div>邮件列表<strong>约 358 px</strong></div>
           <div>阅读区<strong>约 706 px</strong></div>
         </div>
-        <small>尺寸为逻辑像素。应用采用无系统标题栏的单层自绘标题栏：主窗口顶部集成搜索、同步、快捷设置与最小化/最大化/关闭按钮（高 52 px），添加邮箱向导与设置页复用统一的自绘标题栏（高 42 px），窄至 480 px 仍保留拖动区与窗口控制按钮。阅读工具栏高 46 px，正文、信头与附件统一居中对齐于 620 px 视觉轴线。</small>
+        <small>尺寸为逻辑像素。应用采用无系统标题栏的单层自绘标题栏：主窗口顶部集成搜索、同步、快捷设置与最小化/最大化/关闭按钮（高 48 px），添加邮箱向导与设置页复用统一的自绘标题栏（高 42 px），窄至 480 px 仍保留拖动区与窗口控制按钮。阅读工具栏高 42 px，正文、信头与附件统一居中对齐于 620 px 视觉轴线。</small>
       </div>
       <div>
         <h3>窗口变窄时</h3>
@@ -639,8 +658,8 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <dl class="rules">
         <dt>显示规则</dt><dd>保留首行发件人信息。详情依次显示收件人、抄送、回复至和带时区的发送时间。没有抄送时省略该行，回复地址与发件地址相同时省略“回复至”。</dd>
         <dt>回复提醒</dt><dd>回复地址不同，用警告色标出实际地址。回复域名与发件域名不一致时，即使信头收起，也在邮件顶部显示目标地址和“查看信头”入口。</dd>
-        <dt>排版</dt><dd>头像 38 px，发件人 14.5 px 半粗体，地址和摘要 12 px。详情与摘要间隔 6 px，详情字号 12.5 px、行高 20 px，标签与内容间距 12 px，行距 2 px。</dd>
-        <dt>高度</dt><dd>示例中的三个字段各占一行，展开后增加 70 px。长地址在内容列内换行，信头随内容增高，正文始终从分隔线下方 18 px 开始。</dd>
+        <dt>排版</dt><dd>头像 34 px，发件人 14 px 半粗体，地址 11 px，摘要 11.5 px。详情与摘要间隔 4 px，详情字号 12 px、行高 19 px，标签与内容间距 10 px，行距 1 px。</dd>
+        <dt>高度</dt><dd>示例中的三个字段各占一行，展开后增加约 60 px。长地址在内容列内换行，信头随内容增高，正文始终从分隔线下方 12 px 开始。</dd>
       </dl>
     </section>
     <section class="wide palette">
@@ -656,9 +675,9 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <div class="specLine"><strong style="font-size:22px">周六的骑行路线</strong><code>邮件标题 · 22 px / 600</code></div>
       <div class="specLine"><strong style="font-size:17px">全部收件箱</strong><code>列表标题 · 17 px / 600</code></div>
       <div class="specLine"><span style="font-size:16px">早上 8:30 在东门集合。</span><code>正文 · 16 px / 400</code></div>
-      <div class="specLine"><strong>本周项目进展与下周计划</strong><code>列表 · 14 px / 未读加粗</code></div>
-      <div class="specLine"><span class="sub">12月16日 10:42</span><code>时间 · 12 px / 400</code></div>
-      <p>默认检测系统已安装的推荐字体：Inter（西文）、Noto Sans SC（中文）与 JetBrains Mono（等宽源码），Emoji 跟随系统；未安装的推荐字体回退到平台原生字体，应用本身不附带字体文件。可在“设置 → 常规与外观 → 外观 → 字体”切换为系统原生字体或其他已安装字体，所选字体应用于界面与邮件正文并在下次启动生效。正文行高 1.82 倍，行宽约 36–38 个汉字，与信头、附件共享 620 px 居中轴线，支持 80%–160% 缩放。</p>
+      <div class="specLine"><strong>本周项目进展与下周计划</strong><code>列表 · 13.5 px / 未读加粗</code></div>
+      <div class="specLine"><span class="sub">12月16日 10:42</span><code>时间 · 11 px / 400</code></div>
+      <p>默认检测系统已安装的推荐字体：Inter（西文）、Noto Sans SC（中文）与 JetBrains Mono（等宽源码），Emoji 跟随系统；未安装的推荐字体回退到平台原生字体，应用本身不附带字体文件。可在“设置 → 常规与外观 → 外观 → 字体”切换为系统原生字体或其他已安装字体，所选字体应用于界面与邮件正文并在下次启动生效。正文行高 1.68 倍，行宽约 36–38 个汉字，与信头、附件共享 620 px 居中轴线，支持 80%–160% 缩放。</p>
       <p>舒适密度显示发件人、主题与摘要。紧凑密度隐藏摘要，保留账户、附件和处理状态。</p>
     </section>
     <section>
@@ -674,14 +693,15 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
         <span class="primary composeBtn" id="composeSample"></span><span class="outline">取消</span>
         <span class="sampleFocus">键盘焦点</span><span class="red">永久删除</span>
       </div>
-      <p>“写邮件”使用蓝色图标和文字，按钮高 38 px。常规按钮最小高度 32 px。工具栏采用次级文字与发丝底线，悬停高亮主色。分段按钮用明暗变化标明当前筛选，键盘焦点用 2 px 描边。</p>
+      <p>“写邮件”使用蓝色图标和文字，按钮高 34 px。常规按钮最小高度 32 px。工具栏采用次级文字与发丝底线，悬停高亮主色。分段按钮用明暗变化标明当前筛选，键盘焦点用 2 px 描边。</p>
     </section>
     <section>
       <h3>账户身份与邮件状态</h3>
       <div class="sampleRow" id="accountSamples"></div>
-      <p>同一账户在导航、列表、阅读区和发件人选择器中沿用同一种识别色。色点与账户短名一起显示，回复时可核对完整发件地址。</p>
+      <p>同一账户在导航、列表、阅读区和发件人选择器中沿用同一种识别色。账户默认显示完整名称，超出可用宽度时省略截断，悬停可滚动查看完整名称；色点与名称一起显示，回复时可核对完整发件地址。</p>
+      <p>同步状态分两级：顶栏只显示全局摘要和立即同步按钮，摘要可点击查看各账户同步状态；单账户且侧栏可见时不重复显示“已同步”；多账户正常时显示“全部已同步”，异常、同步中或暂停时分别汇总账户数量或状态。侧栏账户行正常时只显示识别色点和“上次同步”时间，同步中、暂停或错误时才显示状态文案，并在下方保留上次成功时间；暂停与编辑账户操作位于账户行右侧。</p>
       <div class="sampleRow" id="mailSamples"></div>
-      <p>未读邮件在头像左侧显示 7 px 蓝点，发件人和主题加粗。发件人用 14 px，主题用 13.5 px，摘要用 12.5 px。星标、优先级和提醒分别用星形、箭头和铃铛表示；未加星项在悬停、选中或聚焦时显现。</p>
+      <p>未读邮件在头像左侧显示 7 px 蓝点，发件人和主题加粗。发件人用 13.5 px，主题用 13 px，摘要用 12 px。星标、优先级和提醒分别用星形、箭头和铃铛表示；未加星项在悬停、选中或聚焦时显现。</p>
       <h3 class="subhead">键盘操作</h3>
       <div class="keyList">
         <span><kbd>Ctrl K</kbd>搜索邮件</span><span><kbd>Ctrl F</kbd>正文查找</span>
@@ -911,6 +931,7 @@ const ids=Object.keys(screens);
 const accounts=['生活','工作','订阅'];
 const colors=['var(--life)','var(--work)','var(--digest)'];
 const emails=['muyan@home.example','mu.yan@studio.example','mu@digest.example'];
+const inboxAccounts=['muyan.life@home.example','mu.yan+newsletter@studio.example','mu@digest.example'];
 const tagColors=['#d46d21','#25915c','#3574c6','#cb5454'];
 const tags=['发票','待报销','项目','旅行'];
 const messages=[
@@ -958,7 +979,8 @@ const danger=(label,action)=>button(label,action,'','red');
 const ic=(name,action,label,kind='',size=18)=>`<button class="ic ${kind}" title="${escape(label)}" aria-label="${escape(label)}" data-act="${escape(action)}">${icon(name,size)}</button>`;
 const cancel=(action='!back',label='取消')=>outline(label,action);
 const dot=color=>`<i class="dot" style="--color:${color}"></i>`;
-const account=i=>`<span class="account">${dot(colors[i])}${accounts[i]}</span>`;
+const scrollable=text=>`<span class="scrollText" title="${escape(text)}"><span>${escape(text)}</span></span>`;
+const account=i=>`<span class="account">${dot(colors[i])}${scrollable(inboxAccounts[i])}</span>`;
 const tag=i=>`<span class="tag" style="--color:${tagColors[i]}">${tags[i]}</span>`;
 const avatar=(i=0)=>{
   const palette=[['云','#e7f1ff','#105da9'],['D','#333336','#fff'],['周','#ffede6','#9c422e'],['山','#e1f3e7','#23633e'],['何','#ededf0','#525258'],['像','#fff0d9','#885015']];
@@ -1007,9 +1029,10 @@ const folderViews={account:'收件箱',sent:'已发送',archive:'归档',spam:'�
 const listViews=['inbox','unread','attached','starred','results','noResults','incomplete','smart','tagged','grouped','history','reminders','batch','empty',...Object.keys(folderViews)];
 const specialMail={invoice:2,unsafe:12,link:12,risk:12,due:2,remote:3,loaded:3,remind:0,later:2,paused:5,missing:4,contact:0,large:4};
 const readerViews=['read','details','plain','eml','quote','invoice','find','unsafe','remote','loaded','missing','broken','large','due','paused','thread'];
-function navItem(title,id,graphic,count='',extra='') {
+function navItem(title,id,graphic,count='',extra='',scroll=false) {
   const active=current===id||id==='inbox'&&['read','unread','attached','more','details','drawer'].includes(current);
-  return `<button class="navitem ${active?'active':''} ${extra}" data-act="${id}">${graphic.startsWith('<')?graphic:icon(graphic,18)}<span class="grow cut">${title}</span>${count!==''?`<b class="count">${count}</b>`:''}</button>`;
+  const text=scroll?`<span class="grow scrollText" title="${escape(title)}"><span>${escape(title)}</span></span>`:`<span class="grow cut">${title}</span>`;
+  return `<button class="navitem ${active?'active':''} ${extra}" data-act="${id}">${graphic.startsWith('<')?graphic:icon(graphic,18)}${text}${count!==''?`<b class="count">${count}</b>`:''}</button>`;
 }
 function navGroup(name,contents,action) {
   const show=expanded.has(name);
@@ -1039,7 +1062,11 @@ function sidebar(drawer=false) {
     const symbol=`<i class="addrIcon" style="--color:${colors[i]}">${icon('mail',15)}</i>`;
     const num=messages.filter((m,j)=>m[1]===i&&unread.has(j)).length;
     const folders=Object.entries(folderViews).map(([id,title],j)=>navItem(title,id,['inbox','send','archive','alert','trash','file','folder'][j],'','minor')).join('');
-    return navItem(name,opened?'inbox':'!account:'+i,symbol,num||'','minor')+(opened?`<div style="margin-left:15px">${folders}${link('管理文件夹','folderMenu','more')}</div>`:'');
+    const offline=['offline','missing','queued'].includes(current);
+    const lastSync=['上次同步 10:45','上次同步 10:42','上次同步 09:15'][i];
+    const accountState=offline?'离线':current==='auth'&&i===1?'认证失效':current==='firstSync'&&i===1?'正在同步…':lastSync;
+    const info=`<div class="accountInfo flex">${dot(colors[i])}<span class="grow cut">${accountState}</span>${ic('pause','pause','暂停','',16)}${ic('edit','!identity:'+i,'编辑账户','',16)}</div>${accountState!==lastSync?`<div class="accountSub">${lastSync}</div>`:''}`;
+    return navItem(inboxAccounts[i],opened?'inbox':'!account:'+i,symbol,num||'','minor',true)+info+(opened?`<div style="margin-left:15px">${folders}${link('管理文件夹','folderMenu','more')}</div>`:'');
   }).join('');
   return `<aside class="sidebar stack">
     <div class="brand between">${logo}${ic(drawer?'x':'pane',drawer?'!back':'!nav',drawer?'关闭导航':'折叠导航')}</div>
@@ -1064,13 +1091,13 @@ function winControls(main=true) {
 }
 function topBar() {
   const offline=['offline','missing','queued'].includes(current);
-  const syncState=offline?'离线':current==='auth'?'认证失效':current==='firstSync'?'同步中 42%':'已同步';
+  const syncState=offline?'离线':current==='auth'?'认证失效':current==='firstSync'?'同步中 42%':singleAccount?null:'全部已同步';
   const searching=['results','noResults','smart','incomplete','saveSearch'].includes(current);
   return `<header class="top flex">
     ${navToggle()+ic('edit','compose','写邮件','hamburger')}
     <div class="search flex">${icon('search')}<input type="search" id="query" aria-label="搜索邮件" placeholder="搜索邮件" value="${searching?escape(query):''}">
     ${searching?ic('x','inbox','清空搜索'):'<kbd>Ctrl K</kbd>'}<i class="sep"></i>${ic('filter','advanced','高级搜索')}</div>
-    <div class="sync flex">${button(syncState,'sync',offline?'alert':'cloud','btn '+(offline?'warn':''))+ic('refresh','firstSync','立即同步 · F5')}</div>
+    <div class="sync flex">${syncState?button(syncState,'sync','','btn sync-status'+(offline?' warn':'')):''}${ic('refresh','firstSync','立即同步 · F5')}</div>
     ${quickTools()}
     <i class="sep"></i>${winControls()}
   </header>`;
@@ -1130,10 +1157,11 @@ function renderMail(i,view) {
   const [name,acct,time,subject,summary,,file,label]=messages[i];
   const chosen=view==='batch'?selectedRows.includes(i):selected===i;
   const hasTags=label!==undefined;
+  const noPreview=!summary&&!hasTags;
   const highlight=text=>view==='results'&&query?escape(text).replaceAll(escape(query),m=>'<mark>'+m+'</mark>'):text;
   const flag=priority(i)===1?'':`<span class="${priority(i)===0?'danger':'muted'}" title="${priority(i)===0?'高':'低'}优先级">${icon(priority(i)===0?'up':'down',16)}</span>`;
   const stamp=view==='reminders'?`<div class="sectionTitle" style="padding-left:12px">${({2:'已到期 · 09:00',1:'今日稍后 · 15:00',0:'以后 · 周五 18:30',6:'已完成 · 昨天'})[i]}</div>`:'';
-  return stamp+`<div class="mail flex ${chosen?'chosen':''} ${unread.has(i)?'unread':''}" role="listitem" tabindex="0" data-mail="${i}">
+  return stamp+`<div class="mail flex ${chosen?'chosen':''} ${unread.has(i)?'unread':''} ${noPreview?'no-preview':''}" role="listitem" tabindex="0" data-mail="${i}">
     ${view==='batch'?check('',chosen,'aria-label="选择邮件"'):avatar(i)}
     <div class="grow">
       <div class="line1">${unread.has(i)?'<i class="unreadMark" title="未读"></i>':''}<span class="cut sender">${name}</span>${account(acct)}<time>${time}</time></div>
@@ -1145,16 +1173,18 @@ function mailList(view,items) {
   const search=['results','noResults','incomplete','smart'].includes(view);
   const normal=['inbox','attached','unread','read'].includes(view);
   let title=folderViews[view]||({tagged:tags[tagIndex],grouped:'财务',reminders:'提醒',history:'往来邮件',smart:'本月待报销',starred:'星标',batch:'已选 '+selectedRows.length+' 封'})[view]||'全部收件箱';
+  if(view==='account') title=inboxAccounts[accountIndex];
   if(search&&view!=='smart') title='搜索结果 · '+items.length;
   let controls=normal?`<div class="filters flex"><div class="filterGroup" role="group" aria-label="筛选邮件">${[['全部','inbox'],['未读','unread'],['有附件','attached']].map(([text,id])=>button(text,id,'','tab '+(view===id||view==='read'&&id==='inbox'?'active':''))).join('')}</div>${ic('box','batch','选择多封邮件','',16)}</div>`:'';
-  if(search) controls=`<div style="padding:0 16px 10px"><div class="btns">${dateFilter?button('本月 ×','!date','','pill'):''}${attachmentFilter?button('有附件 ×','!attachFilter','','pill'):''}${link(view==='smart'?'编辑条件':'保存搜索',view==='smart'?'editSearch':'saveSearch')}</div>${hint('全部账户 · 本机索引近 90 天 · '+(view==='incomplete'?'63%':'100%'))}</div>`;
-  if(view==='reminders'||view==='tagged'||view==='grouped') controls='<div style="padding-left:18px">'+options(['全部账户',...visibleAccounts()].join('|'))+'</div>';
-  if(view==='history') controls=`<div style="padding:0 18px 10px">${hint(messages[contactIndex][5]+' · 近 90 天')+options('当前账户|全部账户')+link('往来附件','files')}</div>`;
+  if(search) controls=`<div style="padding:0 14px 8px"><div class="btns">${dateFilter?button('本月 ×','!date','','pill'):''}${attachmentFilter?button('有附件 ×','!attachFilter','','pill'):''}${link(view==='smart'?'编辑条件':'保存搜索',view==='smart'?'editSearch':'saveSearch')}</div>${hint('全部账户 · 本机索引近 90 天 · '+(view==='incomplete'?'63%':'100%'))}</div>`;
+  if(view==='reminders'||view==='tagged'||view==='grouped') controls='<div style="padding-left:14px">'+options(['全部账户',...visibleAccounts()].join('|'))+'</div>';
+  if(view==='history') controls=`<div style="padding:0 14px 8px">${hint(messages[contactIndex][5]+' · 近 90 天')+options('当前账户|全部账户')+link('往来附件','files')}</div>`;
   if(['spam','trash'].includes(view)) controls=`<div style="padding-inline:15px">${link('清空'+title,'clear','trash')}</div>`;
-  if(view==='account') controls=`<div class="between" style="padding-inline:20px">${account(accountIndex)+link('文件夹操作','folderMenu')}</div>`;
-  if(view==='batch') controls=`<div class="between" style="padding-inline:16px">${link('全选','!all')+link('取消多选','inbox')}</div>`;
+  if(view==='account') controls=`<div class="between" style="padding-inline:14px">${link('文件夹操作','folderMenu')}</div>`;
+  if(view==='batch') controls=`<div class="between" style="padding-inline:14px">${link('全选','!all')+link('取消多选','inbox')}</div>`;
+  const heading=view==='account'?`<h2 class="grow scrollText" title="${escape(title)}"><span>${escape(title)}</span></h2>`:`<h2 class="grow cut">${title}</h2>`;
   return `<div class="list stack ${compact?'compact':''}">
-    <div class="listHead flex"><h2 class="grow cut">${title}</h2>${ic('funnel','filter','筛选', '',17)+ic('sort','sort','排序方式')}</div>${controls}
+    <div class="listHead flex">${heading}${ic('funnel','filter','筛选', '',17)+ic('sort','sort','排序方式')}</div>${controls}
     <div class="rows scroll grow" role="list">
       ${current==='newMail'?button('有 3 封新邮件','inbox','up','navitem active'):''}
       ${sendingPending?banner('发信待配置','warn',link('补全发信配置','servers')):''}
@@ -1851,6 +1881,12 @@ const english={
   "智能文件夹": "Smart folders",
   "账户": "Accounts",
   "已同步": "Synced",
+  "编辑账户": "Edit account",
+  "正在同步…": "Syncing…",
+  "上次同步 09:15": "Last sync 09:15",
+  "上次同步 10:42": "Last sync 10:42",
+  "上次同步 10:45": "Last sync 10:45",
+  "全部已同步": "All synced",
   "全部": "All",
   "未读": "Unread",
   "有附件": "With files",
@@ -2890,6 +2926,7 @@ function render(keepScroll=false) {
   if(savedDraft?.selection) $('#body')?.setSelectionRange(...savedDraft.selection);
   app.lang=language;
   if(language==='en') translateApp();
+  bindScrollText();
   if(keepScroll&&$('.rows')) $('.rows').scrollTop=top;
   if(keepScroll&&$('.readScroll')) $('.readScroll').scrollTop=readingTop;
   if($('.navBody')) $('.navBody').scrollTop=navTop;
@@ -2910,6 +2947,21 @@ function render(keepScroll=false) {
   document.title='Posta · 轻盈三栏 · '+screens[current];
   designShell();
 }
+function bindScrollText() {
+  for(const el of app.querySelectorAll('.scrollText')) {
+    const inner=el.querySelector('span');
+    if(!inner) continue;
+    el.addEventListener('pointerenter',()=>{
+      const shift=inner.scrollWidth-el.clientWidth;
+      if(shift<=0) return;
+      el.style.setProperty('--scroll-shift',`-${shift}px`);
+      el.style.setProperty('--scroll-duration',`${Math.max(1.6,0.8+shift/35)}s`);
+      el.classList.add('scrolling');
+    });
+    el.addEventListener('pointerleave',()=>el.classList.remove('scrolling'));
+  }
+}
+
 function resetSetup() {
   localOrigin='';
   welcomeUser='';
