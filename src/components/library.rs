@@ -479,13 +479,11 @@ impl Library {
                             _ => crate::i18n::label!("folder-inbox"),
                         };
                         let label = account.short_name(accounts);
+                        let item = format!("{name} · {label}");
                         ui.key((id, folder), |ui| {
-                            ui.sidebar_item(
-                                current,
-                                Some(target),
-                                format_args!("{label} · {name}"),
-                            )
-                            .icon(cpui::IconName::FolderOpen);
+                            ui.sidebar_item(current, Some(target), &item)
+                                .icon(cpui::IconName::FolderOpen)
+                                .tooltip(&item);
                         });
                     }
                 });

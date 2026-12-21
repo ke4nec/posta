@@ -24,6 +24,50 @@ enum Tool {
     Back,
 }
 
+fn account_button(ui: &mut Ui<'_>, name: &str, width: f32) -> cpui::Response {
+    let mut theme = ui.theme();
+    let font = cpui::Font::ui(theme.font_size_sm);
+    let padding = theme.spacing * 1.25; // CPUI small button inset.
+    let line = width - 2. * padding;
+    if ui.font_system().measure(font, name).ceil() <= line {
+        return ui.button(name).ghost().small().response();
+    }
+
+    // Like recipient chips, let the wrapped label set the button height.
+    ui.stack().w(width).children(|ui| {
+        let (_, label) = ui.column().px(padding).py(4).children_with_response(|ui| {
+            ui.text(name).text_sm().w(line);
+        });
+        theme.control_height_sm = label.rect().h.max(theme.control_height_sm);
+        // The ghost button paints its hover color over the label.
+        theme.muted = theme.foreground.alpha(0.09);
+        ui.with_theme(theme, |ui| {
+            ui.button("")
+                .ghost()
+                .small()
+                .w_fill()
+                .aria_label(name)
+                .response()
+        })
+    })
+}
+
+fn account_picker(ui: &mut Ui<'_>, profiles: &[crate::account::Account]) -> Option<String> {
+    let mut selected = None;
+    ui.flow().w_fill().px(12).gap(5).children(|ui| {
+        let width = ui.available_width();
+        for profile in profiles {
+            let name = profile.short_name(profiles);
+            let button = account_button(ui, name, width);
+            super::full_name_tooltip(ui, &button, name);
+            if button.clicked() {
+                selected = Some(profile.id.clone());
+            }
+        }
+    });
+    selected
+}
+
 impl Selection<'_> {
     fn folder_menu(&self, ui: &mut Ui<'_>, store: &Store) -> Result<Option<Tool>> {
         let Some(first) = self.messages.first() else {
@@ -462,15 +506,11 @@ impl Organizer {
             self.account.clone_from(&first.id);
             self.folder.clear();
         }
-        ui.row().w_fill().px(12).gap(5).children(|ui| {
-            for p in &profiles {
-                if ui.button(p.short_name(&profiles)).ghost().small().clicked() {
-                    self.account = p.id.clone();
-                    self.folder.clear();
-                    self.name.clear();
-                }
-            }
-        });
+        if let Some(account) = account_picker(ui, &profiles) {
+            self.account = account;
+            self.folder.clear();
+            self.name.clear();
+        }
         let Some(profile) = profiles.iter().find(|p| p.id == self.account) else {
             return Ok(false);
         };
@@ -1089,6 +1129,111 @@ impl std::fmt::Display for Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cpui::{App, Ui};
+    use cpui_test::{Harness, Role, Setup};
+
+    struct AccountPickerFixture {
+        profiles: Vec<crate::account::Account>,
+        selected: Option<String>,
+    }
+
+    impl App for AccountPickerFixture {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            if let Some(account) = account_picker(ui, &self.profiles) {
+                self.selected = Some(account);
+            }
+        }
+    }
+
+    #[test]
+    fn long_account_choices_wrap_and_remain_clickable() {
+        let profiles = [
+            "first.very.long.account.address.for.organizer@example.org",
+            "second.very.long.account.address.for.organizer@example.org",
+            "third.very.long.account.address.for.organizer@example.org",
+        ]
+        .map(crate::account::Account::preset)
+        .to_vec();
+        let first_email = profiles[0].email.clone();
+        let target = profiles[2].email.clone();
+        let target_id = profiles[2].id.clone();
+        let mut h = Harness::with(
+            Setup::new().size(360, 240),
+            AccountPickerFixture {
+                profiles,
+                selected: None,
+            },
+        );
+        h.settle();
+
+        let buttons = h.all(Role::Button);
+        assert_eq!(buttons.len(), 3);
+        let first = h.get(Role::Button, &first_email).rect();
+        let last = h.get(Role::Button, &target).rect();
+        assert!(
+            last.y > first.y && last.x >= 0.0 && last.x < 360.0,
+            "long account buttons should wrap onto following lines within the viewport: first={first:?}, last={last:?}"
+        );
+        h.click(Role::Button, &target);
+        h.settle();
+        assert_eq!(h.app.selected.as_deref(), Some(target_id.as_str()));
+    }
+
+    #[test]
+    fn account_choices_wider_than_a_line_fit_and_identify_each_account() {
+        let profiles = ["org", "net"].map(|suffix| {
+            crate::account::Account::preset(&format!(
+                "warehouse.west.warehouse.west.warehouse.west.warehouse.west@regional-mail.example.{suffix}"
+            ))
+        });
+        let mut h = Harness::with(
+            Setup::new().size(480, 600),
+            AccountPickerFixture {
+                profiles: profiles.to_vec(),
+                selected: None,
+            },
+        );
+        for width in [480, 360] {
+            h.resize(width, 600);
+            h.settle();
+            for profile in &profiles {
+                let button = h.get(Role::Button, &profile.email).rect();
+                assert!(
+                    button.x >= 12. && button.right() <= width as f32 - 12.,
+                    "{button:?}"
+                );
+                let label = h.get(Role::Label, &profile.email).rect();
+                assert!(label.right() <= button.right() && label.bottom() <= button.bottom());
+                assert!(
+                    label.h > 24.,
+                    "the entire email should wrap inside the button"
+                );
+                h.hover(Role::Button, &profile.email);
+                h.advance(Duration::from_secs(1));
+                h.settle();
+                let frame = h.snapshot();
+                let mut last_line = (label.y + label.h / 2.) as usize..label.bottom() as usize;
+                assert!(
+                    last_line.any(|y| {
+                        let start = y * frame.width as usize + label.x as usize;
+                        let line = &frame.pixels[start..start + label.w as usize];
+                        line.iter().any(|&pixel| pixel != line[0])
+                    }),
+                    "hover must keep the distinguishing suffix visible"
+                );
+                let tooltip = h.only(Role::Tooltip).rect();
+                assert!(h.all(Role::Label).iter().any(|label| {
+                    label.name() == Some(profile.email.as_str())
+                        && label.rect().y >= tooltip.y
+                        && label.rect().bottom() <= tooltip.bottom()
+                        && label.rect().right() <= tooltip.right()
+                }));
+                h.click(Role::Button, &profile.email);
+                h.settle();
+                assert_eq!(h.app.selected.as_ref(), Some(&profile.id));
+            }
+        }
+    }
 
     #[test]
     fn summary_names_the_missing_special_folder_before_the_results() {

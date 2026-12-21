@@ -2349,9 +2349,9 @@ fn pinned_folders_keep_account_identity_and_unread_navigation_stays_in_scope() {
     db.pin("work", "Tasks", true).unwrap();
     db.pin("home", "INBOX", true).unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
-    let work = "工作 · Trips";
-    let home = "个人 · Trips";
-    let tasks = "工作 · Tasks";
+    let work = "Trips · 工作";
+    let home = "Trips · 个人";
+    let tasks = "Tasks · 工作";
     let inbox = live.inbox().unwrap();
     let mut h = window(1280);
     h.app.settings.auto_read = 255;
@@ -2440,7 +2440,7 @@ fn pinned_folders_keep_account_identity_and_unread_navigation_stays_in_scope() {
     assert_eq!(db.index().unwrap().iter().filter(|r| r.unread).count(), 5);
 
     h.click(Role::RadioButton, zh::ALL);
-    h.click(Role::Link, "个人 · 收件箱");
+    h.click(Role::Link, "收件箱 · 个人");
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(7));
     h.click_at((350., 176.));
