@@ -461,7 +461,7 @@ fn composition_cannot_discard_a_draft() {
     let mut h = window(1280);
     h.click(Role::Button, zh::NEW);
     h.settle();
-    h.click_at((790.0, 380.0));
+    h.click(Role::MultilineTextInput, zh::BODY);
     h.type_text("我");
     h.compose("pin");
     h.key(Key::Escape);
@@ -501,7 +501,7 @@ fn typing_and_attachment_survive_collapse_and_theme_change() {
     let mut h = window(1280);
     h.click(Role::Button, zh::NEW);
     h.settle();
-    h.click_at((780.0, 390.0));
+    h.click(Role::MultilineTextInput, zh::BODY);
     h.type_text("周六会面");
     h.key(Key::Left);
     h.ctx.input.dropped.push("assets/mail/code.eml".into());
@@ -726,7 +726,7 @@ fn windows_visual_preferences_preserve_the_current_message_and_draft() {
     let selected = h.app.inbox.as_ref().unwrap().selected;
     h.click(Role::Button, zh::NEW);
     h.settle();
-    h.click_at((790., 380.));
+    h.click(Role::MultilineTextInput, zh::BODY);
     h.type_text("外观切换");
     h.settle();
     apply(&mut h, VisualPreferences::default());
@@ -6004,7 +6004,7 @@ fn ac29_english_reply_keeps_preedit_keys_in_the_editor() {
     h.settle();
     let before = h.app.editor.as_ref().unwrap().body.clone();
     let selected = h.app.inbox.as_ref().unwrap().selected;
-    h.click_at((790.0, 380.0));
+    h.click(Role::MultilineTextInput, "Message body");
     h.compose("pin");
     for key in [Key::Up, Key::Down, Key::Enter, Key::Escape] {
         h.key(key);
@@ -7575,4 +7575,34 @@ fn refresh_tooltip_background_covers_full_label() {
         "tooltip background should cover the full label: {text:?} in {tooltip:?}"
     );
     assert!(tooltip.right() <= 1216.0);
+}
+
+#[test]
+fn compose_footer_uses_single_inset_and_collapsed_bar_matches_header() {
+    let mut h = window(1280);
+    h.click(Role::Button, zh::NEW);
+    h.settle();
+    let send = h.get(Role::Button, zh::SEND).rect();
+    let body = h.get(Role::MultilineTextInput, zh::BODY).rect();
+    assert!(
+        (send.x - body.x).abs() <= 2.0,
+        "footer send button should align with the 16px content inset: send={send:?}, body={body:?}"
+    );
+    assert!(
+        (800.0 - 16.0 - send.bottom() - 9.0).abs() <= 2.5,
+        "footer should have 9px bottom padding inside the panel: {send:?}"
+    );
+    h.click(Role::Button, zh::MINIMIZE);
+    h.settle();
+    let resume = h.get(Role::Button, zh::RESUME).rect();
+    assert!(
+        resume.y >= 800.0 - 46.0 && resume.bottom() <= 800.0,
+        "collapsed draft bar should fit flush in 46px at the bottom: {resume:?}"
+    );
+    let top_gap = resume.y - (800.0 - 46.0);
+    let bottom_gap = 800.0 - resume.bottom();
+    assert!(
+        (top_gap - bottom_gap).abs() <= 1.0,
+        "collapsed draft controls should sit centered in the 46px bar: top={top_gap}, bottom={bottom_gap}"
+    );
 }

@@ -5,7 +5,7 @@ use crate::{
     mail::{Letter, attachment::Attachment},
     outbox::{Content, Draft, Error, Store},
 };
-use cpui::{FileDialog, IconName, Key, Place, Ui};
+use cpui::{FileDialog, IconName, Key, Place, Side, Ui};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -459,21 +459,22 @@ impl Editor {
                 });
             }
         }
-        let field_width = if crate::i18n::english() { 70. } else { 44. };
+        let field_width = if crate::i18n::english() { 70. } else { 42. };
         let full = !self.collapsed && width < super::MailLayout::TWO_PANE_WIDTH;
         let right = if full { 0.0 } else { 18.0 };
         let bottom = if full || self.collapsed { 0.0 } else { 16.0 };
         let available_width = width - 2.0 * right;
         // Keep the title bar and window controls accessible on small screens.
-        let available_height = height - 52.0 - bottom;
+        let available_height = height - super::MailLayout::TITLE_BAR_HEIGHT - bottom;
         let (w, h) = if self.collapsed {
-            (available_width.min(348.0), 52.0)
+            (available_width.min(348.0), 46.0)
         } else if full {
             (width, available_height)
         } else {
-            (available_width.min(620.0), available_height.min(580.0))
+            (available_width.min(620.0), available_height.min(552.0))
         };
-        ui.overlay(Place::At(width - w - right, height - h - bottom))
+        ui.overlay(Place::Edge(Side::Bottom))
+            .offset(width - w - right, -bottom)
             .size(w, h)
             .bg(theme.background)
             .when(!full, |panel| {
@@ -486,8 +487,8 @@ impl Editor {
             .children(|ui| {
                 ui.row()
                     .w_fill()
-                    .h(50)
-                    .px(14)
+                    .h(46)
+                    .px(16)
                     .items_center()
                     .gap(6)
                     .children(|ui| {
@@ -529,7 +530,7 @@ impl Editor {
                     return;
                 }
                 rule(ui);
-                ui.column().fill().px(18).pb(14).gap(4).children(|ui| {
+                let large = ui.column().fill().px(16).pb(12).gap(4).children(|ui| {
                     if self.from_mailto {
                         super::Banner::Info.show(ui, crate::i18n::label!("mailto-notice"), None);
                     }
@@ -654,7 +655,7 @@ impl Editor {
                                 .focused();
                         });
                         rule(ui);
-                        let edit = ui.column().fill().min_h(152).children(|ui| {
+                        let edit = ui.column().fill().min_h(132).children(|ui| {
                             ui.textarea(&mut self.body)
                                 .aria_label(crate::i18n::label!("body"))
                                 .h_fill()
@@ -713,8 +714,16 @@ impl Editor {
                             }
                         }
                     });
-                    rule(ui);
-                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    large
+                });
+                rule(ui);
+                ui.row()
+                    .w_fill()
+                    .px(16)
+                    .py(9)
+                    .gap(6)
+                    .items_center()
+                    .children(|ui| {
                         let size = self.draft.files.iter().map(|f| f.data.len()).sum::<usize>();
                         let can_send = !composing
                             && !large
@@ -765,7 +774,6 @@ impl Editor {
                             ui.text(crate::i18n::label!("temp")).text_sm().muted();
                         }
                     });
-                });
             });
         if self.draft.content != initial {
             self.changed();
