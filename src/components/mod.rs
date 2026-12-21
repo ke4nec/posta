@@ -516,10 +516,194 @@ impl Artwork {
     }
 }
 
-pub fn account(ui: &mut Ui<'_>, index: usize, name: &str) {
-    let color = Palette::for_theme(ui.theme()).accounts[index % 3];
-    ui.row().max_w(110).items_center().gap(4).children(|ui| {
-        ui.row().size(6, 6).rounded_full().bg(color);
-        ui.text(name).text_size(11).muted().truncate();
+#[derive(Clone, Copy, Default)]
+struct ScrollTextState {
+    hovered: bool,
+    start: f32,
+    width: f32,
+    height: f32,
+    shift: f32,
+}
+
+/// One line of text that shortens with an ellipsis, and on hover scrolls to show its end.
+///
+/// `hovered` overrides the text's own hover state when a surrounding row already owns the
+/// pointer, as a sidebar item does. Returns the text region and whether it overflows.
+pub(crate) fn scroll_text(
+    ui: &mut Ui<'_>,
+    text: &str,
+    style: cpui::Style,
+    size: f32,
+    color: Color,
+    weight: cpui::FontWeight,
+    hovered: Option<bool>,
+) -> (cpui::Response, bool) {
+    let theme = ui.theme();
+    let natural = ui
+        .font_system()
+        .measure(cpui::Font::ui(theme.text_size(size)).weight(weight), text)
+        .ceil();
+    let now = ui.elapsed().as_secs_f32();
+    let state: ScrollTextState = ui.local("scroll-text", ScrollTextState::default);
+    let active = hovered.unwrap_or(state.hovered);
+    let start = if active && !state.hovered {
+        now
+    } else {
+        state.start
+    };
+    let animate = theme.motion > 0.0;
+    let scrolling = active && animate && state.shift > 0.5 && state.width > 0.0;
+    let offset = if scrolling {
+        let duration = (0.8 + state.shift / 35.0).max(1.6);
+        let cycle = ((now - start) / duration).rem_euclid(2.0);
+        let phase = if cycle < 1.0 { cycle } else { 2.0 - cycle };
+        let progress = if phase <= 0.12 {
+            0.0
+        } else if phase >= 0.88 {
+            1.0
+        } else {
+            let t = (phase - 0.12) / 0.76;
+            t * t * (3.0 - 2.0 * t)
+        };
+        state.shift * progress
+    } else {
+        0.0
+    };
+    let (response, new_hovered) = if let Some(active) = hovered {
+        let probe = ui
+            .container(style.overflow_hidden().items_center())
+            .children(|ui| {
+                ui.stack().w_fill().children(|ui| {
+                    if scrolling {
+                        // Keep the container's resting width/height in flow while the full label
+                        // slides inside the clip box, so hovering never widens fit-sized badges.
+                        ui.row().w(state.width).h(state.height);
+                        ui.text(text)
+                            .text_size(size)
+                            .text_color(color)
+                            .font_weight(weight)
+                            .w(natural)
+                            .truncate()
+                            .absolute()
+                            .left(0)
+                            .top(0)
+                            .offset(-offset, 0.0);
+                    } else {
+                        ui.text(text)
+                            .text_size(size)
+                            .text_color(color)
+                            .font_weight(weight)
+                            .w_fill()
+                            .truncate();
+                    }
+                    ui.canvas(cpui::Sizing::FILL, cpui::Sizing::FILL)
+                        .pointer_events_none()
+                        .paint(|_| {})
+                })
+            });
+        (probe, active)
+    } else {
+        let (_, response) = ui
+            .container(style.overflow_hidden().items_center())
+            .children_with_response(|ui| {
+                if scrolling {
+                    // Keep the container's resting width/height in flow while the full label
+                    // slides inside the clip box, so hovering never widens fit-sized badges.
+                    ui.row().w(state.width).h(state.height);
+                    ui.text(text)
+                        .text_size(size)
+                        .text_color(color)
+                        .font_weight(weight)
+                        .w(natural)
+                        .truncate()
+                        .absolute()
+                        .left(0)
+                        .top(0)
+                        .offset(-offset, 0.0)
+                        .response()
+                } else {
+                    ui.text(text)
+                        .text_size(size)
+                        .text_color(color)
+                        .font_weight(weight)
+                        .w_fill()
+                        .truncate()
+                        .response()
+                }
+            });
+        (response, response.hovered())
+    };
+    let rect = response.rect();
+    let (width, height, shift) = if rect.w > 0.0 {
+        (rect.w, rect.h, (natural - rect.w).max(0.0))
+    } else {
+        (state.width, state.height, state.shift)
+    };
+    let changed = new_hovered != state.hovered;
+    let start = if changed { now } else { start };
+    ui.local_mut("scroll-text", ScrollTextState::default, |slot| {
+        *slot = ScrollTextState {
+            hovered: new_hovered,
+            start,
+            width,
+            height,
+            shift,
+        };
     });
+    let overflow = shift > 0.5;
+    if changed && animate && overflow {
+        ui.request_repaint();
+    } else if new_hovered && animate && overflow {
+        ui.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    (response, overflow)
+}
+
+fn full_name_tooltip(ui: &mut Ui<'_>, target: &cpui::Response, name: &str) {
+    ui.tooltip_with(target, name).children(|ui| {
+        // An explicit line width lets CPUI wrap names even without spaces.
+        let font = cpui::Font::ui(ui.theme().font_size_sm);
+        let width = ui.font_system().measure(font, name).ceil().min(300.);
+        ui.text(name).w(width);
+    });
+}
+
+/// Returns the area needing a tooltip when the surrounding row owns the pointer.
+pub fn account(
+    ui: &mut Ui<'_>,
+    index: usize,
+    name: &str,
+    max_width: f32,
+    size: f32,
+    hovered: Option<bool>,
+) -> Option<cpui::Rect> {
+    let theme = ui.theme();
+    let color = Palette::for_theme(theme).accounts[index % 3];
+    let text_style = cpui::Style::row().max_w((max_width - 9.0).max(0.0));
+    let over = hovered.unwrap_or_else(|| ui.local("account-hover", || false));
+    let badge = |ui: &mut Ui<'_>| {
+        ui.row().size(6, 6).rounded_full().bg(color);
+        let (text, overflow) = scroll_text(
+            ui,
+            name,
+            text_style,
+            size,
+            theme.muted_foreground,
+            cpui::FontWeight::NORMAL,
+            Some(over),
+        );
+        (overflow && theme.motion == 0.).then(|| text.rect())
+    };
+    let row = ui.row().max_w(max_width).items_center().gap(3);
+    if hovered.is_some() {
+        // The mail row owns the pointer. Only measure the text inside it.
+        return row.children(badge);
+    }
+    let (_, response) = row.children_with_response(badge);
+    if response.hovered() != over {
+        ui.local_mut("account-hover", || false, |slot| *slot = response.hovered());
+        ui.request_repaint();
+    }
+    full_name_tooltip(ui, &response, name);
+    None
 }

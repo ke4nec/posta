@@ -5,13 +5,6 @@ use crate::{
 use cpui::{Font, IconName, Key, Response, TextDirection, Ui, accesskit::Role};
 use std::sync::mpsc::{self, Receiver};
 
-fn full_name(ui: &mut Ui<'_>, target: &Response, label: &str) {
-    ui.tooltip_with(target, label).children(|ui| {
-        // Give CPUI a line width so even a family name without spaces wraps by grapheme.
-        ui.text(label).w(300.);
-    });
-}
-
 fn fitted_label(ui: &Ui<'_>, label: &str, width: f32) -> String {
     let fonts = ui.font_system();
     let font = Font::ui(ui.theme().font_size);
@@ -207,7 +200,7 @@ impl FontPicker {
             .aria_value(label)
             .response();
         if caption != *label {
-            full_name(ui, &trigger, label);
+            super::full_name_tooltip(ui, &trigger, label);
         }
 
         let len = self.options.len();
@@ -230,7 +223,7 @@ impl FontPicker {
                         .aria_label(label)
                         .response();
                     if text != *label {
-                        full_name(ui, &item, label);
+                        super::full_name_tooltip(ui, &item, label);
                     }
                     if item.clicked() {
                         chosen = Some(index);

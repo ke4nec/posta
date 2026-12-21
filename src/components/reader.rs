@@ -811,7 +811,7 @@ impl Reader {
                                                 .text_size(14.5)
                                                 .tooltip(&mail.name);
                                             if let Some((_, index, label)) = origin {
-                                                account(ui, index, label);
+                                                account(ui, index, label, sender_width, 11.0, None);
                                             }
                                             if actions.is_some()
                                                 && let Some(action) =

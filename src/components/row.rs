@@ -9,6 +9,7 @@ pub struct MailRow<'a> {
     pub time: &'a str,
     pub color: usize,
     pub label: &'a str,
+    pub max_account: f32,
     pub portrait: Option<usize>,
     pub attachment: bool,
     pub selected: bool,
@@ -144,12 +145,10 @@ impl MailRow<'_> {
                         .paint(|_| {})
                 },
             );
-            if !tags.is_empty() && hit.focused() {
-                ui.tooltip(&hit, &tags);
-            }
             // Moving onto the star or checkbox transfers CPUI's pointer target to the child.
             let hovered = ui.pointer().is_some_and(|(x, y)| hit.rect().contains(x, y));
             let mut action = None;
+            let mut account_tip = None;
             ui.row()
                 .fill()
                 .rounded(9)
@@ -197,7 +196,14 @@ impl MailRow<'_> {
                                     .font_semibold()
                                     .when(self.unread, |t| t.font_bold())
                                     .truncate();
-                                account(ui, self.color, self.label);
+                                account_tip = account(
+                                    ui,
+                                    self.color,
+                                    self.label,
+                                    self.max_account,
+                                    10.5,
+                                    Some(hovered),
+                                );
                                 ui.spacer();
                                 ui.text(self.time).muted().text_size(11.5);
                             });
@@ -278,6 +284,15 @@ impl MailRow<'_> {
                         }
                     });
                 });
+            let over_account = account_tip
+                .zip(ui.pointer())
+                .is_some_and(|(rect, (x, y))| rect.contains(x, y));
+            if !tags.is_empty() && hit.focused() && !over_account {
+                ui.tooltip(&hit, &tags);
+            } else if account_tip.is_some() && (over_account || !hit.hovered()) {
+                // CPUI also needs the pointer-leave frame to reset a dismissed tooltip.
+                super::full_name_tooltip(ui, &hit, self.label);
+            }
             let plain = !self.selected && !hovered;
             if *previous_plain && plain {
                 ui.row()

@@ -18,7 +18,7 @@ use crate::{
     },
     platform, zh,
 };
-use cpui::{FileDialog, IconName as I, Key, Side, Ui};
+use cpui::{Color, FileDialog, FontWeight, IconName as I, Key, Response, Side, Style, Theme, Ui};
 
 // CPUI 0.3 includes a five-pixel handle in each horizontal split.
 const DIVIDER: f32 = 5.0;
@@ -226,9 +226,14 @@ impl Posta {
                     }
                     ui.sidebar_label(crate::i18n::label!("accounts"));
                     for (i, name) in inbox.labels.iter().enumerate() {
-                        ui.sidebar_item(&mut current, Some(Folder::Account(i)), name)
-                            .icon(I::Mail)
-                            .badge(count_label(inbox.unread[i]));
+                        let response = sidebar_account(
+                            ui,
+                            &mut current,
+                            i,
+                            name,
+                            &count_label(inbox.unread[i]),
+                        );
+                        ui.tooltip(&response, name.as_str());
                         if let Some(live) = &mut self.live {
                             let profile = &mut live.accounts[i];
                             let mut edit_account = false;
@@ -874,6 +879,8 @@ impl Posta {
         let inbox = self.inbox.as_mut().unwrap();
         let selecting = self.live.as_ref().is_some_and(|l| l.actions.selecting);
         ui.column().fill().children(|ui| {
+            let list_width = ui.available_width();
+            let max_account = ((list_width - 79.0).max(0.0)) * 0.56;
             ui.row()
                 .h(51)
                 .w_fill()
@@ -901,11 +908,23 @@ impl Posta {
                         return;
                     }
                     let accounts = self.live.as_ref().map_or(&[][..], |live| &live.accounts);
-                    ui.text(inbox.title(accounts))
-                        .font_semibold()
-                        .text_size(17)
-                        .truncate();
-                    ui.spacer();
+                    let title = inbox.title(accounts);
+                    if matches!(inbox.folder, Folder::Account(_)) {
+                        let theme = ui.theme();
+                        let (title_response, _) = crate::components::scroll_text(
+                            ui,
+                            title,
+                            Style::row().w_fill(),
+                            17.0,
+                            theme.foreground,
+                            FontWeight::SEMIBOLD,
+                            None,
+                        );
+                        ui.tooltip(&title_response, title);
+                    } else {
+                        ui.text(title).font_semibold().text_size(17).truncate();
+                        ui.spacer();
+                    }
                     if let Some(live) = &mut self.live {
                         let sort = inbox.library.criteria.sort;
                         if ui
@@ -1126,6 +1145,7 @@ impl Posta {
                             .and_then(|l| l.accounts[h.account].color)
                             .unwrap_or(h.account),
                         label: &inbox.labels[h.account],
+                        max_account,
                         selecting,
                         selected: if let Some(live) = &self.live
                             && live.actions.selecting
@@ -1542,4 +1562,102 @@ impl Posta {
             None => {}
         }
     }
+}
+
+fn sidebar_account(
+    ui: &mut Ui<'_>,
+    current: &mut Option<Folder>,
+    index: usize,
+    name: &str,
+    unread: &str,
+) -> Response {
+    const FONT_SIZE: f32 = 12.5;
+    let mut theme = ui.theme();
+    theme.font_size = theme.text_size(FONT_SIZE);
+    theme.row_height = (theme.row_height - 4.0).max(theme.font_size + 6.0);
+    let selected = *current == Some(Folder::Account(index));
+    ui.stack().w_fill().children(|ui| {
+        let hovered: bool = ui.local("hovered", || false);
+        let on = ui.animate("selected", if selected { 1.0 } else { 0.0 });
+        let hover = ui.animate("hover", if hovered { 1.0 } else { 0.0 });
+        let focus: f32 = ui.local("focus-ring", || 0.0);
+        let style = Style::item(&theme, on.max(hover * 0.5)).focus_ring(&theme, focus);
+        ui.container(style).children(|ui| {
+            let color = theme.muted_foreground.mix(theme.foreground, on);
+            ui.icon(I::Mail)
+                .size(theme.font_size + 2.0)
+                .text_color(color);
+            crate::components::scroll_text(
+                ui,
+                name,
+                Style::row().w_fill(),
+                FONT_SIZE,
+                theme.foreground,
+                FontWeight::NORMAL,
+                Some(hovered),
+            );
+            if !unread.is_empty() {
+                ui.text(unread).text_sm().muted();
+            }
+        });
+        let clear = Color::hex(0).alpha(0.0);
+        let hidden = Theme {
+            foreground: clear,
+            muted: clear,
+            ring: clear,
+            control_height: theme.row_height,
+            ..theme
+        };
+        let description = if selected {
+            if unread.is_empty() {
+                crate::i18n::label!("current-page").to_owned()
+            } else {
+                crate::i18n::message("current-page-unread")
+                    .arg("count", unread)
+                    .to_string()
+            }
+        } else {
+            unread.to_owned()
+        };
+        let mut response = ui.with_theme(hidden, |ui| {
+            ui.button("")
+                .ghost()
+                .w_fill()
+                .aria_role(cpui::accesskit::Role::Link)
+                .aria_label(name)
+                .aria_description(description)
+                .response()
+        });
+        if response.clicked() && !selected {
+            *current = Some(Folder::Account(index));
+            response.mark_changed();
+        }
+        let hovered_now = response.hovered();
+        let hover_changed = ui.local_mut(
+            "hovered",
+            || false,
+            |state| {
+                let changed = *state != hovered_now;
+                *state = hovered_now;
+                changed
+            },
+        );
+        if hover_changed {
+            ui.request_repaint();
+        }
+        let ring = response.focus_ring();
+        let ring_changed = ui.local_mut(
+            "focus-ring",
+            || 0.0,
+            |state| {
+                let changed = (*state - ring).abs() > 0.001;
+                *state = ring;
+                changed
+            },
+        );
+        if ring_changed {
+            ui.request_repaint();
+        }
+        response
+    })
 }

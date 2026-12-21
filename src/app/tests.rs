@@ -3520,7 +3520,7 @@ fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
     let select_storage = |h: &mut Harness<Posta>, email: &str| {
         h.click(Role::ComboBox, zh::STORAGE_ACCOUNT);
         h.settle();
-        h.click(Role::ListBoxOption, &format!("example.org · {email}"));
+        h.click(Role::ListBoxOption, email);
         h.settle();
     };
     select_storage(&mut h, "other@example.org");
@@ -3535,10 +3535,7 @@ fn data_maintenance_waits_for_confirmation_and_preserves_the_other_mailbox() {
         h.settle();
     };
     open_cleanup(&mut h);
-    assert!(
-        h.find(Role::Label, "example.org · other@example.org")
-            .is_some()
-    );
+    assert!(h.find(Role::Label, "other@example.org").is_some());
     capture(&h, "confirm-cache");
     h.key(Key::Escape);
     h.settle();
@@ -4717,6 +4714,287 @@ fn replies_lock_to_the_owner_and_keep_body_on_confirmed_switch() {
         live.store.draft(&editor.draft.id).unwrap().content.account,
         a.id
     );
+}
+
+#[test]
+fn long_account_names_show_in_full_and_scroll_on_hover() {
+    let email = "a.very.long.account.address.for.scroll.preview@example.org";
+    let mut h = window(1280);
+    h.app.inbox.as_mut().unwrap().labels[0] = email.into();
+    h.settle();
+    let nav = h.app.nav;
+    let link = h.get(Role::Link, email);
+    assert!(link.rect().w <= nav);
+    let row_width = h
+        .all(Role::ListBoxOption)
+        .into_iter()
+        .find(|row| row.name().is_some_and(|name| name.contains(email)))
+        .expect("the account mail row should be present")
+        .rect();
+    let account_label = h
+        .all(Role::Label)
+        .into_iter()
+        .find(|label| {
+            label.name() == Some(email)
+                && label.rect().x >= row_width.x
+                && label.rect().y >= row_width.y
+                && label.rect().bottom() <= row_width.bottom()
+        })
+        .expect("the mail row account label should carry the full address")
+        .rect();
+    assert!(
+        account_label.w <= row_width.w * 0.56 + 1.0,
+        "the row account label should use at most 56% of the row: {} / {row_width:?}",
+        account_label.w
+    );
+    let expected_cap = (row_width.w - 67.0) * 0.56;
+    assert!(
+        account_label.w >= expected_cap - 24.0,
+        "long row account should not be halved by the spacer: {} vs cap {expected_cap}",
+        account_label.w
+    );
+    // Hovering the fit-sized row account scrolls without jumping its box width.
+    h.move_to((
+        account_label.x + account_label.w / 2.0,
+        account_label.y + account_label.h / 2.0,
+    ));
+    h.settle();
+    let hovered_row_account = h
+        .all(Role::Label)
+        .into_iter()
+        .find(|label| {
+            label.name() == Some(email)
+                && label.rect().x >= row_width.x
+                && label.rect().y >= row_width.y
+                && label.rect().bottom() <= row_width.bottom()
+        })
+        .expect("hovered row account label should remain present")
+        .rect();
+    assert!(
+        (hovered_row_account.y - account_label.y).abs() < 1.0,
+        "hovering should keep row account vertically aligned: {hovered_row_account:?} vs {account_label:?}"
+    );
+    // In the reader header flow, a short account badge stays compact beside the sender address,
+    // and clicking directly on an unselected row's account label selects that message.
+    let short_account = "生活";
+    h.app.inbox.as_mut().unwrap().labels[1] = short_account.into();
+    h.settle();
+    let reader_x = row_width.right();
+    let short_row_label = h
+        .all(Role::Label)
+        .into_iter()
+        .find(|label| {
+            label.name() == Some(short_account)
+                && label.rect().x >= row_width.x
+                && label.rect().right() <= reader_x
+        })
+        .expect("list should show an unselected row with the short account label")
+        .rect();
+    h.click_at((
+        short_row_label.x + short_row_label.w / 2.0,
+        short_row_label.y + short_row_label.h / 2.0,
+    ));
+    h.settle();
+    let selected_id = h.app.inbox.as_ref().unwrap().selected.unwrap();
+    assert_eq!(
+        h.app.inbox.as_ref().unwrap().headers[selected_id].account,
+        1
+    );
+    let reader_account = h
+        .all(Role::Label)
+        .into_iter()
+        .find(|label| label.name() == Some(short_account) && label.rect().x > reader_x)
+        .expect("reader header should show the short account label")
+        .rect();
+    let reader_address = h
+        .all(Role::Label)
+        .into_iter()
+        .find(|label| {
+            label.rect().x > reader_x
+                && label
+                    .name()
+                    .is_some_and(|name| name.contains('@') && name != email)
+        })
+        .expect("reader header should show the sender address")
+        .rect();
+    assert!(
+        reader_address.x - reader_account.right() < 80.0
+            && (reader_address.y - reader_account.y).abs() < 6.0,
+        "reader short account badge should stay compact beside the sender address: account={reader_account:?}, address={reader_address:?}"
+    );
+    // Click directly on the first row's account dot to verify hit pass-through back to row 0.
+    h.click_at((
+        account_label.x - 5.0,
+        account_label.y + account_label.h / 2.0,
+    ));
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().selected, Some(0));
+    let rect = link.rect();
+    h.hover(Role::Link, email);
+    h.settle();
+    let stride = h.snapshot().width as usize;
+    let before = h.snapshot().pixels.clone();
+    h.advance(std::time::Duration::from_millis(2500));
+    let after = h.snapshot().pixels.clone();
+    let mut changed = 0;
+    for y in rect.y as usize + 2..rect.bottom() as usize - 2 {
+        for x in rect.x as usize + 18..rect.right() as usize - 2 {
+            if before[y * stride + x] != after[y * stride + x] {
+                changed += 1;
+            }
+        }
+    }
+    assert!(
+        changed > 20,
+        "hovering a long account name should scroll it: {changed} changed pixels"
+    );
+    h.click(Role::Link, email);
+    h.settle();
+    assert!(matches!(
+        h.app.inbox.as_ref().unwrap().folder,
+        inbox::Folder::Account(0)
+    ));
+    assert!(
+        h.get(Role::Link, email)
+            .node
+            .description()
+            .is_some_and(|description| description.contains(crate::i18n::label!("current-page")))
+    );
+    let heading = h
+        .all(Role::Label)
+        .into_iter()
+        .find(|label| {
+            label.name() == Some(email) && label.rect().x >= nav && label.rect().y < 100.0
+        })
+        .expect("the account folder heading should carry the full address")
+        .rect();
+    let first_control = h
+        .all(Role::Button)
+        .into_iter()
+        .map(|button| button.rect())
+        .filter(|rect| rect.x >= nav && rect.y < heading.bottom() && rect.bottom() > heading.y)
+        .map(|rect| rect.x)
+        .min_by(f32::total_cmp)
+        .expect("the list heading should have controls");
+    h.move_to((first_control - 20.0, heading.y + heading.h / 2.0));
+    h.settle();
+    let before = h.snapshot().pixels.clone();
+    h.advance(std::time::Duration::from_millis(2500));
+    let after = h.snapshot().pixels.clone();
+    let mut changed = 0;
+    for y in heading.y as usize..heading.bottom() as usize {
+        for x in heading.x as usize..(first_control - 4.0) as usize {
+            if before[y * stride + x] != after[y * stride + x] {
+                changed += 1;
+            }
+        }
+    }
+    assert!(
+        changed > 20,
+        "hovering near the first list control should scroll the full-width title: {changed} changed pixels"
+    );
+}
+
+#[test]
+fn mail_row_account_badge_passes_clicks_and_context_menu_through() {
+    let long_email = "a.very.long.account.address.for.scroll.preview@example.org";
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::outbox::Store::open(dir.path()).unwrap();
+    for (id, address) in [("long", long_email), ("work", "work@example.org")] {
+        let mut account = crate::account::Account::preset(address);
+        account.id = id.into();
+        account.label.clear();
+        account.paused = true;
+        account.primary = id == "long";
+        account.save(&db, None).unwrap();
+    }
+    db.0.execute_batch(
+        "INSERT INTO folders VALUES('long','INBOX',1),('work','INBOX',1);
+         INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+         VALUES (1,'long','INBOX',1,1,200,'林','lin@example.org','第一封','',1,0,0),
+                (2,'work','INBOX',1,1,100,'陈','chen@example.org','第二封','',1,0,0);",
+    )
+    .unwrap();
+    db.0.execute(
+        "UPDATE messages SET body=?1",
+        [include_bytes!("../../assets/mail/ride.eml").as_slice()],
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+    let nav = h.app.nav;
+    let list_label = |h: &Harness<Posta>, name: &str| {
+        h.all(Role::Label)
+            .into_iter()
+            .find(|label| {
+                label.name() == Some(name) && label.rect().x >= nav && label.rect().x < nav + 420.0
+            })
+            .expect("mail row account label should be visible")
+            .rect()
+    };
+    let work_badge = list_label(&h, "work@example.org");
+    h.click_at((
+        work_badge.x + work_badge.w / 2.0,
+        work_badge.y + work_badge.h / 2.0,
+    ));
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    // Hover and scroll row 0's long account label, then left-click and right-click directly on it.
+    let long_badge = list_label(&h, long_email);
+    let target = (
+        long_badge.x + long_badge.w / 2.0,
+        long_badge.y + long_badge.h / 2.0,
+    );
+    h.move_to(target);
+    h.settle();
+    h.advance(std::time::Duration::from_millis(600));
+    h.click_at(target);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+    h.secondary_click_at(target);
+    h.settle();
+    h.get(Role::MenuItem, zh::ADD_STAR);
+    h.key(Key::Escape);
+    h.settle();
+
+    let (light, dark) = Palette::themes(crate::platform::VisualPreferences {
+        reduce_motion: true,
+        contrast: None,
+    });
+    h.ctx.set_themes(light, dark);
+    h.click_at((work_badge.x + 2., work_badge.y + 2.));
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    h.move_to(target);
+    h.advance(std::time::Duration::from_secs(1));
+    h.settle();
+    let tooltip = h.only(Role::Tooltip).rect();
+    assert!(h.all(Role::Label).iter().any(|label| {
+        label.name() == Some(long_email)
+            && label.rect().x >= tooltip.x
+            && label.rect().y >= tooltip.y
+            && label.rect().bottom() <= tooltip.bottom()
+            && label.rect().right() <= tooltip.right()
+    }));
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.all(Role::Tooltip).is_empty());
+    h.move_to((work_badge.x, work_badge.y));
+    h.settle();
+    h.move_to(target);
+    h.advance(std::time::Duration::from_secs(1));
+    h.settle();
+    h.only(Role::Tooltip);
+    h.click_at(target);
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+    h.secondary_click_at(target);
+    h.settle();
+    h.get(Role::MenuItem, zh::ADD_STAR);
 }
 
 #[test]

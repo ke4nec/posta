@@ -248,6 +248,9 @@ impl Selection<'_> {
                                         ui,
                                         profile.color.unwrap_or(index),
                                         profile.short_name(self.profiles),
+                                        132.0,
+                                        10.5,
+                                        None,
                                     );
                                 }
                             });

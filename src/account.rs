@@ -547,10 +547,18 @@ impl MailPreset {
 }
 
 impl Account {
+    fn label_is_email(&self) -> bool {
+        let domain = self.email.rsplit_once('@').map_or("", |(_, domain)| domain);
+        self.label.trim().is_empty()
+            || self.label.eq_ignore_ascii_case(&self.email)
+            || self.label.eq_ignore_ascii_case(domain)
+    }
+
     pub fn short_name(&self, accounts: &[Self]) -> &str {
-        if accounts
-            .iter()
-            .any(|other| other.id != self.id && other.label == self.label)
+        if self.label_is_email()
+            || accounts
+                .iter()
+                .any(|other| other.id != self.id && other.label == self.label)
         {
             &self.email
         } else {
@@ -559,7 +567,7 @@ impl Account {
     }
 
     pub fn sender_label(&self) -> String {
-        if self.label.is_empty() || self.label == self.email {
+        if self.label_is_email() {
             self.email.clone()
         } else {
             format!("{} · {}", self.label, self.email)
@@ -757,6 +765,17 @@ mod tests {
     use std::io::{BufRead, Write};
     use std::net::TcpListener;
     use std::time::Duration;
+
+    #[test]
+    fn preset_domain_label_shows_full_address() {
+        let accounts = [Account::preset("reader@example.org")];
+        assert_eq!(accounts[0].short_name(&accounts), "reader@example.org");
+        assert_eq!(accounts[0].sender_label(), "reader@example.org");
+        let mut named = Account::preset("reader@example.org");
+        named.label = "Work".into();
+        let accounts = [named];
+        assert_eq!(accounts[0].short_name(&accounts), "Work");
+    }
 
     #[test]
     fn connections_share_two_slots_per_account_until_the_last_socket_owner_drops() {

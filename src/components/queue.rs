@@ -339,6 +339,9 @@ impl Queue {
                                 ui,
                                 account.color.unwrap_or(index),
                                 account.short_name(accounts),
+                                132.0,
+                                10.5,
+                                None,
                             );
                         }
                         if folder == Folder::Drafts {
