@@ -26,7 +26,8 @@ pub struct MailRow<'a> {
 }
 
 fn result_line(ui: &mut Ui<'_>, text: &str, query: &str, subject: bool, bold: bool) {
-    let size = if subject { 13.5 } else { 12.5 };
+    let size = if subject { 13.0 } else { 12.0 };
+    let line_height = if subject { 18.0 } else { 17.0 };
     let find = |text: &str| {
         if query.is_empty() {
             return None;
@@ -64,13 +65,13 @@ fn result_line(ui: &mut Ui<'_>, text: &str, query: &str, subject: bool, bold: bo
             append(remaining, false);
         })
         .w_fill()
-        .line_height(18)
+        .line_height(line_height)
         .text_size(size)
         .truncate();
     } else {
         ui.text(text)
             .w_fill()
-            .line_height(18)
+            .line_height(line_height)
             .text_size(size)
             .when(bold, |t| t.font_bold())
             .when(!subject, |t| t.muted())
@@ -122,8 +123,8 @@ impl MailRow<'_> {
         };
         let stack = ui
             .stack()
-            .fill()
-            .mx(8)
+            .w_fill()
+            .mx(6)
             .my(1)
             .rounded(9)
             .bg(background)
@@ -150,7 +151,12 @@ impl MailRow<'_> {
             let mut action = None;
             let mut account_tip = None;
             ui.row()
-                .fill()
+                .w_fill()
+                .py(if !self.compact && self.preview.is_empty() {
+                    9
+                } else {
+                    8
+                })
                 .rounded(9)
                 .px(10)
                 .gap(8)
@@ -163,7 +169,7 @@ impl MailRow<'_> {
                         if self.unread {
                             ui.row()
                                 .size(7, 7)
-                                .mt(if self.compact { 22 } else { 25 })
+                                .mt(12)
                                 .offset(-4, 0)
                                 .bg(palette.indicator)
                                 .rounded_full();
@@ -171,7 +177,7 @@ impl MailRow<'_> {
                     });
                     if self.selecting {
                         let mut checked = self.selected;
-                        ui.column().pt(19).children(|ui| {
+                        ui.column().pt(6).children(|ui| {
                             if ui
                                 .checkbox(&mut checked, "")
                                 .aria_label(crate::zh::select_message(self.label, self.subject))
@@ -182,17 +188,18 @@ impl MailRow<'_> {
                         });
                     } else {
                         ui.column()
-                            .pt(12)
-                            .children(|ui| art.portrait(ui, self.portrait, self.name, 32));
+                            .pt(1)
+                            .children(|ui| art.portrait(ui, self.portrait, self.name, 30));
                     }
-                    ui.column().w_fill().pt(9).gap(2).children(|ui| {
+                    ui.column().w_fill().gap(1).children(|ui| {
                         ui.row()
                             .w_fill()
-                            .h(20)
+                            .h(19)
                             .items_center()
-                            .gap(6)
+                            .gap(5)
                             .children(|ui| {
                                 ui.text(self.name)
+                                    .text_size(13.5)
                                     .font_semibold()
                                     .when(self.unread, |t| t.font_bold())
                                     .truncate();
@@ -205,13 +212,13 @@ impl MailRow<'_> {
                                     Some(hovered),
                                 );
                                 ui.spacer();
-                                ui.text(self.time).muted().text_size(11.5);
+                                ui.text(self.time).muted().text_size(11);
                             });
                         ui.row()
                             .w_fill()
-                            .h(20)
+                            .h(18)
                             .items_center()
-                            .gap(6)
+                            .gap(5)
                             .children(|ui| {
                                 result_line(ui, self.subject, self.highlight, true, self.unread);
                                 if let Some(tag) = self.tags.first() {
@@ -279,7 +286,7 @@ impl MailRow<'_> {
                                         });
                                 }
                             });
-                        if !self.compact {
+                        if !self.compact && !self.preview.is_empty() {
                             result_line(ui, self.preview, self.highlight, false, false);
                         }
                     });
@@ -313,4 +320,66 @@ impl MailRow<'_> {
 pub enum RowAction {
     Star,
     Select,
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpui::{App, Ui};
+    use cpui_test::{Harness, Role};
+
+    struct RowFixture {
+        preview: &'static str,
+        compact: bool,
+    }
+
+    impl App for RowFixture {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let art = Artwork::default();
+            let mut previous_plain = false;
+            MailRow {
+                name: "Sender",
+                subject: "Subject",
+                highlight: "",
+                preview: self.preview,
+                time: "10:42",
+                color: 0,
+                label: "work@example.org",
+                max_account: 160.0,
+                portrait: None,
+                attachment: false,
+                selected: false,
+                request_focus: None,
+                selecting: false,
+                unread: false,
+                starred: false,
+                star_writable: true,
+                priority: 0,
+                reminder: None,
+                pending: false,
+                tags: Vec::new(),
+                compact: self.compact,
+            }
+            .show(ui, &art, &mut previous_plain);
+        }
+    }
+
+    fn row_height(preview: &'static str, compact: bool) -> f32 {
+        let mut h = Harness::new(RowFixture { preview, compact });
+        h.settle();
+        h.get(Role::ListBoxOption, "Sender work@example.org Subject")
+            .rect()
+            .h
+    }
+
+    #[test]
+    fn empty_preview_folds_the_row_and_compact_hides_previews() {
+        let with_preview = row_height("Preview text", false);
+        let without_preview = row_height("", false);
+        assert!(
+            with_preview - without_preview >= 16.0,
+            "preview line should occupy its own line: {with_preview} vs {without_preview}"
+        );
+        assert!(without_preview > row_height("", true));
+        assert_eq!(row_height("", true), row_height("Preview text", true));
+    }
 }

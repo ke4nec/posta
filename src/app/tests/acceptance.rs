@@ -115,11 +115,17 @@ fn offline_first_frame_and_queries() {
             .as_ref()
             .is_some_and(|live| !live.reading_body() && live.body.is_some())
     });
+    let mut rows: Vec<_> = h
+        .all(Role::ListBoxOption)
+        .into_iter()
+        .map(|row| row.center())
+        .collect();
+    rows.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut opens = Vec::new();
     for i in 0..30 {
         let key = if i % 2 == 0 { 2 } else { 1 };
         let start = Instant::now();
-        h.click_at((348., if key == 2 { 255. } else { 175. }));
+        h.click_at(rows[if key == 2 { 1 } else { 0 }]);
         wait_until(&mut h, |app| {
             app.live
                 .as_ref()

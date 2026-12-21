@@ -882,10 +882,10 @@ impl Posta {
             let list_width = ui.available_width();
             let max_account = ((list_width - 79.0).max(0.0)) * 0.56;
             ui.row()
-                .h(51)
+                .h(46)
                 .w_fill()
-                .pl(18)
-                .pr(14)
+                .pl(16)
+                .pr(12)
                 .items_center()
                 .children(|ui| {
                     if let Some(live) = &mut self.live
@@ -983,8 +983,8 @@ impl Posta {
                 });
             ui.row()
                 .w_fill()
-                .px(16)
-                .pb(9)
+                .px(14)
+                .pb(6)
                 .gap(5)
                 .items_center()
                 .children(|ui| {
@@ -1076,7 +1076,7 @@ impl Posta {
             let mut move_to = None;
             let list = ui
                 .list(inbox.visible.len())
-                .row_height(if self.settings.compact { 66 } else { 86 })
+                .estimated_row_height(if self.settings.compact { 54 } else { 72 })
                 .fill()
                 .row_key(|row| inbox.row_key(row).unwrap_or(inbox.visible[row] as i64))
                 .show(|ui, row| {
