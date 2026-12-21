@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-Posta targets Windows x64 with Rust and CPUI. `src/app/` owns the desktop application, `src/components/` the reusable UI, `src/mail/` message parsing and `src/platform.rs` Windows integration. Localized strings live in `src/zh.rs`. Bundled resources and prototype EMLs live in `assets/`, and local dependency patches declared via `[patch.crates-io]` live in `vendor/`. Keep unit tests beside the code and integration tests in `tests/`.
+Posta targets Windows x64 with Rust and CPUI. `src/app/` owns the desktop application, `src/components/` the reusable UI, `src/mail/` message parsing and `src/platform.rs` Windows integration. Localized strings live in `src/zh.rs` and `locales/`. Bundled resources and prototype EMLs live in `assets/`, and local dependency patches declared via `[patch.crates-io]` live in `vendor/`. Keep unit tests beside the code and integration tests in `tests/`. Write local review reports to `docs/reviews/` (ignored by Git).
 
 ## Development Commands
 
@@ -40,4 +40,4 @@ Keep each pull request focused on one change. Describe the behavior affected, li
 
 ## Agent Workflow
 
-Communicate in Chinese by default. Preserve existing edits. Commit only on explicit request and obtain separate confirmation before pushing.
+Communicate in Chinese by default. Preserve existing edits. Write review reports only under `docs/reviews/` (ignored by `.gitignore`); never track, stage, or commit review reports in Git. Commit only on explicit request and obtain separate confirmation before pushing.
