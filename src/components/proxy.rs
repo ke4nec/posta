@@ -70,7 +70,7 @@ impl ProxyEditor {
             .aria_label(crate::i18n::label!("connection-mode"));
         });
         if let Mode::Manual(_) = self.mode {
-            ui.row().w_fill().gap(12).children(|ui| {
+            ui.row().w_fill().gap(10).children(|ui| {
                 ui.column().w_fill().gap(4).children(|ui| {
                     ui.text(crate::i18n::label!("proxy-server"))
                         .text_sm()

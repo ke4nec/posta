@@ -44,7 +44,7 @@ impl DiagnosticExport {
         ui.dialog(DIALOG)
             .title(crate::i18n::label!("diagnostic-title"))
             .children(|ui| {
-                ui.column().w_fill().gap(12).children(|ui| {
+                ui.column().w_fill().gap(10).children(|ui| {
                     ui.row().w_fill().gap(10).items_center().children(|ui| {
                         ui.icon(IconName::Shield);
                         ui.column().w_fill().gap(3).children(|ui| {

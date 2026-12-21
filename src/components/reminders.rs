@@ -165,7 +165,7 @@ impl ReminderEditor {
         let mut hour = false;
         let mut edited = false;
         ui.dialog(PANEL).title(title).children(|ui| {
-            ui.column().w_fill().gap(12).children(|ui| {
+            ui.column().w_fill().gap(10).children(|ui| {
                 ui.row().w_fill().gap(10).items_center().children(|ui| {
                     let accent = Palette::for_theme(ui.theme()).accent;
                     ui.icon(IconName::Bell).size(20).text_color(accent);
@@ -197,7 +197,7 @@ impl ReminderEditor {
                         edited = true;
                     }
                 });
-                ui.row().w_fill().gap(12).children(|ui| {
+                ui.row().w_fill().gap(10).children(|ui| {
                     ui.column().w_fill().children(|ui| {
                         ui.field(crate::i18n::label!("reminder-date"))
                             .children(|ui| {
@@ -412,7 +412,7 @@ impl Center {
                 .size(438)
                 .title(crate::i18n::label!("reminders"))
                 .children(|ui| {
-                    ui.scroll().fill().gap(8).children(|ui| {
+                    ui.scroll().fill().gap(6).children(|ui| {
                         if accounts.len() > 1 {
                             if ui
                                 .button(crate::i18n::label!("all-accounts"))

@@ -76,9 +76,9 @@ pub(super) fn group(ui: &mut Ui<'_>, content: impl FnOnce(&mut Ui<'_>)) {
     let theme = ui.theme();
     ui.column()
         .w_fill()
-        .gap(12)
-        .px(18)
-        .py(16)
+        .gap(10)
+        .px(16)
+        .py(12)
         .rounded(11)
         .border(1, theme.border)
         .bg(theme.surface)
@@ -763,13 +763,13 @@ impl Preferences {
         let palette = super::Palette::for_theme(theme);
         theme.secondary = palette.nav;
         theme.background = palette.side;
-        theme.row_height = 34.;
+        theme.font_size = theme.text_size(13.0);
         ui.with_theme(theme, |ui| {
             if narrow {
                 return ui
                     .row()
                     .w_fill()
-                    .h(44)
+                    .h(45)
                     .px(6)
                     .items_center()
                     .gap(6)
@@ -780,7 +780,7 @@ impl Preferences {
                             .icon(I::ArrowLeft)
                             .ghost()
                             .clicked();
-                        ui.scroll().flex_row().h(36).w_fill().gap(3).children(|ui| {
+                        ui.scroll().flex_row().h(33).w_fill().gap(3).children(|ui| {
                             for page in Page::ALL {
                                 let button = ui.button(page.label());
                                 let button = if page == self.page {
@@ -801,16 +801,16 @@ impl Preferences {
                 .w(side)
                 .h_fill()
                 .bg(palette.side)
-                .px(12)
-                .py(16)
-                .gap(4)
+                .px(10)
+                .py(12)
+                .gap(3)
                 .children(|ui| {
                     let back = ui
                         .button(crate::i18n::label!("return-mail"))
                         .icon(I::ArrowLeft)
                         .ghost()
                         .clicked();
-                    ui.row().px(10).py(12).children(|ui| {
+                    ui.row().px(10).py(8).children(|ui| {
                         ui.text(crate::i18n::label!("settings"))
                             .text_size(18.)
                             .font_semibold();
@@ -864,15 +864,15 @@ impl Preferences {
             let padding = if narrow {
                 14.
             } else {
-                (width * 0.045).clamp(20., 64.)
+                (width * 0.042).clamp(20., 56.)
             };
             ui.scroll().fill().items_center().children(|ui| {
                 ui.column()
                     .max_w(920)
                     .w_fill()
                     .px(padding)
-                    .py(if narrow { 18 } else { 26 })
-                    .gap(14)
+                    .py(if narrow { 18 } else { 20 })
+                    .gap(10)
                     .children(|ui| {
                         ui.row().w_fill().items_center().children(|ui| {
                             let title = if self.space.details {

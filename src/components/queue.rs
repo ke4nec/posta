@@ -214,9 +214,9 @@ impl Queue {
         let count = visible.clone().count();
         ui.row()
             .w_fill()
-            .h(54)
-            .px(18)
-            .gap(12)
+            .h(48)
+            .px(16)
+            .gap(10)
             .items_center()
             .children(|ui| {
                 ui.text(folder.label()).font_semibold().text_size(18);
@@ -244,7 +244,7 @@ impl Queue {
                 }
             });
         let now = outbox::millis();
-        ui.scroll().fill().px(18).gap(10).children(|ui| {
+        ui.scroll().fill().px(16).gap(8).children(|ui| {
             if count == 0 {
                 ui.text(match folder {
                     Folder::Outbox => crate::i18n::label!("no-pending-sends"),
@@ -320,11 +320,11 @@ impl Queue {
         ui.key(id, |ui| {
             ui.column()
                 .w_fill()
-                .p(14)
+                .p(12)
                 .rounded(10)
                 .bg(theme.surface)
                 .bordered()
-                .gap(8)
+                .gap(6)
                 .children(|ui| {
                     ui.row().w_fill().gap(8).items_center().children(|ui| {
                         if folder == Folder::Outbox {

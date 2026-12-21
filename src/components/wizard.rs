@@ -1111,7 +1111,7 @@ impl Wizard {
                     quick.title_bar(ui, settings);
                     window_controls(ui);
                 });
-            ui.column().fill().pb(28).center().children(|ui| {
+            ui.column().fill().pb(20).center().children(|ui| {
                 ui.column()
                     .w((w - if narrow { 24. } else { 40. }).min(600.))
                     .h((h - 80.).min(height))
@@ -1122,8 +1122,8 @@ impl Wizard {
                     .children(|ui| {
                         ui.row()
                             .w_fill()
-                            .px(26)
-                            .pt(18)
+                            .px(22)
+                            .pt(14)
                             .items_center()
                             .gap(9)
                             .children(|ui| {
@@ -1157,10 +1157,10 @@ impl Wizard {
                         ui.key(self.stage as u8, |ui| {
                             ui.scroll()
                                 .fill()
-                                .px(if narrow { 16 } else { 26 })
-                                .pt(16)
-                                .pb(14)
-                                .gap(10)
+                                .px(if narrow { 16 } else { 22 })
+                                .pt(if narrow { 16 } else { 14 })
+                                .pb(if narrow { 16 } else { 12 })
+                                .gap(8)
                                 .children(|ui| match self.stage {
                                     Stage::Welcome => self.welcome(ui),
                                     Stage::Setup => self.setup(ui),
@@ -1175,9 +1175,9 @@ impl Wizard {
                         rule(ui);
                         ui.row()
                             .w_fill()
-                            .px(if narrow { 10 } else { 18 })
-                            .h(if narrow { 52 } else { 58 })
-                            .gap(if narrow { 5 } else { 8 })
+                            .px(if narrow { 10 } else { 16 })
+                            .h(if narrow { 52 } else { 50 })
+                            .gap(if narrow { 5 } else { 6 })
                             .items_center()
                             .children(|ui| match self.stage {
                                 Stage::Welcome => {

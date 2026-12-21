@@ -47,7 +47,7 @@ impl LocalMail {
             crate::i18n::label!("confirm-remove")
         };
         ui.dialog(DIALOG).title(title).children(|ui| {
-            ui.column().w_fill().gap(12).children(|ui| {
+            ui.column().w_fill().gap(10).children(|ui| {
                 ui.text(account.sender_label()).font_semibold().w_fill();
                 action = if self.exporting {
                     self.export(ui)

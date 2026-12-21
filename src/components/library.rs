@@ -585,7 +585,7 @@ impl Library {
                 crate::i18n::label!("advanced-search")
             })
             .children(|ui| {
-                ui.scroll().fill().gap(8).children(|ui| {
+                ui.scroll().fill().gap(6).children(|ui| {
                     if self.create_search {
                         ui.text_input(name)
                             .placeholder(crate::i18n::label!("smart-folder-name"))
@@ -836,7 +836,7 @@ impl Library {
             .size(414)
             .title(crate::i18n::label!("tags-and-groups"))
             .children(|ui| {
-                ui.scroll().fill().gap(8).children(|ui| {
+                ui.scroll().fill().gap(6).children(|ui| {
                     ui.text(
                         crate::i18n::message("library-selected")
                             .arg("count", keys.len())
@@ -1138,7 +1138,7 @@ impl Library {
             .size(460)
             .title(crate::i18n::label!("contact-files"))
             .children(|ui| {
-                ui.column().w_fill().gap(8).children(|ui| {
+                ui.column().w_fill().gap(6).children(|ui| {
                     ui.text(&self.criteria.contact)
                         .w_fill()
                         .truncate()
@@ -1179,7 +1179,7 @@ impl Library {
                     }
                 }
                 super::rule(ui);
-                ui.scroll().fill().gap(8).children(|ui| {
+                ui.scroll().fill().gap(6).children(|ui| {
                     let filters = &self.file_filters;
                     if filters.period == Period::Custom
                         && !crate::catalog::valid_dates(&filters.from, &filters.through)

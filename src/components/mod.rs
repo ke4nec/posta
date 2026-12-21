@@ -163,8 +163,8 @@ impl Palette {
             radius_lg: 13.0,
             control_height: 32.0,
             control_height_sm: 26.0,
-            control_height_lg: 38.0,
-            row_height: 32.0,
+            control_height_lg: 34.0,
+            row_height: 30.0,
             spacing: 8.0,
             motion: 0.14,
             ..base
@@ -319,10 +319,10 @@ impl Banner {
             ui.row()
                 .w_fill()
                 .rounded(8)
-                .px(13)
-                .py(11)
-                .my(8)
-                .gap(10)
+                .px(11)
+                .py(9)
+                .my(7)
+                .gap(8)
                 .items_center()
                 .bg(if contrast { theme.surface } else { background })
                 .when(contrast, |row| row.border(1, theme.foreground))

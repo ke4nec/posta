@@ -230,8 +230,8 @@ impl Selection<'_> {
         ui.column()
             .fill()
             .px(padding)
-            .pt(if narrow { 18 } else { 24 })
-            .gap(8)
+            .pt(if narrow { 18 } else { 20 })
+            .gap(7)
             .children(|ui| {
                 ui.row().w_fill().items_center().gap(5).children(|ui| {
                     if narrow
@@ -256,7 +256,7 @@ impl Selection<'_> {
                         tool = Some(Tool::Cancel);
                     }
                 });
-                ui.row().pt(12).children(|ui| {
+                ui.row().pt(10).children(|ui| {
                     ui.text(crate::i18n::label!("organize-mail"))
                         .text_size(13)
                         .font_semibold()

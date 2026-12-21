@@ -258,7 +258,7 @@ impl FontPicker {
         let mut reset_clicked = false;
         let mut select_response = None;
 
-        ui.column().w_fill().gap(8).children(|ui| {
+        ui.column().w_fill().gap(6).children(|ui| {
             ui.text(crate::i18n::label!("settings-font"))
                 .text_sm()
                 .muted();
@@ -336,8 +336,8 @@ impl FontPicker {
             ui.column()
                 .w_fill()
                 .gap(6)
-                .px(13)
-                .py(11)
+                .px(12)
+                .py(9)
                 .rounded(9)
                 .border(1, theme.border)
                 .bg(card_bg)

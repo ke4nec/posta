@@ -54,7 +54,7 @@ impl CacheDialog {
         ui.dialog(dialog)
             .title(crate::i18n::label!("clean-title"))
             .children(|ui| {
-                ui.column().w_fill().gap(12).children(|ui| {
+                ui.column().w_fill().gap(10).children(|ui| {
                     ui.text(account).w_fill().font_semibold();
                     match &self.sizes {
                         None => {
