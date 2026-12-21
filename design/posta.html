@@ -162,6 +162,11 @@ body.focus #studio,body.focus #notes { display:none }
 .sampleRow :is(.primary,.outline,.red) { border-radius:var(--round) }
 .sampleRow .composeBtn { margin:0; font-size:14px; display:inline-flex; align-items:center; gap:7px; padding:6px 14px }
 .sampleRow .account { font-size:13px }
+.stateSamples { display:grid; gap:8px; margin:14px 0 }
+.stateSample { display:grid; grid-template-columns:90px minmax(0,1fr); align-items:center; gap:12px }
+.stateSample>small { text-align:right }
+.stateSample>.rows { padding:0; border:1px solid var(--hairline); border-radius:11px; overflow:hidden }
+.stateSample .mail { margin:0 }
 .sampleFocus { box-shadow:inset 0 0 0 2px var(--accent); padding:6px 12px; border-radius:9px }
 .guide .subhead { margin-top:22px; padding-top:18px; border-top:1px solid var(--line) }
 .guide .keyList { display:flex; flex-wrap:wrap; gap:10px 18px; margin-top:18px; font-size:13px }
@@ -185,6 +190,8 @@ body.focus #studio,body.focus #notes { display:none }
   .columnsDemo>div { font-size:12px; padding-inline:3px }
   .columnsDemo { grid-template-columns:1fr 1.4fr 2fr }
   .guide dl:where(:not(.headerFields)) { gap:8px 12px }
+  .stateSample { grid-template-columns:minmax(0,1fr); gap:4px }
+  .stateSample>small { text-align:left }
 }
 @media(forced-colors:active) {
   #appearance [aria-pressed=true],.mail.chosen,.active,.sampleFocus { outline:2px solid Highlight; outline-offset:-2px }
@@ -283,13 +290,14 @@ button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-o
 .rows { padding:0 6px 10px }
 .mail { position:relative; padding:8px 10px 8px 16px; gap:8px; align-items:flex-start; border-radius:9px; cursor:pointer; margin:1px 0; outline-offset:-2px; transition:background-color var(--ease) }
 .mail:not(.chosen):hover { background:var(--hover) }
+.mail.unread:not(.chosen) { background:color-mix(in srgb,var(--accent) 5%,var(--surface)) }
+.mail.unread:not(.chosen):hover { background:color-mix(in srgb,var(--accent) 9%,var(--surface)) }
 .mail:not(.chosen)+.mail:not(.chosen):before { content:""; position:absolute; top:-1px; height:1px; background:var(--hairline); left:60px; right:12px }
 .mail:hover+.mail:before,.mail.chosen+.mail:before { opacity:0 }
 .mail.chosen { background:var(--tint) }
 .mail .unreadMark { position:absolute; left:4px; top:20px }
 .mail.no-preview { padding-block:9px }
 .mail.no-preview .line3 { display:none }
-.compact .mail .unreadMark { top:20px }
 .mail:focus-visible { outline:2px solid var(--accent) }
 .avatar { flex:none; height:32px; width:32px; border-radius:50%; overflow:hidden; display:inline-grid; place-items:center; font-size:13.5px; background:var(--avatar,#ededf0); color:var(--tone,#444447); font-weight:600 }
 .avatar svg { width:100%; height:100% }
@@ -297,18 +305,22 @@ button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-o
 .line1,.line2,.line3 { display:flex; align-items:center; gap:5px; min-width:0 }
 .line1 { min-height:19px; line-height:19px }
 .line1 time { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; margin-left:auto }
-.sender { font-size:13.5px; font-weight:600; letter-spacing:-.1px }
+.sender { font-size:13.5px; font-weight:400; letter-spacing:-.1px; color:color-mix(in srgb,var(--ink) 76%,var(--muted)) }
 .account { font-size:10.5px; display:inline-flex; gap:3px; align-items:center; white-space:nowrap; color:var(--muted); min-width:0; flex:0 1 auto }
 .line1 .account { max-width:56% }
 .account .dot { width:5.5px; height:5.5px }
-.line2 { margin-top:1px; font-size:13px; line-height:18px; color:color-mix(in srgb,var(--ink) 92%,var(--muted)) }
+.line2 { margin-top:1px; font-size:13px; line-height:18px; color:color-mix(in srgb,var(--muted) 72%,var(--ink)) }
 .line2 .ic,.line1 .ic { width:16px; height:16px; min-height:0 }
 .mail .line2 .ic:not(.starred) { opacity:0 }
 .mail.chosen .line2 .ic:not(.starred) { opacity:.42 }
 .mail:hover .line2 .ic:not(.starred),.mail:focus-within .line2 .ic:not(.starred),.mail .line2 .ic:not(.starred):hover { opacity:1 }
 .line3 { font-size:12px; margin-top:1px; color:color-mix(in srgb,var(--muted) 90%,transparent); line-height:17px }
-.unread .sender,.unread .subject { font-weight:700; color:var(--ink) }
-.unreadMark { background:var(--indicator); width:7px; height:7px; border-radius:50%; flex:none }
+.unread .sender { font-weight:700; color:var(--accent) }
+.unread .subject { font-weight:700; color:var(--ink) }
+.unread .line1 time { color:var(--accent); font-weight:600 }
+.unreadMark { background:var(--indicator); width:8px; height:8px; border-radius:50%; flex:none }
+.dark .mail.unread:not(.chosen) { background:color-mix(in srgb,var(--accent) 8%,var(--surface)) }
+.dark .mail.unread:not(.chosen):hover { background:color-mix(in srgb,var(--accent) 13%,var(--surface)) }
 .starred svg { color:var(--star); fill:currentColor }
 .tag { font-size:10.5px; line-height:16px; padding:0 4px; background:color-mix(in srgb,var(--color) 11%,var(--surface)); color:color-mix(in srgb,var(--color) 52%,var(--ink)); border-radius:4px; white-space:nowrap }
 .rows>.link { min-height:28px; padding-block:4px; font-size:12.5px }
@@ -664,7 +676,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
     </section>
     <section class="wide palette">
       <h3>明亮与黑暗配色</h3>
-      <p>大面积使用中性灰和纯白，正文以明暗对比区分层级。侧栏用灰底标出当前文件夹，邮件列表用浅蓝或深蓝底标出选中行。蓝点表示未读，橙色星标用于跟进。</p>
+      <p>大面积使用中性灰和纯白，正文以明暗对比区分层级。侧栏用灰底标出当前文件夹，邮件列表用低强度蓝底标出未读、用更明确的浅蓝或深蓝底标出选中行。蓝点、粗体和蓝色时间共同表示未读，橙色星标用于跟进。</p>
       <div class="palettePair">
         <div class="scheme scheme-light"><h4>明亮<small>纯白与银灰</small></h4><div class="swatches"></div></div>
         <div class="scheme scheme-dark"><h4>黑暗<small>炭黑与深灰</small></h4><div class="swatches"></div></div>
@@ -675,7 +687,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <div class="specLine"><strong style="font-size:22px">周六的骑行路线</strong><code>邮件标题 · 22 px / 600</code></div>
       <div class="specLine"><strong style="font-size:17px">全部收件箱</strong><code>列表标题 · 17 px / 600</code></div>
       <div class="specLine"><span style="font-size:16px">早上 8:30 在东门集合。</span><code>正文 · 16 px / 400</code></div>
-      <div class="specLine"><strong>本周项目进展与下周计划</strong><code>列表 · 13.5 px / 未读加粗</code></div>
+      <div class="specLine"><span style="font-weight:700">本周项目进展与下周计划</span><code>列表 · 已读 400 / 未读 700</code></div>
       <div class="specLine"><span class="sub">12月16日 10:42</span><code>时间 · 11 px / 400</code></div>
       <p>默认检测系统已安装的推荐字体：Inter（西文）、Noto Sans SC（中文）与 JetBrains Mono（等宽源码），Emoji 跟随系统；未安装的推荐字体回退到平台原生字体，应用本身不附带字体文件。可在“设置 → 常规与外观 → 外观 → 字体”切换为系统原生字体或其他已安装字体，所选字体应用于界面与邮件正文并在下次启动生效。正文行高 1.68 倍，行宽约 36–38 个汉字，与信头、附件共享 620 px 居中轴线，支持 80%–160% 缩放。</p>
       <p>舒适密度显示发件人、主题与摘要。紧凑密度隐藏摘要，保留账户、附件和处理状态。</p>
@@ -701,7 +713,9 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <p>同一账户在导航、列表、阅读区和发件人选择器中沿用同一种识别色。账户默认显示完整名称，超出可用宽度时省略截断，悬停可滚动查看完整名称；色点与名称一起显示，回复时可核对完整发件地址。</p>
       <p>同步状态分两级：顶栏只显示全局摘要和立即同步按钮，摘要可点击查看各账户同步状态；单账户且侧栏可见时不重复显示“已同步”；多账户正常时显示“全部已同步”，异常、同步中或暂停时分别汇总账户数量或状态。侧栏账户行正常时只显示识别色点和“上次同步”时间，同步中、暂停或错误时才显示状态文案，并在下方保留上次成功时间；暂停与编辑账户操作位于账户行右侧。</p>
       <div class="sampleRow" id="mailSamples"></div>
-      <p>未读邮件在头像左侧显示 7 px 蓝点，发件人和主题加粗。发件人用 13.5 px，主题用 13 px，摘要用 12 px。星标、优先级和提醒分别用星形、箭头和铃铛表示；未加星项在悬停、选中或聚焦时显现。</p>
+      <div class="stateSamples" id="mailStateSamples" inert aria-label="已读与未读状态对照"></div>
+      <p>已读与未读采用多重同时可见的差异，而不只依赖颜色：已读发件人恢复 400 常规字重，主题使用次级文字色；未读发件人与主题为 700 粗体，发件人和时间使用主色，头像左侧显示 8 px 蓝点，并增加低强度蓝色行底。选中行使用更深的选中底色，未读蓝点仍保留，因此“未读”和“当前选中”可以独立识别。该方案结合 Gmail 的字重分层与 Outlook 的左侧未读标识。</p>
+      <p>发件人用 13.5 px，主题用 13 px，摘要用 12 px。星标、优先级和提醒分别用星形、箭头和铃铛表示；未加星项在悬停、选中或聚焦时显现。</p>
       <h3 class="subhead">键盘操作</h3>
       <div class="keyList">
         <span><kbd>Ctrl K</kbd>搜索邮件</span><span><kbd>Ctrl F</kbd>正文查找</span>
@@ -1153,18 +1167,19 @@ const priority=i=>priorities[i]??1;
 function starButton(i,size=16) {
   return ic('star','!star:'+i,stars.has(i)?'取消星标':'加星',stars.has(i)?'starred':'',size);
 }
-function renderMail(i,view) {
+function renderMail(i,view,state={}) {
   const [name,acct,time,subject,summary,,file,label]=messages[i];
-  const chosen=view==='batch'?selectedRows.includes(i):selected===i;
+  const chosen=state.chosen??(view==='batch'?selectedRows.includes(i):selected===i);
+  const isUnread=state.unread??unread.has(i);
   const hasTags=label!==undefined;
   const noPreview=!summary&&!hasTags;
   const highlight=text=>view==='results'&&query?escape(text).replaceAll(escape(query),m=>'<mark>'+m+'</mark>'):text;
   const flag=priority(i)===1?'':`<span class="${priority(i)===0?'danger':'muted'}" title="${priority(i)===0?'高':'低'}优先级">${icon(priority(i)===0?'up':'down',16)}</span>`;
   const stamp=view==='reminders'?`<div class="sectionTitle" style="padding-left:12px">${({2:'已到期 · 09:00',1:'今日稍后 · 15:00',0:'以后 · 周五 18:30',6:'已完成 · 昨天'})[i]}</div>`:'';
-  return stamp+`<div class="mail flex ${chosen?'chosen':''} ${unread.has(i)?'unread':''} ${noPreview?'no-preview':''}" role="listitem" tabindex="0" data-mail="${i}">
+  return stamp+`<div class="mail flex ${chosen?'chosen':''} ${isUnread?'unread':''} ${noPreview?'no-preview':''}" role="listitem" tabindex="0" data-mail="${i}">
     ${view==='batch'?check('',chosen,'aria-label="选择邮件"'):avatar(i)}
     <div class="grow">
-      <div class="line1">${unread.has(i)?'<i class="unreadMark" title="未读"></i>':''}<span class="cut sender">${name}</span>${account(acct)}<time>${time}</time></div>
+      <div class="line1">${isUnread?'<i class="unreadMark" title="未读" aria-label="未读"></i>':''}<span class="cut sender">${name}</span>${account(acct)}<time>${time}</time></div>
       <div class="line2"><div class="grow cut subject">${highlight(subject)}</div>${flag}${i===2?'<span class="warn" title="提醒已到期">'+icon('bell',14)+'</span>':''}${file?'<span class="muted">'+icon('clip',15)+'</span>':''}${view==='serverDraft'?'':starButton(i)}</div>
       <div class="line3">${hasTags?`<span tabindex="0" title="${label===0?'发票、待报销':tags[label]}">${tag(label)}${label===0?' +1':''}</span>`:''}<span class="cut">${highlight(summary)}</span>${view==='offline'?icon('clock',14):''}</div>
     </div></div>`;
@@ -1751,6 +1766,9 @@ function buildGuide() {
   $('#mailSamples').innerHTML=`<span><i class="unreadMark"></i><strong>未读</strong></span>
     <span class="starred">${icon('star',16)}星标</span><span class="danger">${icon('up',16)}高优先级</span>
     <span class="warn">${icon('bell',16)}已到期</span><span>${tag(0)} +1</span>`;
+  $('#mailStateSamples').innerHTML=[
+    ['已读',false,false],['未读',true,false],['选中 · 未读',true,true]
+  ].map(([label,isUnread,chosen])=>`<div class="stateSample"><small>${label}</small><div class="rows">${renderMail(4,'guide',{unread:isUnread,chosen})}</div></div>`).join('');
   $('#feedbackSamples').innerHTML=banner('已同步 · 生活账户更新于 10:45','good')
     +banner('离线中 · 已缓存的邮件仍可阅读','warn')
     +banner('工作账户认证失效，请更新授权码','danger');

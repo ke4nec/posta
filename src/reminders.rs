@@ -6,6 +6,7 @@ pub struct Reminder {
     pub key: i64,
     pub account: String,
     pub subject: String,
+    pub unread: bool,
     pub instant: DateTime<Utc>,
     pub done: bool,
     pub paused: bool,
@@ -126,10 +127,10 @@ impl Store {
             "SELECT m.key,m.account,m.subject,r.due,r.done,
                 EXISTS(SELECT 1 FROM roles WHERE account=m.account AND name=m.folder AND role IN ('trash','junk')),
                 f.name IS NULL OR EXISTS(SELECT 1 FROM missing WHERE message=m.key)
-                OR EXISTS(SELECT 1 FROM actions WHERE message=m.key AND phase='unmapped'),r.notified
+                OR EXISTS(SELECT 1 FROM actions WHERE message=m.key AND phase='unmapped'),r.notified,m.unread
              FROM reminders r JOIN messages m ON m.key=r.message
              LEFT JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
-             UNION ALL SELECT -t.id,l.account,coalesce(json_extract(l.content,'$.subject'),''),s.due,s.done,0,0,s.notified
+             UNION ALL SELECT -t.id,l.account,coalesce(json_extract(l.content,'$.subject'),''),s.due,s.done,0,0,s.notified,0
              FROM sent_reminders s JOIN sent_targets t ON t.id=s.target JOIN letters l ON l.id=t.letter
              ORDER BY 5,4,1",
         )?;
@@ -147,6 +148,7 @@ impl Store {
                     paused: r.get(5)?,
                     missing: r.get(6)?,
                     notified: r.get(7)?,
+                    unread: r.get(8)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -367,7 +369,9 @@ mod tests {
         db.schedule(target, 10, 0).unwrap();
         drop(db);
         let mut db = Store::open(root.path()).unwrap();
-        assert_eq!(db.claim_reminders(15).unwrap()[0].key, target);
+        let due = db.claim_reminders(15).unwrap();
+        assert_eq!(due[0].key, target);
+        assert!(!due[0].unread);
         assert_eq!(
             db.sent_source(target).unwrap(),
             ("a".into(), b"ab".to_vec())

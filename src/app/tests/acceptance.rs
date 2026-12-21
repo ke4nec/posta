@@ -1210,6 +1210,38 @@ fn due_trip(width: u32) -> (tempfile::TempDir, Harness<Posta>, String) {
 }
 
 #[test]
+fn reminder_summary_tracks_the_read_state_of_its_mail_copy() {
+    let (dir, mut h, _) = due_trip(480);
+    let db = Store::open(dir.path()).unwrap();
+    h.app.center.open = true;
+    h.settle();
+    capture(&h, "reminder-unread");
+    let bg = |h: &Harness<Posta>, rect: cpui::Rect| {
+        let frame = h.snapshot();
+        let x = (rect.right() - 4.) as usize;
+        let y = (rect.y + rect.h / 2.) as usize;
+        frame.pixels[y * frame.width as usize + x] & 0xffffff
+    };
+    let summary = h.get(Role::Label, "发票副本");
+    assert_eq!(summary.node.description(), Some("未读"));
+    let rect = summary.rect();
+    let unread_bg = bg(&h, rect);
+    h.move_to((rect.x + 20., rect.y + rect.h / 2.));
+    h.settle();
+    assert_eq!(bg(&h, rect), unread_bg);
+    db.0.execute("UPDATE messages SET unread=0 WHERE key=2", [])
+        .unwrap();
+    h.settle();
+    let summary = h.get(Role::Label, "发票副本");
+    assert_eq!(summary.node.description(), Some("已读"));
+    let rect = summary.rect();
+    assert_eq!(bg(&h, rect), 0xffffff);
+    h.move_to((rect.x + 20., rect.y + rect.h / 2.));
+    h.settle();
+    assert_eq!(bg(&h, rect), 0xffffff);
+}
+
+#[test]
 fn reminder_editor_requires_confirmation_and_preserves_the_old_deadline() {
     let (dir, mut h, token) = due_trip(480);
     let db = Store::open(dir.path()).unwrap();

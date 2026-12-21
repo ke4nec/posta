@@ -1,4 +1,4 @@
-use super::{Palette, rule};
+use super::{Palette, row::mail_summary, rule};
 use crate::{
     account::Account,
     outbox::{Error, Result, Store, now},
@@ -450,11 +450,13 @@ impl Center {
                             ui.text(title).font_semibold();
                             for r in reminders.iter().filter(group) {
                                 ui.key(r.key, |ui| {
-                                    let label = account_name(accounts, &r.account);
-                                    ui.text(format!("{} · {}", label, r.display()))
-                                        .muted()
-                                        .text_sm();
-                                    ui.text(zh::subject(&r.subject)).w_fill().truncate();
+                                    mail_summary(
+                                        ui,
+                                        account_name(accounts, &r.account),
+                                        &r.display(),
+                                        zh::subject(&r.subject),
+                                        r.unread,
+                                    );
                                     if r.missing {
                                         ui.text(crate::i18n::label!("missing-mail")).text_sm();
                                         if let Some(target) = key
