@@ -6958,3 +6958,57 @@ fn ac31_retrying_startup_keeps_an_open_eml_above_the_first_run_wizard() {
     assert!(h.find(Role::Button, "跳过").is_some());
     assert!(!store.onboarding_complete().unwrap());
 }
+
+#[test]
+fn refresh_tooltip_background_covers_full_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("work@example.org");
+    account.paused = true;
+    account.save(&store, None).unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    live.wizard = None;
+    let mut h = window(1216);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+
+    struct Measure {
+        text: String,
+        width: f32,
+    }
+    impl cpui::App for Measure {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let font = cpui::Font::ui(ui.theme().font_size_sm);
+            self.width = ui.font_system().measure(font, &self.text);
+        }
+    }
+    let label = crate::i18n::label!("refresh").to_owned();
+    let mut measure = Harness::with(
+        Setup::new()
+            .size(100, 100)
+            .fonts(options().fonts)
+            .theme(Palette::theme(false)),
+        Measure {
+            text: label.clone(),
+            width: 0.0,
+        },
+    );
+    measure.frame();
+
+    h.hover(Role::Button, &label);
+    h.advance(std::time::Duration::from_secs(1));
+    let tooltip = h.only(Role::Tooltip).rect();
+    let text = h.get(Role::Label, &label).rect();
+    assert!(
+        text.w >= measure.app.width.ceil(),
+        "tooltip label should keep its full measured width: {} < {}",
+        text.w,
+        measure.app.width
+    );
+    assert!(
+        text.right() <= tooltip.right() - 8.0 + 0.5,
+        "tooltip background should cover the full label: {text:?} in {tooltip:?}"
+    );
+    assert!(tooltip.right() <= 1216.0);
+}
