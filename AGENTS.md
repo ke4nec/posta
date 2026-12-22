@@ -19,6 +19,7 @@ Use Windows 10/11 x64, Rust 1.97.1 (stable MSVC, rustfmt and clippy), Visual Stu
 - `cargo build --locked --profile dist` builds `target/dist/posta.exe` with the size-optimized profile that the installer and the Release workflow use.
 - `& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe" packaging\build.proj /nologo /v:minimal` runs the `dist` build, then uses .NET Framework 4.x MSBuild and csc to build and verify the two embedded x64 executables in `target/release/PostaSetup.exe`.
 - `cargo run --locked` launches Posta. `cargo run --release --locked -- assets/mail/trip.eml` opens an EML.
+- `.\scripts\watch.ps1` (PowerShell 7+) or double-clicking `scripts\watch.bat` watches `src/`, `locales/`, `assets/`, `vendor/`, `Cargo.toml`, and `Cargo.lock` and automatically rebuilds and restarts Posta (supports `-Release`, `-DebounceMs`, and trailing app arguments such as `assets/mail/trip.eml`).
 - `cargo test --locked mail::tests` runs the parser subset (0.35 s warm).
 - `cargo test --locked` runs the quick regression suite (5.21 s build and 0.66 s tests after edits).
 - `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` check source quality.
