@@ -491,6 +491,23 @@ impl Live {
             self.indexing = None;
             self.snapshot |= result?;
         }
+        // Drain completed folder operations before the 1-second poll throttle so dialogs and
+        // updated folder trees show immediately when the background thread wakes the UI.
+        let mut folder_done = false;
+        for worker in self.workers.values_mut() {
+            if let Some(outcome) = worker.take_folders() {
+                folder_done = true;
+                match outcome {
+                    // A rejected DELETE can follow successful UID expunges.
+                    Ok(crate::folders::FolderRun::Changed) | Err(_) => self.snapshot = true,
+                    Ok(crate::folders::FolderRun::NeedsSync) => worker.refresh(),
+                    Ok(crate::folders::FolderRun::Scanned | crate::folders::FolderRun::Idle) => {}
+                }
+            }
+        }
+        if folder_done {
+            self.next_check = 0;
+        }
         let stamp = now();
         if stamp < self.next_check && self.next_check <= stamp + 1 {
             return Ok(());
@@ -500,6 +517,22 @@ impl Live {
             self.snapshot = true;
         }
         self.actions.issues = self.store.issues()?;
+        let mut folder_tasks = Vec::new();
+        for account in &self.accounts {
+            if let Some(task) = self.store.folder_task(&account.id)? {
+                folder_tasks.push(task);
+            }
+        }
+        self.actions.folder_tasks = folder_tasks;
+        if self.exit.is_none() {
+            for account in &self.accounts {
+                let worker = self
+                    .workers
+                    .entry(account.id.clone())
+                    .or_insert_with(|| Worker::new(account));
+                worker.start_folders(&self.root, account, &self.store, &waker)?;
+            }
+        }
         if self.actions.expire_trash(stamp) {
             self.refresh();
         }

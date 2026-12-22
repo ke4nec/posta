@@ -61,6 +61,22 @@ struct Job {
     destination: Option<(u32, u32)>,
 }
 
+impl Job {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            key: row.get(1)?,
+            folder: row.get(2)?,
+            validity: row.get(3)?,
+            uid: row.get(4)?,
+            kind: row.get(5)?,
+            target: row.get(6)?,
+            phase: row.get(7)?,
+            destination: row.get::<_, Option<u32>>(8)?.zip(row.get(9)?),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Capabilities {
     movement: bool,
@@ -539,22 +555,46 @@ impl Store {
     }
 
     fn job_list(&self, account: &str) -> Result<Vec<Job>> {
-        let mut q=self.0.prepare("SELECT id,message,folder,validity,uid,kind,target,phase,dest_validity,dest_uid FROM actions
-            WHERE account=?1 AND phase IN ('ready','copied') AND due<=?2 ORDER BY id")?;
-        Ok(q.query_map(params![account, now()], |r| {
-            Ok(Job {
-                id: r.get(0)?,
-                key: r.get(1)?,
-                folder: r.get(2)?,
-                validity: r.get(3)?,
-                uid: r.get(4)?,
-                kind: r.get(5)?,
-                target: r.get(6)?,
-                phase: r.get(7)?,
-                destination: r.get::<_, Option<u32>>(8)?.zip(r.get(9)?),
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+        let mut q = self.0.prepare(
+            "SELECT id,message,folder,validity,uid,kind,target,phase,dest_validity,dest_uid FROM actions
+             WHERE account=?1 AND phase IN ('ready','copied') AND due<=?2
+             ORDER BY id",
+        )?;
+        Ok(q.query_map(params![account, now()], Job::from_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn delete_folder_contents(
+        &mut self,
+        task: &crate::folders::FolderTask,
+        session: &mut Session,
+    ) -> Result<()> {
+        let caps = capabilities(session)?;
+        if !caps.precise {
+            return Err(Error::Rejected);
+        }
+        let jobs = self
+            .0
+            .prepare(
+                "SELECT id,message,folder,validity,uid,kind,target,phase,dest_validity,dest_uid
+             FROM actions WHERE account=?1 AND folder=?2 AND validity=?3
+             AND kind='delete' AND phase='preview'
+             AND EXISTS(SELECT 1 FROM folder_ops WHERE account=?1 AND rowid=?4
+                AND operation='delete_empty' AND state='running')
+             ORDER BY id",
+            )?
+            .query_map(
+                params![task.account, task.folder, task.validity, task.id],
+                Job::from_row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if jobs.len() as i64 != task.count || self.special(&task.account, &task.folder)? {
+            return Err(Error::Conflict);
+        }
+        for mut job in jobs {
+            self.apply(session, &mut job, caps)?;
+        }
+        Ok(())
     }
 
     pub fn replay(&mut self, account: &Account, password: &str) -> Result<()> {

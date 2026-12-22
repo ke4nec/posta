@@ -401,6 +401,7 @@ pub struct Organizer {
     pub expanded: bool,
     pub anchor: Option<i64>,
     pub request: Option<(i64, MailAction)>,
+    pub folder_tasks: Vec<crate::folders::FolderTask>,
     folder_panel: bool,
     pub editing_folder: bool,
     account: String,
@@ -579,7 +580,7 @@ impl Organizer {
                     }
                 });
             if let Some(accept) = confirmation {
-                store.confirm_folder(account, accept)?;
+                store.confirm_folder(&task, accept)?;
                 return Ok(true);
             }
             return Ok(false);
@@ -642,7 +643,7 @@ impl Organizer {
             }
         }
         let selected = !folder.is_empty() && folder != "INBOX";
-        let custom = selected && !store.special(account, folder)?;
+        let custom = selected && store.can_map(account, folder)?;
         let clearable = ["junk", "trash"]
             .iter()
             .any(|r| store.role(account, r).is_ok_and(|n| n == *folder));

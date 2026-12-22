@@ -32,6 +32,8 @@ pub enum Error {
     Rejected,
     TooLarge,
     Conflict,
+    FolderActionsPending,
+    FolderPreviewExpired,
     Canceled,
 }
 
@@ -55,6 +57,8 @@ impl Error {
             Self::Invalid => crate::i18n::label!("error-invalid"),
             Self::TooLarge => crate::i18n::label!("error-too-large"),
             Self::Conflict => crate::i18n::label!("error-conflict"),
+            Self::FolderActionsPending => crate::i18n::label!("error-folder-actions-pending"),
+            Self::FolderPreviewExpired => crate::i18n::label!("error-folder-preview-expired"),
             Self::Canceled => crate::i18n::label!("canceled"),
         }
     }
@@ -387,7 +391,14 @@ impl Store {
             BEGIN IMMEDIATE;
             UPDATE actions SET phase='conflict' WHERE phase='transferring';
             UPDATE folder_ops SET state='failed' WHERE state='running';
-            DELETE FROM actions WHERE phase='preview';
+            -- Older removals queued the frozen UIDs for ordinary replay. Keep them with
+            -- the original task, including interrupted removals awaiting acknowledgement.
+            UPDATE actions SET phase='preview' WHERE kind='delete' AND phase='ready' AND due=0
+                AND EXISTS(SELECT 1 FROM folder_ops o WHERE o.account=actions.account
+                    AND o.folder=actions.folder AND o.validity=actions.validity AND o.operation='delete_empty');
+            DELETE FROM actions WHERE phase='preview' AND NOT EXISTS(
+                SELECT 1 FROM folder_ops o WHERE o.account=actions.account AND o.folder=actions.folder
+                    AND o.validity=actions.validity AND o.operation='delete_empty' AND o.state IN ('ready','failed'));
             DELETE FROM folder_ops WHERE state IN ('preview','scan');
             UPDATE recipients SET state='unknown' WHERE state='finishing';
             UPDATE recipients SET state='queued' WHERE state='sending';

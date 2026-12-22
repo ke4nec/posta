@@ -609,7 +609,11 @@ fn imap_request<S: Read + Write>(stream: &mut BufReader<S>, expected: &str) -> (
     (tag.into(), command.into())
 }
 
-fn imap_reply<S: Read + Write>(stream: &mut BufReader<S>, expected: &str, response: &str) {
+pub(crate) fn imap_reply<S: Read + Write>(
+    stream: &mut BufReader<S>,
+    expected: &str,
+    response: &str,
+) {
     let (tag, _) = imap_request(stream, expected);
     write!(stream.get_mut(), "{response}{tag} OK done\r\n").unwrap();
 }
@@ -1079,6 +1083,123 @@ fn star_permissions_are_rechecked_on_reconnect_without_affecting_pop() {
     );
 }
 
+pub(crate) fn folder_peer() -> (
+    Endpoint,
+    impl Fn() -> BufReader<StreamOwned<ServerConnection, TcpStream>>,
+) {
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let login = move || {
+        let mut stream = BufReader::new(
+            acceptor
+                .accept(accept(server.try_clone().unwrap()))
+                .unwrap(),
+        );
+        stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+        imap_reply(&mut stream, "LOGIN ", "");
+        stream
+    };
+    (endpoint, login)
+}
+
+#[test]
+fn removing_a_nonempty_folder_drains_only_confirmed_uids_before_delete() {
+    use crate::folders::FolderRun;
+    for outcome in ["empty", "arrival", "read_only"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path()).unwrap();
+        let mut account = Account::preset("work@example.org");
+        account.id = "work".into();
+        account.interval = u32::MAX;
+        db.0.execute_batch(
+            "INSERT INTO folders VALUES('work','Trips',9);
+             INSERT INTO capabilities VALUES('work',1);
+             INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+             VALUES('work','Trips',9,12,100,'A','','Trip','',1,0,0);",
+        ).unwrap();
+        let (endpoint, login) = folder_peer();
+        account.incoming = endpoint;
+        let peer = thread::spawn(move || {
+            let mut scan = login();
+            let selected = "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n";
+            imap_reply(&mut scan, "EXAMINE \"Trips\"", selected);
+            imap_reply(&mut scan, "UID SEARCH ALL", "* SEARCH 12\r\n");
+            imap_reply(&mut scan, "LOGOUT", "* BYE bye\r\n");
+            let mut expunge = login();
+            imap_reply(
+                &mut expunge,
+                "CAPABILITY",
+                "* CAPABILITY IMAP4rev1 UIDPLUS\r\n",
+            );
+            if outcome == "read_only" {
+                imap_reply(
+                    &mut expunge,
+                    "SELECT \"Trips\"",
+                    &format!("{selected}* OK [READ-ONLY] locked\r\n"),
+                );
+                return;
+            }
+            imap_reply(&mut expunge, "SELECT \"Trips\"", selected);
+            imap_reply(&mut expunge, "UID SEARCH UID 12", "* SEARCH 12\r\n");
+            imap_reply(
+                &mut expunge,
+                "UID STORE 12 +FLAGS (\\Deleted)",
+                "* 1 FETCH (UID 12 FLAGS (\\Deleted))\r\n",
+            );
+            imap_reply(&mut expunge, "UID EXPUNGE 12", "* 1 EXPUNGE\r\n");
+            imap_reply(&mut expunge, "UID SEARCH UID 12", "* SEARCH\r\n");
+            imap_reply(&mut expunge, "LOGOUT", "* BYE bye\r\n");
+            let mut remove = login();
+            let remaining = u32::from(outcome == "arrival");
+            imap_reply(
+                &mut remove,
+                "STATUS \"Trips\" (UIDVALIDITY MESSAGES)",
+                &format!("* STATUS \"Trips\" (UIDVALIDITY 9 MESSAGES {remaining})\r\n"),
+            );
+            if remaining == 0 {
+                imap_reply(&mut remove, "DELETE \"Trips\"", "");
+                imap_reply(&mut remove, "LOGOUT", "* BYE bye\r\n");
+            }
+        });
+        db.request_folder("work", "Trips", "remove", "").unwrap();
+        assert_eq!(db.process_folders(&account, "test"), Ok(FolderRun::Scanned));
+        let task = db.folder_task("work").unwrap().unwrap();
+        assert_eq!(task.count, 1);
+        db.confirm_folder(&task, true).unwrap();
+        db.recover().unwrap();
+        let result = db.process_folders(&account, "test");
+        peer.join().unwrap();
+        assert_eq!(
+            db.index().unwrap().len(),
+            usize::from(outcome == "read_only")
+        );
+        if outcome == "empty" {
+            assert_eq!(result, Ok(FolderRun::Changed));
+            assert!(db.folders().unwrap().is_empty());
+        } else {
+            assert_eq!(
+                result,
+                Err(if outcome == "arrival" {
+                    Error::Conflict
+                } else {
+                    Error::Rejected
+                })
+            );
+            let failed = db.folder_task("work").unwrap().unwrap();
+            assert_eq!(failed.state, "failed");
+            assert_eq!(failed.count, i64::from(outcome == "read_only"));
+            assert_eq!(db.folders().unwrap().len(), 1);
+            db.confirm_folder(&failed, false).unwrap();
+        }
+        db.replay(&account, "test").unwrap();
+        assert_eq!(
+            db.0.query_row("SELECT count(*) FROM actions", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+}
+
 #[test]
 fn renamed_folder_keeps_permissions_and_sort_until_deletion() {
     let dir = tempfile::tempdir().unwrap();
@@ -1110,37 +1231,62 @@ fn renamed_folder_keeps_permissions_and_sort_until_deletion() {
     ));
     assert!(store.folder_task("work").unwrap().is_none());
 
-    let (endpoint, server, acceptor) = fixture("localhost", false);
+    let (endpoint, login) = folder_peer();
     account.incoming = endpoint;
     let worker = thread::spawn(move || {
-        let login = || {
-            let mut stream = BufReader::new(
-                acceptor
-                    .accept(accept(server.try_clone().unwrap()))
-                    .unwrap(),
-            );
-            stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
-            imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
-            imap_reply(&mut stream, "LOGIN ", "");
-            stream
-        };
+        let mut create = login();
+        imap_reply(&mut create, "CREATE \"Notes\"", "");
         imap_reply(
-            &mut login(),
-            "EXAMINE \"Trips\"",
-            "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n",
+            &mut create,
+            "STATUS \"Notes\" (UIDVALIDITY)",
+            "* STATUS \"Notes\" (UIDVALIDITY 11)\r\n",
         );
-        imap_reply(&mut login(), "RENAME \"Trips\" \"Past\"", "");
+        imap_reply(&mut create, "LOGOUT", "* BYE bye\r\n");
+        let mut rename = login();
+        imap_reply(
+            &mut rename,
+            "STATUS \"Trips\" (UIDVALIDITY MESSAGES)",
+            "* STATUS \"Trips\" (UIDVALIDITY 9 MESSAGES 1)\r\n",
+        );
+        imap_reply(&mut rename, "RENAME \"Trips\" \"Past\"", "");
+        imap_reply(&mut rename, "LOGOUT", "* BYE bye\r\n");
         let empty = "* 0 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n";
         let mut scan = login();
         imap_reply(&mut scan, "EXAMINE \"Past\"", empty);
         imap_reply(&mut scan, "UID SEARCH ALL", "* SEARCH\r\n");
-        imap_reply(&mut login(), "EXAMINE \"Past\"", empty);
-        imap_reply(&mut login(), "DELETE \"Past\"", "");
+        imap_reply(&mut scan, "LOGOUT", "* BYE bye\r\n");
+        let mut remove = login();
+        imap_reply(
+            &mut remove,
+            "STATUS \"Past\" (UIDVALIDITY MESSAGES)",
+            "* STATUS \"Past\" (UIDVALIDITY 9 MESSAGES 0)\r\n",
+        );
+        imap_reply(&mut remove, "DELETE \"Past\"", "");
+        imap_reply(&mut remove, "LOGOUT", "* BYE bye\r\n");
     });
+    store.request_folder("work", "", "create", "Notes").unwrap();
+    assert_eq!(
+        store.process_folders(&account, "test").unwrap(),
+        crate::folders::FolderRun::Changed
+    );
+    assert_eq!(
+        store
+            .0
+            .query_row(
+                "SELECT validity FROM folders WHERE account='work' AND name='Notes'",
+                [],
+                |row| row.get::<_, u32>(0),
+            )
+            .unwrap(),
+        11
+    );
     store
         .request_folder("work", "Trips", "rename", "Past")
         .unwrap();
-    store.process_folders(&account, "test").unwrap();
+    assert_eq!(
+        store.process_folders(&account, "test").unwrap(),
+        crate::folders::FolderRun::Changed
+    );
     drop(store);
     let mut store = Store::open(dir.path()).unwrap();
     assert_eq!(
@@ -1168,9 +1314,16 @@ fn renamed_folder_keeps_permissions_and_sort_until_deletion() {
 
     store.prune("work", "Past", 9, &Default::default()).unwrap();
     store.request_folder("work", "Past", "remove", "").unwrap();
-    store.process_folders(&account, "test").unwrap();
-    store.confirm_folder("work", true).unwrap();
-    store.process_folders(&account, "test").unwrap();
+    assert_eq!(
+        store.process_folders(&account, "test").unwrap(),
+        crate::folders::FolderRun::Scanned
+    );
+    let task = store.folder_task("work").unwrap().unwrap();
+    store.confirm_folder(&task, true).unwrap();
+    assert_eq!(
+        store.process_folders(&account, "test").unwrap(),
+        crate::folders::FolderRun::Changed
+    );
     worker.join().unwrap();
     assert_eq!(
         store.catalog().unwrap().pins,

@@ -1,6 +1,7 @@
 use crate::{
     account::{Account, MailSocket},
     diagnostics::{self, Phase},
+    folders::FolderRun,
     outbox::{Error, Result, Store, now},
     platform::vault,
 };
@@ -60,6 +61,7 @@ pub(super) struct Worker {
     pub completed_sync: bool,
     pub uidl_missing: bool,
     sync: Option<Receiver<Event>>,
+    folders: Option<Receiver<Result<FolderRun>>>,
     sending: Option<Receiver<Result<()>>>,
     copying: Option<Receiver<Result<()>>>,
     proxy: String,
@@ -106,6 +108,7 @@ impl Worker {
             completed_sync: false,
             uidl_missing: false,
             sync: None,
+            folders: None,
             cancel_sync: Default::default(),
             sending: None,
             copying: None,
@@ -142,7 +145,61 @@ impl Worker {
     pub fn busy(&self) -> bool {
         self.sending.is_some()
             || self.copying.is_some()
+            || self.folders.is_some()
             || self.sync.is_some() && self.idle.is_none()
+    }
+
+    pub(super) fn take_folders(&mut self) -> Option<Result<FolderRun>> {
+        let rx = self.folders.as_ref()?;
+        match rx.try_recv() {
+            Ok(result) => {
+                self.folders = None;
+                Some(result)
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.folders = None;
+                Some(Err(Error::Storage))
+            }
+        }
+    }
+
+    pub(super) fn start_folders(
+        &mut self,
+        root: &Path,
+        account: &Account,
+        db: &Store,
+        waker: &cpui::Waker,
+    ) -> Result<()> {
+        // IDLE only watches INBOX. A receive still before IDLE can write the folder list
+        // until it returns, even if we drop its receiver.
+        if self.folders.is_some()
+            || account.pop
+            || account.paused
+            || (self.sync.is_some() && self.idle.is_none())
+        {
+            return Ok(());
+        }
+        let Some(passwords) = self.passwords.as_ref() else {
+            return Ok(());
+        };
+        if !db.pending_folder(&account.id)? {
+            return Ok(());
+        }
+        let password = passwords.incoming.clone();
+        let (tx, rx) = mpsc::channel();
+        self.folders = Some(rx);
+        let (root, profile, wake) = (root.to_owned(), account.clone(), waker.clone());
+        thread::spawn(move || {
+            let result =
+                Store::open(&root).and_then(|mut db| db.process_folders(&profile, &password));
+            if let Err(error) = &result {
+                diagnostics::record(&root, &profile.id, Phase::ImapSync, *error, None);
+            }
+            let _ = tx.send(result);
+            wake.wake();
+        });
+        Ok(())
     }
 
     pub fn refresh(&mut self) {
@@ -275,7 +332,7 @@ impl Worker {
             self.status = crate::i18n::Notice::UpdateCredentials;
             return Ok(changed);
         };
-        if self.sync.is_none() && stamp >= self.next_sync {
+        if self.sync.is_none() && self.folders.is_none() && stamp >= self.next_sync {
             self.status = crate::i18n::Notice::Syncing;
             let (tx, rx) = mpsc::channel();
             self.sync = Some(rx);
@@ -336,9 +393,6 @@ impl Worker {
 fn receive(root: &Path, account: &Account, password: &str, tx: &Sender<Event>) -> Result<()> {
     let mut db = Store::open(root)?;
     db.replay(account, password)?;
-    if !account.pop {
-        db.process_folders(account, password)?;
-    }
     let update = |progress| tx.send(Event::Index(progress)).is_ok();
     let supports_idle = if account.pop {
         if !crate::storage::enough_space(root) {
@@ -1138,5 +1192,135 @@ mod tests {
         peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
         worker.refresh();
         assert_eq!(peer.read(&mut [0u8; 1]).unwrap(), 0);
+    }
+
+    #[test]
+    fn folder_writes_wait_for_receive_and_block_refresh_and_account_removal() {
+        use crate::account::loopback::{folder_peer, imap_reply};
+        for operation in ["rename", "create"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut db = Store::open(dir.path()).unwrap();
+            let (endpoint, login) = folder_peer();
+            let mut account = Account::preset("work@example.org");
+            account.incoming = endpoint;
+            account.interval = u32::MAX;
+            account.save(&db, None).unwrap();
+            let mut worker = Worker::new(&account);
+            worker.passwords = Some("test".into());
+            let (wake, done) = mpsc::channel();
+            let waker = cpui::Waker::new(move || wake.send(()).unwrap());
+            let (stalled, waiting) = mpsc::channel();
+            let (resume, gate) = mpsc::channel();
+            let timeout = Duration::from_secs(5);
+            let peer = thread::spawn(move || {
+                let mut stream = login();
+                if operation == "rename" {
+                    imap_reply(
+                        &mut stream,
+                        "STATUS \"Trips\"",
+                        "* STATUS \"Trips\" (UIDVALIDITY 9 MESSAGES 0)\r\n",
+                    );
+                    imap_reply(&mut stream, "RENAME \"Trips\" \"Past\"", "");
+                }
+                stalled.send(()).unwrap();
+                gate.recv_timeout(timeout).unwrap();
+                if operation == "create" {
+                    imap_reply(&mut stream, "CREATE \"Past\"", "");
+                    imap_reply(
+                        &mut stream,
+                        "STATUS \"Past\"",
+                        "* STATUS \"Past\" (UIDVALIDITY 9)\r\n",
+                    );
+                }
+                imap_reply(&mut stream, "LOGOUT", "* BYE bye\r\n");
+            });
+            if operation == "rename" {
+                db.0.execute("INSERT INTO folders VALUES(?1,'Trips',9)", [&account.id])
+                    .unwrap();
+                db.request_folder(&account.id, "Trips", operation, "Past")
+                    .unwrap();
+                let (receive, rx) = mpsc::channel();
+                worker.sync = Some(rx);
+                worker
+                    .start_folders(dir.path(), &account, &db, &waker)
+                    .unwrap();
+                assert!(worker.folders.is_none() && worker.sync.is_some());
+                drop(receive);
+                worker.poll(dir.path(), &account, &db, false).unwrap();
+            } else {
+                db.request_folder(&account.id, "", operation, "Past")
+                    .unwrap();
+            }
+            worker
+                .start_folders(dir.path(), &account, &db, &waker)
+                .unwrap();
+            waiting.recv_timeout(timeout).unwrap();
+            assert!(worker.busy());
+            worker.refresh();
+            worker.poll(dir.path(), &account, &db, false).unwrap();
+            assert!(worker.sync.is_none());
+            if operation == "create" {
+                // Exercise the storage guard independently of the UI busy check.
+                db.remove_account(&account, &db.usage(&account.id).unwrap())
+                    .unwrap();
+            }
+            resume.send(()).unwrap();
+            done.recv_timeout(timeout).unwrap();
+            peer.join().unwrap();
+            let result = worker.take_folders().unwrap();
+            assert!(!worker.busy());
+            if operation == "create" {
+                assert_eq!(result, Err(Error::Conflict));
+                assert!(db.folders().unwrap().is_empty());
+            } else {
+                assert_eq!(result, Ok(FolderRun::Changed));
+                assert_eq!(db.folders().unwrap(), [(account.id, "Past".into())]);
+            }
+        }
+    }
+
+    #[test]
+    fn folder_operation_runs_on_its_own_thread_and_wakes_the_ui() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path()).unwrap();
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let mut account = Account::preset("work@example.org");
+        account.incoming.host = "127.0.0.1".into();
+        account.incoming.port = port;
+        account.incoming.proxy.clear();
+        account.interval = u32::MAX;
+        account.save(&db, None).unwrap();
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        live.workers.get_mut(&account.id).unwrap().passwords = Some("test".into());
+        // Queue a creation against a closed loopback port so the thread finishes fast with an
+        // error and records state='failed' without touching sync.
+        db.request_folder(&account.id, "", "create", "Receipts")
+            .unwrap();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = wakes.clone();
+        let waker = cpui::Waker::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        // Prime next_check so the test proves the completion path bypasses the 1-second throttle.
+        live.poll(waker.clone(), None, false).unwrap();
+        let start = std::time::Instant::now();
+        while wakes.load(Ordering::SeqCst) == 0 {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(live.workers[&account.id].sync.is_none());
+        live.poll(waker, None, false).unwrap();
+        assert!(
+            live.actions
+                .folder_tasks
+                .iter()
+                .any(|task| task.account == account.id && task.state == "failed")
+        );
     }
 }
