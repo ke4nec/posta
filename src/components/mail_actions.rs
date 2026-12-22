@@ -312,7 +312,14 @@ impl MailActions<'_> {
         use MailAction::*;
         let mut selected = None;
         let r = self.record;
-        let mut item = |label: &str, act| {
+        let separator = |ui: &mut Ui<'_>| {
+            if keyboard {
+                ui.row().w_fill().py(2).children(super::rule);
+            } else {
+                ui.menu_separator();
+            }
+        };
+        let mut item = |ui: &mut Ui<'_>, label: &str, act| {
             let locked = matches!(act, Star(_)) && !r.star_writable;
             let label = if locked {
                 crate::i18n::label!("star-locked")
@@ -334,10 +341,12 @@ impl MailActions<'_> {
             }
         };
         if context {
-            item(crate::i18n::label!("reply"), Reply);
-            item(crate::i18n::label!("reply-all"), ReplyAll);
-            item(crate::i18n::label!("forward"), Forward);
+            item(ui, crate::i18n::label!("reply"), Reply);
+            item(ui, crate::i18n::label!("reply-all"), ReplyAll);
+            item(ui, crate::i18n::label!("forward"), Forward);
+            separator(ui);
             item(
+                ui,
                 if r.unread {
                     crate::i18n::label!("mark-as-read")
                 } else {
@@ -346,6 +355,7 @@ impl MailActions<'_> {
                 Read(r.unread),
             );
             item(
+                ui,
                 if r.starred {
                     crate::i18n::label!("remove-star")
                 } else {
@@ -354,15 +364,19 @@ impl MailActions<'_> {
                 Star(!r.starred),
             );
             if !r.junk && !r.trash {
-                item(crate::i18n::label!("remind-later"), Remind);
+                item(ui, crate::i18n::label!("remind-later"), Remind);
             }
+            separator(ui);
         }
-        item(crate::i18n::label!("tags-priority"), Tags);
-        item(crate::i18n::label!("move-bulk-actions"), Organize);
-        item(crate::i18n::label!("contact-mail"), Contacts);
-        item(crate::i18n::label!("contact-files"), Files);
+        item(ui, crate::i18n::label!("tags-priority"), Tags);
+        item(ui, crate::i18n::label!("move-bulk-actions"), Organize);
+        separator(ui);
+        item(ui, crate::i18n::label!("contact-mail"), Contacts);
+        item(ui, crate::i18n::label!("contact-files"), Files);
         if !context {
+            separator(ui);
             item(
+                ui,
                 if self.pinned {
                     crate::i18n::label!("unpin")
                 } else {
@@ -371,18 +385,19 @@ impl MailActions<'_> {
                 Pin(!self.pinned),
             );
             if self.pinned {
-                item(crate::i18n::label!("pin-to-top"), PinFirst);
+                item(ui, crate::i18n::label!("pin-to-top"), PinFirst);
             }
         } else {
+            separator(ui);
             if !r.trash && !r.junk {
-                item(crate::i18n::label!("archive"), Archive);
+                item(ui, crate::i18n::label!("archive"), Archive);
             } else if !r.restoring {
-                item(crate::i18n::label!("move-to-inbox"), Restore);
+                item(ui, crate::i18n::label!("move-to-inbox"), Restore);
             }
             if r.trash {
-                item(crate::i18n::label!("delete-permanently"), Delete);
+                item(ui, crate::i18n::label!("delete-permanently"), Delete);
             } else {
-                item(crate::i18n::label!("move-to-trash"), Trash);
+                item(ui, crate::i18n::label!("move-to-trash"), Trash);
             }
         }
         selected

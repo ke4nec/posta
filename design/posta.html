@@ -1354,7 +1354,7 @@ function editorLayer(id) {
   const msg=messages[selected];
   const addr=msg[5];
   const back='!back';
-  const actions=[['回复','reply','reply','Ctrl R'],['全部回复','replyAll','all'],['转发','forward','forward'],'',['标记为未读','!mark','mail'],['星标','!star:'+selected,'star'],['稍后提醒','remind','bell'],['整理','organize','tag'],['移动到','move','folder'],['移至回收站','undoDelete','trash','Del']];
+  const actions=[['回复','reply','reply','Ctrl R'],['全部回复','replyAll','all'],['转发','forward','forward'],'',['标记为未读','!mark','mail'],['星标','!star:'+selected,'star'],['稍后提醒','remind','bell'],'',['标签与优先级','organize','tag'],['移动与批量操作','batch','box'],'',['往来邮件','history','mail'],['往来附件','files','clip'],'',['归档','!archive','archive'],['移至回收站','undoDelete','trash','Del']];
   switch(id) {
     case 'drawer': return `<div class="shade drawer">${sidebar(true)}</div>`;
     case 'contact': return menu([addr,['写邮件','compose','edit'],['往来邮件','history','mail'],['往来附件','files','clip'],['复制地址','!copy','copy']],'top:34%;right:20%');

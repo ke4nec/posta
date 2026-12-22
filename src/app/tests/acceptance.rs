@@ -4448,3 +4448,90 @@ fn default_auto_read_marks_rendered_mail_read_after_300ms() {
     h.settle();
     assert!(!db.index().unwrap()[0].unread);
 }
+
+#[test]
+fn mail_list_context_menu_groups_actions_with_separators() {
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute(
+        "UPDATE messages SET body=?1",
+        [include_bytes!("../../../assets/mail/invoice.eml").as_slice()],
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
+    h.settle();
+
+    let row_rect = h.all(Role::ListBoxOption)[0].rect();
+    let row_center = (row_rect.x + row_rect.w * 0.5, row_rect.y + row_rect.h * 0.5);
+    h.secondary_click_at(row_center);
+    h.settle();
+    capture(&h, "mail-context-menu");
+
+    let items: Vec<_> = h.all(Role::MenuItem);
+    let labels: Vec<_> = items
+        .iter()
+        .map(|item| item.name().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            crate::i18n::label!("reply"),
+            crate::i18n::label!("reply-all"),
+            crate::i18n::label!("forward"),
+            crate::i18n::label!("mark-as-read"),
+            crate::i18n::label!("add-star"),
+            crate::i18n::label!("remind-later"),
+            crate::i18n::label!("tags-priority"),
+            crate::i18n::label!("move-bulk-actions"),
+            crate::i18n::label!("contact-mail"),
+            crate::i18n::label!("contact-files"),
+            crate::i18n::label!("archive"),
+            crate::i18n::label!("move-to-trash"),
+        ]
+    );
+    let gap = |i: usize| items[i + 1].rect().y - items[i].rect().bottom();
+    let intra = [0, 1, 3, 4, 6, 8, 10]
+        .into_iter()
+        .map(gap)
+        .fold(f32::NEG_INFINITY, f32::max);
+    for boundary in [2, 5, 7, 9] {
+        assert!(
+            gap(boundary) > intra + 2.0,
+            "expected separator gap after item {boundary}: {} vs intra max {intra}",
+            gap(boundary)
+        );
+    }
+    h.key(Key::Escape);
+    h.settle();
+
+    // Verify Shift+F10 keyboard menu dialog applies the same functional separators.
+    h.click_at(row_center);
+    h.settle();
+    h.shortcut(Shortcut::new(Key::F10).shift());
+    h.settle();
+    let buttons: Vec<_> = [
+        crate::i18n::label!("forward"),
+        crate::i18n::label!("mark-as-read"),
+        crate::i18n::label!("remind-later"),
+        crate::i18n::label!("tags-priority"),
+        crate::i18n::label!("move-bulk-actions"),
+        crate::i18n::label!("contact-mail"),
+        crate::i18n::label!("contact-files"),
+        crate::i18n::label!("archive"),
+    ]
+    .into_iter()
+    .map(|label| h.get(Role::Button, label).rect())
+    .collect();
+    let intra_dialog = (buttons[4].y - buttons[3].bottom()).max(buttons[6].y - buttons[5].bottom());
+    for (prev, next) in [(0, 1), (2, 3), (4, 5), (6, 7)] {
+        let boundary_gap = buttons[next].y - buttons[prev].bottom();
+        assert!(
+            boundary_gap > intra_dialog + 2.0,
+            "expected keyboard dialog separator gap between {prev} and {next}: {boundary_gap} vs intra {intra_dialog}"
+        );
+    }
+}
