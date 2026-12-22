@@ -1600,11 +1600,19 @@ impl Organizer {
                 dismissed: false,
             });
         }
+        let total: usize = counts
+            .values()
+            .map(|(accepted, failed)| accepted + failed)
+            .sum();
+        let all_succeeded = !missing && counts.values().all(|(_, failed)| *failed == 0);
+        let quiet_status = matches!(change, Some(Change::Read(_) | Change::Star(_)))
+            && total == 1
+            && all_succeeded;
         let automatic = action.is_none()
             && !self.expanded
             && matches!(change, Some(Change::Read(true)))
-            && counts.values().all(|(_, failed)| *failed == 0);
-        let results = if automatic || show_trash_only {
+            && all_succeeded;
+        let results = if automatic || show_trash_only || quiet_status {
             Vec::new()
         } else {
             counts

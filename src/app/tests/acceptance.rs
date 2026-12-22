@@ -2123,6 +2123,73 @@ fn star_controls_respect_read_only_mail_and_local_copies() {
 }
 
 #[test]
+fn single_read_and_star_updates_skip_the_top_summary_banner() {
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute(
+        "UPDATE messages SET body=?1",
+        [include_bytes!("../../../assets/mail/invoice.eml").as_slice()],
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
+    h.settle();
+    let row_rect = h.all(Role::ListBoxOption)[0].rect();
+    let row_center = (row_rect.x + row_rect.w * 0.5, row_rect.y + row_rect.h * 0.5);
+    let initial_y = row_rect.y;
+
+    // Mark the single unread message as read via context menu.
+    h.secondary_click_at(row_center);
+    h.settle();
+    h.click(Role::MenuItem, crate::i18n::label!("mark-as-read"));
+    h.settle();
+    assert!(h.app.live.as_ref().unwrap().actions.summary.is_none());
+    assert_eq!(h.all(Role::ListBoxOption)[0].rect().y, initial_y);
+    assert!(!db.index().unwrap()[0].unread);
+
+    // Mark the single read message back as unread via context menu.
+    h.secondary_click_at(row_center);
+    h.settle();
+    h.click(Role::MenuItem, crate::i18n::label!("mark-as-unread"));
+    h.settle();
+    assert!(h.app.live.as_ref().unwrap().actions.summary.is_none());
+    assert_eq!(h.all(Role::ListBoxOption)[0].rect().y, initial_y);
+    assert!(db.index().unwrap()[0].unread);
+
+    // Star the single message via context menu.
+    h.secondary_click_at(row_center);
+    h.settle();
+    h.click(Role::MenuItem, crate::i18n::label!("add-star"));
+    h.settle();
+    assert!(h.app.live.as_ref().unwrap().actions.summary.is_none());
+    assert_eq!(h.all(Role::ListBoxOption)[0].rect().y, initial_y);
+    assert!(db.index().unwrap()[0].starred);
+
+    // If a single-message Read fails (e.g. server right denied), the summary still reports it.
+    db.0.execute("INSERT INTO rights VALUES('work','INBOX',1,'read')", [])
+        .unwrap();
+    h.secondary_click_at(row_center);
+    h.settle();
+    h.click(Role::MenuItem, crate::i18n::label!("mark-as-read"));
+    h.settle();
+    let summary = h
+        .app
+        .live
+        .as_ref()
+        .unwrap()
+        .actions
+        .summary
+        .as_ref()
+        .expect("single-message failure must still report summary")
+        .to_string();
+    assert!(summary.contains("已受理 0 封，失败 1 封"), "{summary}");
+    assert!(db.index().unwrap()[0].unread);
+}
+
+#[test]
 fn mail_row_star_keeps_keyboard_focus_on_an_unselected_message() {
     let mut h = window(1280);
     h.settle();
