@@ -695,7 +695,14 @@ pub fn account(
             cpui::FontWeight::NORMAL,
             Some(over),
         );
-        (overflow && theme.motion == 0.).then(|| text.rect())
+        let rect = text.rect();
+        // Include the 6x6 dot and 3px gap ahead of the truncated text.
+        (overflow && theme.motion == 0. && rect.w > 0.0).then_some(cpui::Rect {
+            x: rect.x - 9.0,
+            y: rect.y,
+            w: rect.w + 9.0,
+            h: rect.h,
+        })
     };
     let row = ui.row().max_w(max_width).items_center().gap(3);
     if hovered.is_some() {

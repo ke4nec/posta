@@ -5237,6 +5237,13 @@ fn mail_row_account_badge_passes_clicks_and_context_menu_through() {
     h.click_at((work_badge.x + 2., work_badge.y + 2.));
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    // Hovering the 6x6 account color dot ahead of the truncated text also reveals the full name.
+    h.move_to((long_badge.x - 6., long_badge.y + long_badge.h / 2.));
+    h.advance(std::time::Duration::from_secs(1));
+    h.settle();
+    h.only(Role::Tooltip);
+    h.move_to((work_badge.x, work_badge.y));
+    h.settle();
     h.move_to(target);
     h.advance(std::time::Duration::from_secs(1));
     h.settle();

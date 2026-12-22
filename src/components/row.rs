@@ -405,7 +405,7 @@ impl MailRow<'_> {
             if !tags.is_empty() && hit.focused() && !over_account {
                 ui.tooltip(&hit, &tags);
             } else if account_tip.is_some() && (over_account || !hit.hovered()) {
-                // CPUI also needs the pointer-leave frame to reset a dismissed tooltip.
+                // CPUI resets a dismissed row tooltip once the pointer leaves the row (`!hit.hovered()`).
                 super::full_name_tooltip(ui, &hit, self.label);
             }
             let plain = !self.selected && !hovered;
