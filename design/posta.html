@@ -24,6 +24,7 @@
   --accent:#005fc5; --button:#0068d6; --tint:#edf5ff; --hover:#f3f4f7;
   --nav-selection:#e7e8ec; --control:#ffffff; --track:#eceef2; --indicator:#0a7cff;
   --green:#197141; --orange:#9b5000; --red:#b32a2a; --star:#c97700;
+  --tray-dot:#e03131; --tray-error:#b32a2a;
   --mark-bg:#fff1a6; --mark-ink:#513a0d; --match:#ffc65c;
   --life:#16834f; --work:#246bce; --digest:#b65d0b;
   --veil:#14161a3d; --shadow:0 14px 40px #00000014,0 2px 8px #0000000a;
@@ -36,6 +37,7 @@
   --accent:#73b6ff; --button:#0c73db; --tint:#1d334c; --hover:#2b2d31;
   --nav-selection:#2e3035; --control:#36383e; --track:#27292e; --indicator:#58adff;
   --green:#65da8c; --orange:#ffbd68; --red:#ff9390; --star:#ffb340;
+  --tray-dot:#e03131; --tray-error:#b32a2a;
   --mark-bg:#5b4b26; --mark-ink:#fff3c5; --match:#874615;
   --life:#58cf87; --work:#7db8ff; --digest:#ffb15f;
   --veil:#00000080; --shadow:0 16px 48px #00000052,0 3px 10px #0000002e;
@@ -196,6 +198,8 @@ body.focus #studio,body.focus #notes { display:none }
 @media(forced-colors:active) {
   #appearance [aria-pressed=true],.mail.chosen,.active,.sampleFocus { outline:2px solid Highlight; outline-offset:-2px }
   .unreadMark,.dot { background:CanvasText }
+  .trayBadgeFill { fill:Highlight }
+  .trayBadgeInk { fill:HighlightText }
 }
 #directory { width:min(980px,96vw); color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:17px; padding:0; box-shadow:var(--shadow); max-height:88vh }
 #directory::backdrop,.shade { background:var(--veil) }
@@ -403,6 +407,9 @@ blockquote { margin:10px 0 10px 4px; padding-left:14px; border-left:2px solid va
 .menu hr { margin:4px }
 .menu small { padding:5px 9px }
 .menu kbd { margin-left:auto }
+.trayStates { display:flex; align-items:center; justify-content:space-around; gap:10px; padding:8px 10px 6px; border-top:1px solid var(--hairline); margin-top:2px }
+.trayState { display:flex; flex-direction:column; align-items:center; gap:5px; font-size:11px; color:var(--muted); min-width:44px }
+.trayIcon { width:28px; height:28px; display:block }
 .banner { display:flex; align-items:center; gap:8px; padding:9px 11px; font-size:13px; line-height:1.6; margin:7px 0; background:var(--tint); border-radius:var(--round); color:var(--accent); overflow-wrap:anywhere }
 .banner.warn,.banner.danger,.banner.good { color:var(--orange); background:color-mix(in srgb,#f5a943 13%,var(--surface)) }
 .banner.danger { color:var(--red); background:color-mix(in srgb,#df5059 10%,var(--surface)) }
@@ -716,6 +723,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <div class="stateSamples" id="mailStateSamples" inert aria-label="已读与未读状态对照"></div>
       <p>已读与未读采用多重同时可见的差异，而不只依赖颜色：已读发件人恢复 400 常规字重，主题使用次级文字色；未读发件人与主题为 700 粗体，发件人和时间使用主色，头像左侧显示 8 px 蓝点，并增加低强度蓝色行底。选中行使用更深的选中底色，未读蓝点仍保留，因此“未读”和“当前选中”可以独立识别。该方案结合 Gmail 的字重分层与 Outlook 的左侧未读标识。</p>
       <p>发件人用 13.5 px，主题用 13 px，摘要用 12 px。星标、优先级和提醒分别用星形、箭头和铃铛表示；未加星项在悬停、选中或聚焦时显现。</p>
+      <p>系统托盘图标：常态为蓝色信封；存在未读邮件且无同步异常时，右上角显示带白边的红色小圆点（<code>#E03131</code>，半径为图标边长的 0.21 倍，外圈 20% 白色描边）；同步异常优先级高于未读，改为更大的红色圆点（<code>#B32A2A</code>，半径 0.28 倍）配白色描边与白色感叹号；高对比度模式下随系统高亮色和文字色切换。托盘角标色固定，不随应用浅深色切换。</p>
       <h3 class="subhead">键盘操作</h3>
       <div class="keyList">
         <span><kbd>Ctrl K</kbd>搜索邮件</span><span><kbd>Ctrl F</kbd>正文查找</span>
@@ -1683,6 +1691,15 @@ function composeLayer(id) {
 }
 
 function systemLayer(id) {
+  const trayIcon=(state='idle')=>{
+    const grad='trayLogoGrad-'+state;
+    const badge=state==='unread'
+      ?'<circle class="trayBadgeInk" cx="25.28" cy="6.72" r="6.72" fill="#fff"/><circle class="trayBadgeFill" cx="25.28" cy="6.72" r="5.38" fill="var(--tray-dot)"/>'
+      :state==='error'
+        ?'<circle class="trayBadgeInk" cx="23.04" cy="8.96" r="8.96" fill="#fff"/><circle class="trayBadgeFill" cx="23.04" cy="8.96" r="7.17" fill="var(--tray-error)"/><path class="trayBadgeInk" fill="#fff" d="M21.88 3.94h2.33v6.10h-2.33zm0 7.71h2.33v2.33h-2.33z"/>'
+        :'';
+    return `<svg class="trayIcon" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="${grad}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#42a5ff"/><stop offset=".56" stop-color="#0075f2"/><stop offset="1" stop-color="#055ed0"/></linearGradient></defs><rect width="32" height="32" rx="7.5" fill="url(#${grad})"/><path fill="white" d="M5 9.5 14.6 17a2.3 2.3 0 0 0 2.8 0L27 9.5Q26.4 8 24.5 8h-17Q5.6 8 5 9.5ZM4.5 11v10l6.6-5Zm23 0-6.6 5 6.6 5ZM5 22.4Q5.6 24 7.5 24h17q1.9 0 2.5-1.6l-7.3-5.5-1.5 1.2a3.6 3.6 0 0 1-4.4 0l-1.5-1.2Z"/>${badge}</svg>`;
+  };
   const counts=row('本机独有','POP3 邮件 862 封 · 草稿 2 封 · 已发送 16 封')+row('整理数据','标签关联 47 条 · 活动提醒 3 个');
   switch(id) {
     case 'mailLink':return dialog('请先添加邮箱','添加可发信的邮箱后，将为你填入邮件链接中的内容。',cancel()+primary('添加邮箱','!linkSetup','plus'),'mail');
@@ -1706,9 +1723,17 @@ function systemLayer(id) {
     case 'exportData':return note('导出本地邮件',check('POP3 邮件 · 862 封',true)+check('本机草稿 · 2 封',true)+check('仅本机已发送 · 16 封',true)+choice('目标文件夹','文档 / 邮件备份|桌面')+banner('EML 包含邮件和完整附件。标签、提醒与优先级保存在 Posta 中。'),'!saved','导出 880 封','download');
     case 'confirmRemove':return destructive('确认移除订阅账户？',counts+row('待发任务','0 个 · 已处理完成',link('导出 EML','exportData'))+banner('将清除本机邮件、凭据、缓存、关联、通知及快捷入口。限定此账户的智能文件夹需要修复。服务器原信与共用标签库保留。','danger'),'移除账户','accounts');
     case 'associations':return note('设置默认邮件应用',row('MAILTO','使用 Posta 打开写信链接',link('查看示例','mailto'),icon('send'))+row('.eml','只读打开本地邮件',link('查看示例','eml'),icon('file'))+banner('在 Windows 默认应用中搜索 Posta，分别选择协议和文件类型。'),'!done','打开默认应用','screen');
-    case 'tray':
-      if(zeroAccount) return menu(['Posta · 0 封未读',['打开 Posta','!back','inbox'],['写邮件','','edit'],['立即同步','','refresh'],['暂停同步','','pause'],'',['彻底退出','!exitPreview','x']],'bottom:22px;right:22px');
-      return menu(['Posta · 12 封未读',['打开 Posta','inbox','inbox'],['写邮件','compose','edit'],['立即同步','firstSync','refresh'],['暂停同步','pause','pause'],'',['彻底退出','exit','x']],'bottom:22px;right:22px');
+    case 'tray': {
+      const items=zeroAccount
+        ?[['打开 Posta','!back','inbox'],['写邮件','','edit'],['立即同步','','refresh'],['暂停同步','','pause'],'',['彻底退出','!exitPreview','x']]
+        :[['打开 Posta','inbox','inbox'],['写邮件','compose','edit'],['立即同步','firstSync','refresh'],['暂停同步','pause','pause'],'',['彻底退出','exit','x']];
+      const summary=zeroAccount?'Posta · 0 封未读':'Posta · 12 封未读';
+      const states=zeroAccount
+        ?`<div class="trayState">${trayIcon('idle')}<span>无未读</span></div>`
+        :`<div class="trayState">${trayIcon('idle')}<span>无未读</span></div><div class="trayState">${trayIcon('unread')}<span>有未读</span></div><div class="trayState">${trayIcon('error')}<span>同步异常</span></div>`;
+      const rows=items.map(item=>typeof item==='string'?'<hr>':`<button data-act="${item[1]}" ${item[1]?'':'disabled'}>${icon(item[2],16)}${item[0]}</button>`).join('');
+      return `<div class="menu trayPreview" style="bottom:22px;right:22px">${hint(summary)}<div class="trayStates" role="group" aria-label="托盘图标状态">${states}</div><hr>${rows}</div>`;
+    }
     case 'notify':case 'notice':return `<section class="menu" style="bottom:18px;right:16px;width:min(356px,90%);padding:16px"><div class="between">${logo}${ic('x','!back','关闭通知')}</div><hr>${button(id==='notify'?'生活 · 收到 3 封新邮件':'工作 · 2 个提醒已到期',id==='notify'?'account':'reminders',id==='notify'?'inbox':'clock')}${hint('刚刚　 ·　Windows 通知中心')}</section>`;
     case 'exit':return dialog('退出 Posta？','发件箱还有 3 个未完成任务。草稿和队列会保存在本机，下次启动继续处理。',cancel('inbox','取消退出')+outline('查看发件箱','outbox')+primary('退出','recovered'),'outbox');
     case 'exitBuffer':return dialog('还有 1 封邮件正在等待发送','撤销倒计时尚未结束。请选择如何处理这封邮件。',cancel('buffer','取消退出')+outline('退回草稿','drafts')+primary('立即发出','sending'),'clock');
@@ -1766,7 +1791,9 @@ function buildGuide() {
     surface:'阅读底色',side:'侧栏',field:'输入背景',line:'分隔线',ink:'主要文字',muted:'辅助文字',
     accent:'链接与焦点',button:'确认按钮',tint:'邮件选中',green:'成功',orange:'警告',red:'错误',
     'nav-selection':'侧栏选中',control:'控件表面',indicator:'未读圆点',
-    hover:'悬停底色',star:'星标','mark-bg':'搜索命中',life:'生活账户',work:'工作账户',digest:'订阅账户'
+    hover:'悬停底色',star:'星标',
+    'tray-dot':'托盘未读','tray-error':'托盘异常','mark-bg':'搜索命中',
+    life:'生活账户',work:'工作账户',digest:'订阅账户'
   };
   for(const scheme of document.querySelectorAll('.scheme')) {
     const style=getComputedStyle(scheme);
@@ -2711,6 +2738,10 @@ const english={
   "在 Windows 默认应用中搜索 Posta，分别选择协议和文件类型。": "Search for Posta in Windows Default apps and select the protocol and file type.",
   "打开默认应用": "Open Default apps",
   "Posta · 12 封未读": "Posta · 12 unread",
+  "托盘图标状态": "Tray icon states",
+  "无未读": "No unread",
+  "有未读": "Unread",
+  "同步异常": "Sync error",
   "彻底退出": "Quit Posta",
   "生活 · 收到 3 封新邮件": "生活 · 3 new messages",
   "刚刚　 ·　Windows 通知中心": "Just now · Windows Notification Center",

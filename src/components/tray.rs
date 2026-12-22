@@ -56,9 +56,9 @@ impl TrayStatus {
             Some(colors) => (colors.highlight, colors.highlighted_text),
             None => (
                 if error {
-                    palette.danger
+                    palette.tray_error
                 } else {
-                    palette.indicator
+                    palette.tray_dot
                 },
                 Color::hex(0xffffff),
             ),
@@ -99,5 +99,73 @@ impl Badge {
         }
         Bitmap::from_rgba(width, height, pixels)
             .expect("badge preserves the source bitmap dimensions")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pixel(bitmap: &Bitmap, x: u32, y: u32) -> [u8; 4] {
+        let (width, _) = bitmap.size();
+        let offset = ((y * width + x) * 4) as usize;
+        bitmap.rgba()[offset..offset + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn badge_colors_follow_unread_error_and_contrast_states() {
+        let logo = Bitmap::from_rgba(64, 64, vec![0; 64 * 64 * 4]).unwrap();
+
+        assert!(TrayStatus::default().badge().is_none());
+
+        let unread = TrayStatus {
+            unread: 3,
+            ..Default::default()
+        }
+        .badge()
+        .expect("unread badge");
+        assert!(!unread.error);
+        assert_eq!(unread.fill, Color::hex(0xe03131));
+        assert_eq!(unread.ink, Color::hex(0xffffff));
+        let drawn = unread.draw(&logo);
+        let radius = 64.0_f32 * 0.21;
+        let cx = (64.0 - radius).floor() as u32;
+        let cy = radius.floor() as u32;
+        assert_eq!(pixel(&drawn, cx, cy), [0xe0, 0x31, 0x31, 0xff]);
+        assert_eq!(pixel(&drawn, cx, 1), [0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(pixel(&drawn, 4, 4), [0, 0, 0, 0]);
+
+        let error = TrayStatus {
+            unread: 3,
+            failed: 1,
+            ..Default::default()
+        }
+        .badge()
+        .expect("error badge overrides unread");
+        assert!(error.error);
+        assert_eq!(error.fill, Color::hex(0xb32a2a));
+        assert_eq!(error.ink, Color::hex(0xffffff));
+        let drawn = error.draw(&logo);
+        let radius = 64.0_f32 * 0.28;
+        let cx = (64.0 - radius).floor() as u32;
+        let cy = radius.floor() as u32;
+        assert_eq!(pixel(&drawn, cx, cy), [0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(pixel(&drawn, cx + 6, cy), [0xb3, 0x2a, 0x2a, 0xff]);
+
+        let contrast = ContrastColors {
+            background: Color::hex(0x000000),
+            text: Color::hex(0xffffff),
+            highlight: Color::hex(0xffff00),
+            highlighted_text: Color::hex(0x000000),
+        };
+        let high_contrast = TrayStatus {
+            unread: 1,
+            contrast: Some(contrast),
+            ..Default::default()
+        }
+        .badge()
+        .expect("high contrast badge");
+        assert_eq!(high_contrast.fill, contrast.highlight);
+        assert_eq!(high_contrast.ink, contrast.highlighted_text);
     }
 }
