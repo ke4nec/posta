@@ -3127,6 +3127,62 @@ fn folder_menu_lists_the_design_items_and_leaves_the_content_clear() {
 }
 
 #[test]
+fn sync_details_are_reachable_in_the_drawer_and_title_bar() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    let mut profile = Account::preset("reader@example.org");
+    profile.interval = u32::MAX;
+    profile.save(&db, None).unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    let worker = live.workers.get_mut(&profile.id).unwrap();
+    worker.passwords = Some("test".into());
+    worker.status = crate::i18n::Notice::Syncing;
+    worker.progress = Some(crate::sync::SyncProgress {
+        folder: "INBOX".into(),
+        processed: 50,
+        total: None,
+    });
+    let mut h = window(480);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    let status = crate::i18n::label!("sync-status");
+    for width in [480, 760, 820] {
+        h.resize(width, 600);
+        h.settle();
+        h.click(Role::Button, zh::SHOW_NAV);
+        h.settle();
+        let details = h.get(Role::Button, status).rect();
+        let close = h.get(Role::Button, crate::i18n::label!("close-nav")).rect();
+        assert!(
+            details.right() <= close.x && close.right() <= 250.,
+            "{width}: {details:?} {close:?}"
+        );
+        if width == 480 {
+            h.click(Role::Button, status);
+            h.advance(Duration::from_millis(50));
+            h.get(Role::Label, "已读取 50 封");
+            let live = h.app.live.as_mut().unwrap();
+            let worker = live.workers.get_mut(&profile.id).unwrap();
+            worker.progress.as_mut().unwrap().total = Some(120);
+        } else {
+            tab_to(&mut h, Role::Button, status);
+            h.key(Key::Enter);
+        }
+        h.settle();
+        h.get(Role::Label, "42%");
+        h.key(Key::Escape);
+        h.settle();
+        assert!(h.find(Role::Label, "42%").is_none());
+        assert_eq!(h.focused().unwrap().name(), Some(zh::SHOW_NAV));
+    }
+    h.resize(821, 600);
+    h.settle();
+    h.click(Role::Button, "正在同步…");
+    h.settle();
+    h.get(Role::Label, "42%");
+}
+
+#[test]
 fn folder_menu_opens_in_the_drawer_and_leaves_it_for_a_dialog() {
     let (dir, db) = folder_mailbox();
     let mut h = folder_window(&dir);

@@ -220,6 +220,12 @@ impl Posta {
                     ui.text(zh::APP).font_semibold().text_size(19);
                     ui.spacer();
                     if drawer {
+                        if self.live.as_ref().is_some_and(|live| !live.accounts.is_empty())
+                            && action(ui, I::Cloud, crate::i18n::label!("sync-status"))
+                        {
+                            ui.close_dialog("nav");
+                            ui.open_dialog(SYNC_DIALOG);
+                        }
                         if action(ui, I::Close, crate::i18n::label!("close-nav")) {
                             ui.close_dialog("nav");
                         }
@@ -458,6 +464,10 @@ impl Posta {
                             } else {
                                 status.text()
                             };
+                            let status_tip = match (synced, last_text.as_deref()) {
+                                (false, Some(last)) => format!("{primary} · {last}"),
+                                _ => primary.to_owned(),
+                            };
                             let mut edit_account = false;
                             let mut toggle_pause = false;
                             let mut menu_outcome = None;
@@ -485,7 +495,7 @@ impl Posta {
                                         .muted()
                                         .truncate()
                                         .w_fill()
-                                        .tooltip(primary);
+                                        .tooltip(&status_tip);
                                     ui.with_theme(compact, |ui| {
                                         toggle_pause = action(
                                             ui,
@@ -550,10 +560,7 @@ impl Posta {
                                         .clicked();
                                 });
                             }
-                            if let Some(progress) = worker.and_then(|w| w.progress.as_ref()) {
-                                crate::components::sync_progress(ui, progress);
-                            }
-                            if (!synced && last_text.is_some()) || !can_send {
+                            if !can_send {
                                 ui.column()
                                     .w_fill()
                                     .gap(2)
@@ -561,19 +568,14 @@ impl Posta {
                                     .pr(2)
                                     .pb(4)
                                     .children(|ui| {
-                                        if !synced && let Some(last) = last_text.as_deref() {
-                                            ui.text(last).text_size(11).muted().w_fill().truncate();
-                                        }
-                                        if !can_send {
-                                            ui.text(crate::i18n::label!("smtp-pending"))
-                                                .text_sm()
-                                                .text_color(palette.warning);
-                                            edit_account |= ui
-                                                .button(crate::i18n::label!("finish-smtp"))
-                                                .link()
-                                                .small()
-                                                .clicked();
-                                        }
+                                        ui.text(crate::i18n::label!("smtp-pending"))
+                                            .text_sm()
+                                            .text_color(palette.warning);
+                                        edit_account |= ui
+                                            .button(crate::i18n::label!("finish-smtp"))
+                                            .link()
+                                            .small()
+                                            .clicked();
                                     });
                             }
                             if edit_account || switch {

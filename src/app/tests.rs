@@ -4108,9 +4108,29 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
         1
     );
     h.get(Role::Button, "正在同步…");
-    for label in ["发信待配置", "上次同步 12-16 09:25", "已读取 50 封"] {
-        assert!(h.find(Role::Label, label).is_some(), "{label}");
-    }
+    assert!(h.find(Role::Label, "发信待配置").is_some());
+    assert!(h.find(Role::Label, "上次同步 12-16 09:25").is_none());
+    assert!(h.find(Role::Label, "已读取 50 封").is_none());
+    let synced_y = h.get(Role::Label, "发信待配置").rect().y;
+    let sidebar_sync = h
+        .all(Role::Label)
+        .into_iter()
+        .find(|item| item.name() == Some("正在同步…"))
+        .unwrap()
+        .rect();
+    h.move_to((
+        sidebar_sync.x + sidebar_sync.w * 0.5,
+        sidebar_sync.y + sidebar_sync.h * 0.5,
+    ));
+    h.advance(Duration::from_secs(1));
+    assert!(
+        h.find(Role::Label, "正在同步… · 上次同步 12-16 09:25")
+            .is_some()
+    );
+    h.click(Role::Button, "正在同步…");
+    h.advance(Duration::from_millis(50));
+    assert!(h.find(Role::Label, "已读取 50 封").is_some());
+    assert!(h.find(Role::Label, "上次同步 12-16 09:25").is_some());
     let worker = h
         .app
         .live
@@ -4123,6 +4143,14 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
     h.settle();
     assert!(h.find(Role::Label, "42%").is_some());
     capture(&h, "sync-progress");
+    h.click(Role::Button, crate::i18n::label!("close"));
+    h.settle();
+    assert!(h.find(Role::Label, "42%").is_none());
+    assert_eq!(
+        h.get(Role::Label, "发信待配置").rect().y,
+        synced_y,
+        "sidebar progress must not shift account layout height"
+    );
     let worker = h
         .app
         .live
@@ -4132,8 +4160,28 @@ fn sync_progress_shows_receive_state_when_sending_is_unconfigured() {
         .get_mut(&profile.id)
         .unwrap();
     worker.progress = None;
+    worker.status = crate::i18n::Notice::Synced;
+    h.settle();
+    assert_eq!(
+        h.get(Role::Label, "发信待配置").rect().y,
+        synced_y,
+        "switching between Synced and Syncing must not shift sidebar height"
+    );
+    let worker = h
+        .app
+        .live
+        .as_mut()
+        .unwrap()
+        .workers
+        .get_mut(&profile.id)
+        .unwrap();
     worker.status = crate::i18n::Notice::Error(crate::outbox::Error::Auth);
     h.settle();
+    assert_eq!(
+        h.get(Role::Label, "发信待配置").rect().y,
+        synced_y,
+        "switching to auth error must not add a second last-sync line"
+    );
     assert!(h.find(Role::Label, "42%").is_none());
     assert_eq!(
         h.all(Role::Label)
@@ -5895,7 +5943,7 @@ fn ac29_progress_and_errors_follow_language_without_restarting_sync() {
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
-    h.get(Role::Label, "42%");
+    assert!(h.find(Role::Label, "42%").is_none());
     let statuses = |h: &Harness<Posta>, label: &str| {
         h.all(Role::Label)
             .into_iter()
@@ -5903,14 +5951,22 @@ fn ac29_progress_and_errors_follow_language_without_restarting_sync() {
             .count()
     };
     assert_eq!(statuses(&h, "正在同步…"), 1);
-    h.get(Role::Button, "正在同步…");
+    h.click(Role::Button, "正在同步…");
+    h.settle();
+    h.get(Role::Label, "42%");
+    h.click(Role::Button, crate::i18n::label!("close"));
+    h.settle();
     h.click(Role::Button, "切换语言");
     h.settle();
     h.click(Role::MenuItemCheckBox, "English");
     h.settle();
-    h.get(Role::Label, "42%");
+    assert!(h.find(Role::Label, "42%").is_none());
     assert_eq!(statuses(&h, "Syncing…"), 1);
-    h.get(Role::Button, "Syncing…");
+    h.click(Role::Button, "Syncing…");
+    h.settle();
+    h.get(Role::Label, "42%");
+    h.click(Role::Button, crate::i18n::label!("close"));
+    h.settle();
     let worker = h
         .app
         .live

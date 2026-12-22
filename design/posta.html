@@ -246,7 +246,6 @@ button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-o
 .accountInfo .grow { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .accountInfo .ic { width:22px; height:22px; min-height:22px; color:var(--muted) }
 .accountInfo .ic:hover { color:var(--ink) }
-.accountSub { padding:0 2px 4px 21px; color:var(--muted); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .top { padding:0 8px 0 14px; border-bottom:1px solid var(--hairline); gap:8px; min-width:0 }
 .search { background:var(--field); padding:0 5px 0 10px; border-radius:10px; gap:6px; color:var(--muted); height:32px; flex:1; max-width:clamp(360px,38cqw,620px); border:1px solid transparent; transition:background-color var(--ease),border-color var(--ease),box-shadow var(--ease) }
 .search:hover { background:color-mix(in srgb,var(--field) 72%,var(--hover)) }
@@ -727,7 +726,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <h3>账户身份与邮件状态</h3>
       <div class="sampleRow" id="accountSamples"></div>
       <p>同一账户在导航、列表、阅读区和发件人选择器中沿用同一种识别色。账户默认显示完整名称，超出可用宽度时省略截断，悬停可滚动查看完整名称；色点与名称一起显示，回复时可核对完整发件地址。</p>
-      <p>同步状态分两级：顶栏只显示全局摘要和立即同步按钮，摘要可点击查看各账户同步状态；单账户且侧栏可见时不重复显示“已同步”；多账户正常时显示“全部已同步”，异常、同步中或暂停时分别汇总账户数量或状态。侧栏账户行正常时只显示识别色点和“上次同步”时间，同步中、暂停或错误时才显示状态文案，并在下方保留上次成功时间；暂停、编辑账户与管理文件夹（账户菜单）位于账户行右侧。账户与文件夹管理拆分为两级菜单：右键账户或点击账户行“…”打开账户文件夹菜单（新建文件夹、指定映射、置灰的重命名系统文件夹）；右键文件夹或点击列表标题栏“文件夹操作”打开文件夹菜单（固定/取消固定、已固定时置顶、重命名、删除文件夹，回收站与垃圾邮件另含清空项）。点击已展开的账户可收起并返回全部收件箱。</p>
+      <p>同步状态分两级：顶栏只显示全局摘要和立即同步按钮，摘要可点击查看各账户同步状态；单账户且侧栏可见时不重复显示“已同步”；多账户正常时显示“全部已同步”，异常、同步中或暂停时分别汇总账户数量或状态。侧栏账户行固定单行，正常时显示识别色点和“上次同步”时间，同步中、暂停或错误时原地替换为状态文案，不再新增第二行，并将上次成功时间放入悬停提示；暂停、编辑账户与管理文件夹（账户菜单）位于账户行右侧。账户与文件夹管理拆分为两级菜单：右键账户或点击账户行“…”打开账户文件夹菜单（新建文件夹、指定映射、置灰的重命名系统文件夹）；右键文件夹或点击列表标题栏“文件夹操作”打开文件夹菜单（固定/取消固定、已固定时置顶、重命名、删除文件夹，回收站与垃圾邮件另含清空项）。点击已展开的账户可收起并返回全部收件箱。</p>
       <div class="sampleRow" id="mailSamples"></div>
       <div class="stateSamples" id="mailStateSamples" inert aria-label="已读与未读状态对照"></div>
       <p>已读与未读采用多重同时可见的差异，而不只依赖颜色：已读发件人恢复 400 常规字重，主题使用次级文字色；未读发件人与主题为 700 粗体，发件人和时间使用主色，头像左侧显示 8 px 蓝点，并增加低强度蓝色行底。选中行使用更深的选中底色，未读蓝点仍保留，因此“未读”和“当前选中”可以独立识别。该方案结合 Gmail 的字重分层与 Outlook 的左侧未读标识。</p>
@@ -960,6 +959,7 @@ const groups=[
 const screens=Object.assign({},...groups.map(group=>group[3]));
 const ids=Object.keys(screens);
 const accounts=['生活','工作','订阅'];
+const lastSync=['上次同步 10:45','上次同步 10:42','上次同步 09:15'];
 const colors=['var(--life)','var(--work)','var(--digest)'];
 const emails=['muyan@home.example','mu.yan@studio.example','mu@digest.example'];
 const inboxAccounts=['muyan.life@home.example','mu.yan+newsletter@studio.example','mu@digest.example'];
@@ -990,6 +990,7 @@ let navHidden=false, compact=false, zoom=100, undoSeconds=0, lastListTop=0, last
 // 界面目录可直接打开独立场景。应用内跳转沿用当前账户状态和打开来源。
 let zeroAccount=false, skipFailed=false, pendingLink=false, singleAccount=false;
 let sendingPending=false;
+let syncAccount=null;
 let setupOrigin='', localOrigin='', overlayOrigin='', setupFocus='';
 let welcomePending=false;
 let setupPage='manual', welcomeUser='', welcomeDomain='';
@@ -1084,6 +1085,10 @@ function noAccountSidebar(drawer=false) {
 function visibleAccounts() {
   return singleAccount?accounts.slice(0,1):accounts;
 }
+function syncingAccount() {
+  // 全局同步示例中，工作账户还在建立索引。
+  return syncAccount??(singleAccount?0:1);
+}
 function unreadCount() {
   return singleAccount?viewRows('unread').length:unread.size;
 }
@@ -1095,9 +1100,10 @@ function sidebar(drawer=false) {
     const num=messages.filter((m,j)=>m[1]===i&&unread.has(j)).length;
     const folders=Object.entries(folderViews).map(([id,title],j)=>navItem(title,id,['inbox','send','archive','alert','trash','file','folder'][j],'','minor',false,`data-folder-menu="${id}"`)).join('');
     const offline=['offline','missing','queued'].includes(current);
-    const lastSync=['上次同步 10:45','上次同步 10:42','上次同步 09:15'][i];
-    const accountState=offline?'离线':current==='auth'&&i===1?'认证失效':current==='firstSync'&&i===1?'正在同步…':lastSync;
-    const info=`<div class="accountInfo flex">${dot(colors[i])}<span class="grow cut">${accountState}</span>${ic('pause','pause','暂停','',16)}${ic('edit','!identity:'+i,'编辑账户','',16)}${ic('more','!accountMenu:'+i,'管理文件夹','',16)}</div>${accountState!==lastSync?`<div class="accountSub">${lastSync}</div>`:''}`;
+    const syncing=(current==='firstSync'||current==='sync')&&i===syncingAccount();
+    const accountState=offline?'离线':current==='auth'&&i===1?'认证失效':syncing?'正在同步…':lastSync[i];
+    const accountTip=accountState===lastSync[i]?accountState:`${accountState} · ${lastSync[i]}`;
+    const info=`<div class="accountInfo flex">${dot(colors[i])}<span class="grow cut" title="${escape(accountTip)}">${accountState}</span>${ic('pause','pause','暂停','',16)}${ic('edit','!identity:'+i,'编辑账户','',16)}${ic('more','!accountMenu:'+i,'管理文件夹','',16)}</div>`;
     return navItem(inboxAccounts[i],opened?'inbox':'!account:'+i,symbol,num||'','minor',true,`data-account-menu="${i}"`)+info+(opened?`<div style="margin-left:15px">${folders}</div>`:'');
   }).join('');
   return `<aside class="sidebar stack">
@@ -1718,9 +1724,19 @@ function systemLayer(id) {
     case 'removeLast':return destructive('确认移除最后一个邮箱？',
       row('生活',emails[0])+row('本机独有','0 封邮件 · 0 个草稿')+row('待发任务','0 个')+row('整理数据','0 条标签关联 · 0 个提醒')+
       banner('将移除本机账户及其缓存和凭据。服务器原信保留。','danger'),'移除账户','!removeLast');
-    case 'sync':
+    case 'sync': {
       if(singleAccount) return dialog('同步状态',row('生活 · IMAP','近 90 天 · 已同步 42%',progress(42),dot(colors[0])),cancel('!back','关闭'));
-      return dialog('同步状态',row('生活 · IMAP','10:45 同步成功 · 即时收信','<span class="good">已同步</span>',dot(colors[0]))+row('工作 · IMAP','10:42 · 正在补齐近 90 天索引'+progress(42),'42%',dot(colors[1]))+row('订阅 · POP3','上次成功 09:15 · 连接超时',link('重试','retry'),dot(colors[2]))+banner('2 条离线操作需要核对。','warn',link('处理冲突','conflicts')),outline('暂停同步','pause')+primary('全部同步','firstSync'),'cloud',535);
+      const rows=accounts.map((name,i)=>{
+        const title=name+' · '+(i===2?'POP3':'IMAP');
+        if(i===syncingAccount()) {
+          const description=i===1?'10:42 · 正在补齐近 90 天索引':lastSync[i];
+          return row(title,description+progress(42),'42%',dot(colors[i]));
+        }
+        if(i===2) return row(title,'上次成功 09:15 · 连接超时',link('重试','retry'),dot(colors[i]));
+        return row(title,i===0?'10:45 同步成功 · 即时收信':lastSync[i],'<span class="good">已同步</span>',dot(colors[i]));
+      }).join('');
+      return dialog('同步状态',rows+banner('2 条离线操作需要核对。','warn',link('处理冲突','conflicts')),outline('暂停同步','pause')+primary('全部同步','firstSync'),'cloud',535);
+    }
     case 'retry':return note('暂时无法连接',banner('订阅 · 连接超时，30 秒后自动重试。','warn')+row('最后成功同步于 09:15','仍可查找已缓存邮件和编写草稿。',link('代理设置','network')),'firstSync','立即重试','cloud');
     case 'password':return note('更新密码或授权码',row('工作',emails[1],account(1))+group(field('新授权码','','password')+choice('更新范围','收信与发信|仅收信|仅发信'))+hint('验证通过后自动恢复该账户的同步。'),'test','验证并更新','lock');
     case 'conflicts':return dialog('同步冲突',hint('已完成的操作将保留，仅处理下列两封。')+row('周六的骑行路线','生活 · 离线加星时原信已被移动。',link('忽略','!drop')+outline('核对','reconcile'))+row('项目评审安排','工作 · 已复制，原件待处理。',link('忽略','!drop')+outline('仅重做移除','report')),primary('完成','inbox'),'refresh',620);
@@ -2858,6 +2874,7 @@ const english={
 function englishLabel(source,element) {
   if(source==='主题'&&element.closest('.address')) return 'Subject';
   if(Object.hasOwn(english,source)) return english[source];
+  if(source.includes(' · 上次同步 ')) return source.split(' · ').map(part=>english[part]).join(' · ');
   if(/^搜索结果 · \d+$/.test(source)) return source.replace('搜索结果','Search results');
   if(/^已选(择)? \d+ 封(邮件)?$/.test(source)) return source.match(/\d+/)[0]+' selected';
   if(/^12月16日 \d\d:\d\d$/.test(source)) return source.replace('12月16日','Dec 16,');
@@ -3177,6 +3194,7 @@ function navigate(id,fromCatalog=false) {
       !settingNav.some(([,route])=>route===id)&&!['noAccount','skipError','profileError','exit'].includes(id)) return;
     preparePage(id);
   }
+  if(fromCatalog||!['firstSync','sync'].includes(id)) syncAccount=null;
   if(directory.open) directory.close();
   captureDraft();
   if(fromCatalog) {
@@ -3339,6 +3357,7 @@ function activate(action,btn) {
     menuParent=listViews.includes(current)?current:'';
     menuAnchor=btn?{selector:`[data-act="${action}"]`}:null;
   }
+  if(action==='firstSync') syncAccount=null;
   if(action[0]!=='!') return navigate(action);
   const [key,val]=action.slice(1).split(':');
   const index=Number(val);
