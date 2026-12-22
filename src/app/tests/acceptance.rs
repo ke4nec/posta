@@ -3077,8 +3077,11 @@ fn folder_menu_lists_the_design_items_and_leaves_the_content_clear() {
         .into_iter()
         .map(|item| item.name().unwrap().to_owned())
         .collect();
-    assert_eq!(items, ["新建文件夹", "指定映射", "重命名系统文件夹"]);
-    let first_item = h.get(Role::MenuItem, "新建文件夹").rect();
+    assert_eq!(
+        items,
+        ["立即同步", "新建文件夹", "指定映射", "重命名系统文件夹"]
+    );
+    let first_item = h.get(Role::MenuItem, "立即同步").rect();
     assert!(
         h.all(Role::Label).iter().any(|label| {
             label.name() == Some("work@example.org")
@@ -3087,6 +3090,7 @@ fn folder_menu_lists_the_design_items_and_leaves_the_content_clear() {
         }),
         "the heading names the account"
     );
+    assert!(h.get(Role::MenuItem, "立即同步").node.is_disabled());
     assert!(!h.get(Role::MenuItem, "新建文件夹").node.is_disabled());
     assert!(h.get(Role::MenuItem, "重命名系统文件夹").node.is_disabled());
     let menu = h.get(Role::MenuItem, "指定映射").rect();
@@ -3335,11 +3339,41 @@ fn folder_menu_lives_under_its_account_and_explains_disabled_items() {
     assert!(h.find(Role::Button, "管理文件夹").is_none());
     h.click(Role::Button, "管理文件夹 · home@example.org");
     h.settle();
-    for item in ["新建文件夹", "指定映射"] {
+    for item in ["立即同步", "新建文件夹", "指定映射"] {
         assert!(
             h.get(Role::MenuItem, item).node.is_disabled(),
-            "{item} should be disabled for POP3"
+            "{item} should be disabled for paused POP3"
         );
+    }
+    h.key(Key::Escape);
+    h.settle();
+    // Unpaused POP3 and IMAP allow manual sync, and syncing one account leaves the other alone.
+    {
+        let live = h.app.live.as_mut().unwrap();
+        for account in &mut live.accounts {
+            account.paused = false;
+        }
+        for id in ["work", "home"] {
+            live.workers.get_mut(id).unwrap().postpone_sync();
+        }
+    }
+    h.click(Role::Button, "管理文件夹 · home@example.org");
+    h.settle();
+    assert!(!h.get(Role::MenuItem, "立即同步").node.is_disabled());
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    assert!(!h.get(Role::MenuItem, "立即同步").node.is_disabled());
+    h.click(Role::MenuItem, "立即同步");
+    h.settle();
+    {
+        let live = h.app.live.as_mut().unwrap();
+        assert!(live.workers["work"].sync_requested());
+        assert!(!live.workers["home"].sync_requested());
+        for account in &mut live.accounts {
+            account.paused = true;
+        }
     }
     h.key(Key::Escape);
     h.settle();
@@ -3908,7 +3942,12 @@ fn ac29_folder_and_account_menus_in_english() {
         .collect();
     assert_eq!(
         account_items,
-        ["New folder", "Map folder", "Rename system folder"]
+        [
+            "Sync now",
+            "New folder",
+            "Map folder",
+            "Rename system folder"
+        ]
     );
     assert!(
         h.get(Role::MenuItem, "Rename system folder")

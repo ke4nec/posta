@@ -214,6 +214,16 @@ impl Worker {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn postpone_sync(&mut self) {
+        self.next_sync = i64::MAX;
+    }
+
+    #[cfg(test)]
+    pub(super) fn sync_requested(&self) -> bool {
+        self.next_sync == 0
+    }
+
     pub fn poll(&mut self, root: &Path, account: &Account, db: &Store, exit: bool) -> Result<bool> {
         self.poll_at(root, account, db, exit, now())
     }

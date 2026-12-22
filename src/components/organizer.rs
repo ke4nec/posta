@@ -34,6 +34,8 @@ pub enum FolderMenuOutcome {
     Changed,
     /// A folder operation was queued (or prepared for local POP3 confirmation).
     Queued,
+    /// Request an immediate sync for the account owning this menu.
+    Sync,
 }
 
 /// The state change produced by a folder dialog.
@@ -640,6 +642,16 @@ impl Organizer {
         let pop_reason = pop.then_some(crate::i18n::label!("pop-folders-readonly"));
         let busy_reason = busy.then_some(crate::i18n::label!("checking-folders"));
         ui.menu_label(profile.short_name(profiles));
+        let paused_reason = profile.paused.then_some(crate::i18n::label!("paused"));
+        if menu_item(
+            ui,
+            crate::i18n::label!("tray-sync"),
+            cpui::IconName::Refresh,
+            false,
+            paused_reason,
+        ) {
+            return Ok(FolderMenuOutcome::Sync);
+        }
         if menu_item(
             ui,
             crate::i18n::label!("create-folder"),

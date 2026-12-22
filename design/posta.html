@@ -726,7 +726,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <h3>账户身份与邮件状态</h3>
       <div class="sampleRow" id="accountSamples"></div>
       <p>同一账户在导航、列表、阅读区和发件人选择器中沿用同一种识别色。账户默认显示完整名称，超出可用宽度时省略截断，悬停可滚动查看完整名称；色点与名称一起显示，回复时可核对完整发件地址。</p>
-      <p>同步状态分两级：顶栏只显示全局摘要和立即同步按钮，摘要可点击查看各账户同步状态；单账户且侧栏可见时不重复显示“已同步”；多账户正常时显示“全部已同步”，异常、同步中或暂停时分别汇总账户数量或状态。侧栏账户行固定单行，正常时显示识别色点和“上次同步”时间，同步中、暂停或错误时原地替换为状态文案，不再新增第二行，并将上次成功时间放入悬停提示；暂停、编辑账户与管理文件夹（账户菜单）位于账户行右侧。账户与文件夹管理拆分为两级菜单：右键账户或点击账户行“…”打开账户文件夹菜单（新建文件夹、指定映射、置灰的重命名系统文件夹）；右键文件夹或点击列表标题栏“文件夹操作”打开文件夹菜单（固定/取消固定、已固定时置顶、重命名、删除文件夹，回收站与垃圾邮件另含清空项）。点击已展开的账户可收起并返回全部收件箱。</p>
+      <p>同步状态分两级：顶栏只显示全局摘要和立即同步按钮，摘要可点击查看各账户同步状态；单账户且侧栏可见时不重复显示“已同步”；多账户正常时显示“全部已同步”，异常、同步中或暂停时分别汇总账户数量或状态。侧栏账户行固定单行，正常时显示识别色点和“上次同步”时间，同步中、暂停或错误时原地替换为状态文案，不再新增第二行，并将上次成功时间放入悬停提示；暂停、编辑账户与管理文件夹（账户菜单）位于账户行右侧。账户与文件夹管理拆分为两级菜单：右键账户或点击账户行“…”打开账户菜单（立即同步、新建文件夹、指定映射、置灰的重命名系统文件夹）；右键文件夹或点击列表标题栏“文件夹操作”打开文件夹菜单（固定/取消固定、已固定时置顶、重命名、删除文件夹，回收站与垃圾邮件另含清空项）。点击已展开的账户可收起并返回全部收件箱。</p>
       <div class="sampleRow" id="mailSamples"></div>
       <div class="stateSamples" id="mailStateSamples" inert aria-label="已读与未读状态对照"></div>
       <p>已读与未读采用多重同时可见的差异，而不只依赖颜色：已读发件人恢复 400 常规字重，主题使用次级文字色；未读发件人与主题为 700 粗体，发件人和时间使用主色，头像左侧显示 8 px 蓝点，并增加低强度蓝色行底。选中行使用更深的选中底色，未读蓝点仍保留，因此“未读”和“当前选中”可以独立识别。该方案结合 Gmail 的字重分层与 Outlook 的左侧未读标识。</p>
@@ -1383,7 +1383,7 @@ ${msg[4]}
     case 'risk': return issue('此附件只能另存为',row('活动说明.exe','应用程序 · 1.2 MB')+banner('文件名中含有改变文字方向的字符，已移除。可执行文件可能损害计算机，请先核实发件人。','danger')+field('安全文件名','活动说明.exe'),'!saved','另存为');
     case 'nextUnread': return note('已到达列表末尾','当前筛选范围内还有未读邮件。要从第一封未读继续吗？','!firstUnread','从头继续','mail');
     case 'create': return menu([['新建文件夹','newFolder','folder'],['新建标签','newTag','tag'],['新建分组','group','grid'],['新建智能文件夹','advanced','smart'],['添加邮箱','welcome','plus'],['打开本地邮件','chooseFile','file']],'bottom:54px;left:16px');
-    case 'accountMenu': return menu([accounts[accountIndex],['新建文件夹','newFolder','plus'],'','系统文件夹',['指定映射','mapping','folder'],['重命名系统文件夹','','lock']],'top:115px;left:16px');
+    case 'accountMenu': return menu([accounts[accountIndex],['立即同步','!syncAccount:'+accountIndex,'refresh'],['新建文件夹','newFolder','plus'],'','系统文件夹',['指定映射','mapping','folder'],['重命名系统文件夹','','lock']],'top:115px;left:16px');
     case 'folderMenu': {
       const folderId=Object.hasOwn(folderViews,menuFolder)?menuFolder:Object.hasOwn(folderViews,lastView)?lastView:'custom';
       const custom=folderId==='custom';
@@ -3411,6 +3411,10 @@ function activate(action,btn) {
     case 'nav':navHidden=true;render(true);$('[data-act="!showNav"]')?.focus({preventScroll:true});break;
     case 'fold':expanded.has(val)?expanded.delete(val):expanded.add(val);render(true);break;
     case 'account':accountIndex=index;navigate('account');break;
+    case 'syncAccount':
+      syncAccount=index;
+      navigate('firstSync');
+      break;
     case 'accountMenu':
       accountIndex=index;
       menuParent=listViews.includes(current)?current:'';

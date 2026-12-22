@@ -436,6 +436,7 @@ impl Posta {
                                 ui,
                                 outcome,
                                 live,
+                                Some(&account_id),
                                 &mut self.local,
                                 &mut self.message,
                             );
@@ -543,6 +544,7 @@ impl Posta {
                                 ui,
                                 menu_outcome,
                                 live,
+                                Some(&account_id),
                                 &mut self.local,
                                 &mut self.message,
                             );
@@ -627,6 +629,7 @@ impl Posta {
                                                     ui,
                                                     outcome,
                                                     live,
+                                                    None,
                                                     &mut self.local,
                                                     &mut self.message,
                                                 );
@@ -1256,7 +1259,14 @@ impl Posta {
                                 listed,
                             )
                         });
-                        apply_folder_menu(ui, outcome, live, &mut self.local, &mut self.message);
+                        apply_folder_menu(
+                            ui,
+                            outcome,
+                            live,
+                            None,
+                            &mut self.local,
+                            &mut self.message,
+                        );
                         let store = &mut live.store;
                         let trigger = ui
                             .button(crate::i18n::label!("list-actions"))
@@ -1947,6 +1957,7 @@ fn apply_folder_menu(
     ui: &mut Ui<'_>,
     outcome: Option<crate::outbox::Result<FolderMenuOutcome>>,
     live: &mut super::live::Live,
+    account_id: Option<&str>,
     local: &mut Option<super::LocalMail>,
     message: &mut Option<crate::i18n::Notice>,
 ) {
@@ -1965,6 +1976,12 @@ fn apply_folder_menu(
         Some(Ok(FolderMenuOutcome::Opened)) => {
             live.queue = None;
             *local = None;
+        }
+        Some(Ok(FolderMenuOutcome::Sync)) => {
+            if let Some(account) = account_id {
+                live.refresh_account(account);
+                ui.request_repaint();
+            }
         }
         Some(Err(error)) => {
             *message = Some(crate::i18n::Notice::Error(error));
