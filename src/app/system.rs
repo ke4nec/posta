@@ -272,6 +272,12 @@ impl Posta {
             .selected
             .and_then(|id| inbox.visible.iter().position(|row| *row == id));
         self.reading = selected.is_some();
+        if self.reading
+            && let Some(key) = inbox.key()
+            && let Some(live) = &mut self.live
+        {
+            live.actions.defer_folder_task(key);
+        }
         self.local = None;
         self.reader = Reader::new(&self.settings);
         self.reveal_mail();

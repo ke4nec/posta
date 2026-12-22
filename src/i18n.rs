@@ -329,14 +329,14 @@ mod tests {
         init(Language::English);
         for (id, one, two) in [
             (
-                "delete-count",
-                "Permanently delete 1 message?",
-                "Permanently delete 2 messages?",
+                "delete-folder-count",
+                "Home: this folder holds 1 message. Deleting it syncs to the server and removes the favorite.",
+                "Home: this folder holds 2 messages. Deleting it syncs to the server and removes the favorite.",
             ),
             (
-                "delete-count-remove-folder",
-                "Permanently delete 1 message and remove the folder?",
-                "Permanently delete 2 messages and remove the folder?",
+                "clear-folder-count",
+                "Home · 1 message · Only the messages listed now are deleted. Mail that arrives later is kept.",
+                "Home · 2 messages · Only the messages listed now are deleted. Mail that arrives later is kept.",
             ),
             (
                 "unlink-tag-count",
@@ -344,8 +344,10 @@ mod tests {
                 "Remove tag links from 2 messages and keep the messages.",
             ),
         ] {
-            assert_eq!(message(id).arg("count", 1).to_string(), one, "{id}");
-            assert_eq!(message(id).arg("count", 2).to_string(), two, "{id}");
+            let single = message(id).arg("account", "Home").arg("count", 1);
+            let plural = message(id).arg("account", "Home").arg("count", 2);
+            assert_eq!(single.to_string(), one, "{id}");
+            assert_eq!(plural.to_string(), two, "{id}");
         }
         init(Language::Chinese);
     }

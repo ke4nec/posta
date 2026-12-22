@@ -1835,13 +1835,13 @@ fn ac29_pop_folders_translate_without_renaming_imap_or_move_targets() {
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
-    h.get(Role::Link, "home@example.org · 归档");
+    h.get(Role::Link, "归档 · home@example.org");
     h.click(Role::Button, "切换语言");
     h.settle();
     h.click(Role::MenuItemCheckBox, "English");
     h.settle();
-    h.get(Role::Link, "work@example.org · 归档");
-    h.get(Role::Link, "home@example.org · Archive");
+    h.get(Role::Link, "归档 · work@example.org");
+    h.get(Role::Link, "Archive · home@example.org");
     let actions = &mut h.app.live.as_mut().unwrap().actions;
     actions.selecting = true;
     actions.keys.insert(2);
@@ -1853,10 +1853,38 @@ fn ac29_pop_folders_translate_without_renaming_imap_or_move_targets() {
     h.click(Role::MenuItem, "Move to Archive");
     h.settle();
     assert_eq!(db.locate(2).unwrap().folder, "归档");
-    h.click(Role::Link, "home@example.org · Archive");
+    h.click(Role::Link, "Archive · home@example.org");
     h.settle();
     h.get(Role::Label, "Archive");
     assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+    db.0.execute("INSERT INTO roles VALUES('home','junk','垃圾邮件')", [])
+        .unwrap();
+    h.secondary_click_at(h.get(Role::Link, "Junk").center());
+    h.settle();
+    h.get(Role::MenuItem, "Empty Junk");
+    h.click(Role::MenuItem, "Add to favorites");
+    snapshot(&mut h);
+    h.settle();
+    h.click(Role::Link, "Junk · home@example.org");
+    h.settle();
+    h.click(Role::Button, "Folder actions");
+    h.settle();
+    h.get(Role::MenuItem, "Empty Junk");
+    h.click(Role::MenuItem, "Unpin");
+    snapshot(&mut h);
+    h.settle();
+    h.click(Role::Button, "List actions");
+    h.settle();
+    h.click(Role::MenuItem, "Empty Junk");
+    h.settle();
+    h.get(Role::Heading, "Empty “Junk”?");
+    assert!(h.all(Role::Label).iter().any(|label| {
+        label
+            .name()
+            .is_some_and(|text| text.starts_with("home@example.org · 0 messages"))
+    }));
+    h.click(Role::Button, "Cancel");
+    h.settle();
     crate::i18n::init(Language::Chinese);
 }
 
@@ -3014,6 +3042,948 @@ fn folder_mailbox() -> (tempfile::TempDir, Store) {
     (dir, db)
 }
 
+fn folder_window(dir: &tempfile::TempDir) -> Harness<Posta> {
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.settings.auto_read = 255;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Link, "Trips · work@example.org");
+    h.settle();
+    h
+}
+
+/// The operation the IMAP account has queued: its kind, state and target name.
+fn queued_folder_operation(db: &Store) -> Option<(String, String, String)> {
+    db.0.query_row(
+        "SELECT operation,state,target FROM folder_ops WHERE account='work'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .ok()
+}
+
+#[test]
+fn folder_menu_lists_the_design_items_and_leaves_the_content_clear() {
+    let (dir, db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    assert!(h.find(Role::Button, "收起文件夹").is_none());
+    // Account-level menu hangs off the account row and lists only account actions.
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    let items: Vec<_> = h
+        .all(Role::MenuItem)
+        .into_iter()
+        .map(|item| item.name().unwrap().to_owned())
+        .collect();
+    assert_eq!(items, ["新建文件夹", "指定映射", "重命名系统文件夹"]);
+    let first_item = h.get(Role::MenuItem, "新建文件夹").rect();
+    assert!(
+        h.all(Role::Label).iter().any(|label| {
+            label.name() == Some("work@example.org")
+                && label.rect().y < first_item.y
+                && (label.rect().x - first_item.x).abs() < 12.
+        }),
+        "the heading names the account"
+    );
+    assert!(!h.get(Role::MenuItem, "新建文件夹").node.is_disabled());
+    assert!(h.get(Role::MenuItem, "重命名系统文件夹").node.is_disabled());
+    let menu = h.get(Role::MenuItem, "指定映射").rect();
+    let trigger = h.get(Role::Button, "管理文件夹 · work@example.org").rect();
+    assert!(
+        menu.right() > trigger.x && menu.x < trigger.right() && menu.right() <= 1280.,
+        "the menu should float beside its trigger: {menu:?} vs {trigger:?}"
+    );
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.all(Role::MenuItem).is_empty());
+    // Folder-level menu lists only actions for the current folder.
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    let items: Vec<_> = h
+        .all(Role::MenuItem)
+        .into_iter()
+        .map(|item| item.name().unwrap().to_owned())
+        .collect();
+    assert_eq!(items, ["取消固定", "置顶", "重命名", "删除文件夹"]);
+    assert!(
+        h.find(Role::Label, "Trips · work@example.org").is_some(),
+        "the heading names the folder and its account"
+    );
+    assert!(!h.get(Role::MenuItem, "重命名").node.is_disabled());
+    assert!(
+        h.get(Role::MenuItem, "删除文件夹").node.is_disabled(),
+        "the server has not shown that it can expunge precisely"
+    );
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, "列表操作");
+    h.settle();
+    assert!(h.find(Role::MenuItem, "管理文件夹").is_none());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(db.folder_task("work").unwrap().is_none());
+}
+
+#[test]
+fn folder_menu_opens_in_the_drawer_and_leaves_it_for_a_dialog() {
+    let (dir, db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    db.pin("work", "Trips", false).unwrap();
+    h.resize(480, 600);
+    h.settle();
+    h.click(Role::Button, zh::SHOW_NAV);
+    h.settle();
+    // Even in a 480x600 short drawer, the account row menu trigger stays inside the drawer and above the footer.
+    let short_trigger = h.get(Role::Button, "管理文件夹 · work@example.org").rect();
+    assert!(
+        short_trigger.right() <= 250.
+            && short_trigger.bottom() <= h.get(Role::Button, "设置").rect().y,
+        "{short_trigger:?}"
+    );
+    h.resize(480, 800);
+    h.settle();
+    // The drawer body scrolls above its footer, which covers what lies below it.
+    let trigger = h.get(Role::Button, "管理文件夹 · work@example.org").rect();
+    assert!(
+        trigger.bottom() <= h.get(Role::Button, "设置").rect().y,
+        "{trigger:?}"
+    );
+    let trips_center = h.get(Role::Link, "Trips").center();
+    h.secondary_click_at(trips_center);
+    h.settle();
+    assert!(
+        h.find(Role::Button, "关闭导航").is_some(),
+        "the drawer stays while its menu is open"
+    );
+    assert!(h.find(Role::Button, "收起文件夹").is_none());
+    h.click(Role::MenuItem, "固定到常用");
+    h.settle();
+    assert_eq!(
+        db.catalog().unwrap().pins,
+        [("work".into(), "Trips".into())]
+    );
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    h.click(Role::MenuItem, "新建文件夹");
+    h.settle();
+    assert!(
+        h.find(Role::Button, "关闭导航").is_none(),
+        "the drawer closes behind a dialog"
+    );
+    assert!(h.find(Role::TextInput, "文件夹名称").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::TextInput, "文件夹名称").is_none());
+    assert!(db.folder_task("work").unwrap().is_none());
+}
+
+#[test]
+fn new_folder_dialog_refuses_a_taken_name_and_queues_the_creation() {
+    let (dir, db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    h.click(Role::MenuItem, "新建文件夹");
+    h.settle();
+    assert!(h.get(Role::Button, "保存").node.is_disabled());
+    h.click(Role::TextInput, "文件夹名称");
+    h.type_text("Trips");
+    h.settle();
+    h.click(Role::Button, "保存");
+    h.settle();
+    assert!(
+        h.find(Role::Label, "同一账户下已有同名文件夹").is_some(),
+        "a name the account already has is refused before the server is asked"
+    );
+    assert!(db.folder_task("work").unwrap().is_none());
+    h.click(Role::TextInput, "文件夹名称");
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("Receipts");
+    h.key(Key::Enter);
+    h.settle();
+    assert!(h.find(Role::TextInput, "文件夹名称").is_none());
+    assert_eq!(
+        queued_folder_operation(&db),
+        Some(("create".into(), "ready".into(), "Receipts".into()))
+    );
+    // Server operations wait, but local favorites can still be edited.
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    assert!(h.get(Role::MenuItem, "新建文件夹").node.is_disabled());
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    assert!(!h.get(Role::MenuItem, "置顶").node.is_disabled());
+    assert!(!h.get(Role::MenuItem, "取消固定").node.is_disabled());
+    assert!(h.get(Role::MenuItem, "重命名").node.is_disabled());
+    h.click(Role::MenuItem, "取消固定");
+    snapshot(&mut h);
+    h.settle();
+    assert!(db.catalog().unwrap().pins.is_empty());
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "固定到常用");
+    snapshot(&mut h);
+    h.settle();
+    assert_eq!(
+        db.catalog().unwrap().pins,
+        [("work".into(), "Trips".into())]
+    );
+}
+
+#[test]
+fn folder_menu_lives_under_its_account_and_explains_disabled_items() {
+    let (dir, db) = folder_mailbox();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.settings.auto_read = 255;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    // On the unified inbox, no account folder tree or global folder button clutters the sidebar.
+    assert!(h.find(Role::Button, "管理文件夹").is_none());
+    assert!(h.find(Role::Button, "打开本地邮件").is_none());
+    assert!(h.find(Role::Button, "添加邮箱").is_some());
+    h.click(Role::Button, "新建");
+    h.settle();
+    assert!(h.find(Role::MenuItem, "添加邮箱").is_some());
+    assert!(h.find(Role::MenuItem, "打开本地邮件").is_some());
+    h.click(Role::MenuItem, "添加邮箱");
+    h.settle();
+    assert!(h.find(Role::Button, "取消").is_some());
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(h.find(Role::Button, "取消").is_none());
+    // At the 180px minimum sidebar width, the account row's menu trigger stays inside the sidebar.
+    h.app.nav = 180.;
+    h.settle();
+    assert!(
+        h.get(Role::Button, "管理文件夹 · work@example.org")
+            .rect()
+            .right()
+            <= 180.
+    );
+    h.app.nav = 220.;
+    h.settle();
+    // Selecting Drafts keeps the queue open and account trees collapsed.
+    h.click(Role::Link, "草稿箱");
+    h.settle();
+    assert!(h.app.live.as_ref().unwrap().queue.is_some());
+    assert!(h.find(Role::Button, "管理文件夹").is_none());
+    // Selecting a POP3 account expands its folder tree without any standalone manage-folders row.
+    h.click(Role::Link, "home@example.org");
+    h.settle();
+    assert!(h.find(Role::Button, "管理文件夹").is_none());
+    h.click(Role::Button, "管理文件夹 · home@example.org");
+    h.settle();
+    for item in ["新建文件夹", "指定映射"] {
+        assert!(
+            h.get(Role::MenuItem, item).node.is_disabled(),
+            "{item} should be disabled for POP3"
+        );
+    }
+    h.key(Key::Escape);
+    h.settle();
+    // Selecting an IMAP account expands only its folders; account actions live on its row button.
+    h.click(Role::Link, "work@example.org");
+    h.settle();
+    let work = h.get(Role::Link, "work@example.org").rect();
+    let trips = h.get(Role::Link, "Trips").rect();
+    assert!(trips.x > work.x);
+    assert!(h.find(Role::Button, "管理文件夹").is_none());
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    assert!(!h.get(Role::MenuItem, "新建文件夹").node.is_disabled());
+    h.key(Key::Escape);
+    h.settle();
+    // Right-clicking a custom server folder opens its folder menu.
+    let trips_center = h.get(Role::Link, "Trips").center();
+    h.secondary_click_at(trips_center);
+    h.settle();
+    assert!(h.find(Role::Label, "Trips · work@example.org").is_some());
+    assert!(!h.get(Role::MenuItem, "重命名").node.is_disabled());
+    assert!(h.find(Role::MenuItem, "新建文件夹").is_none());
+    h.key(Key::Escape);
+    h.settle();
+    // Right-clicking Trash exposes emptying directly in the folder menu.
+    let trash_center = h.get(Role::Link, "Trash").center();
+    h.secondary_click_at(trash_center);
+    h.settle();
+    assert!(h.find(Role::Label, "Trash · work@example.org").is_some());
+    assert!(h.find(Role::MenuItem, "清空回收站").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    // Right-clicking a junk-mapped folder exposes emptying junk directly.
+    db.0.execute_batch(
+        "INSERT INTO folders VALUES('work','Junk',1);
+         INSERT INTO roles VALUES('work','junk','Junk');
+         INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+         VALUES(9,'work','Trash',1,99,unixepoch(),'测试','a@example.org','已删邮件','',0,0,0);",
+    )
+    .unwrap();
+    h.app.live.as_mut().unwrap().reload = true;
+    snapshot(&mut h);
+    h.settle();
+    let junk_center = h.get(Role::Link, "Junk").center();
+    h.secondary_click_at(junk_center);
+    h.settle();
+    assert!(h.find(Role::MenuItem, "清空垃圾邮件").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    // Clicking the expanded account collapses it back to the unified inbox.
+    h.click(Role::Link, "work@example.org");
+    h.settle();
+    assert!(matches!(
+        h.app.inbox.as_ref().unwrap().folder,
+        crate::components::library::Folder::Inbox
+    ));
+    assert!(h.find(Role::Link, "Trips").is_none());
+    // Right-clicking a collapsed account opens its account menu.
+    let work_center = h.get(Role::Link, "work@example.org").center();
+    h.secondary_click_at(work_center);
+    h.settle();
+    assert!(h.find(Role::MenuItem, "新建文件夹").is_some());
+    assert!(h.find(Role::MenuItem, "指定映射").is_some());
+    assert!(h.find(Role::MenuItem, "重命名").is_none());
+    h.key(Key::Escape);
+    h.settle();
+    // On a search including deleted mail (not a server folder view), neither list menu offers
+    // clearing the selected trashed mail's folder.
+    let inbox = h.app.inbox.as_mut().unwrap();
+    inbox.library.start(
+        Criteria {
+            include_deleted: true,
+            keyword: "已删邮件".into(),
+            ..Default::default()
+        },
+        &mut inbox.query,
+    );
+    inbox.refresh();
+    h.settle();
+    h.click(Role::Label, "已删邮件");
+    h.settle();
+    for trigger in ["文件夹操作", "列表操作"] {
+        h.click(Role::Button, trigger);
+        h.settle();
+        if trigger == "文件夹操作" {
+            assert!(h.find(Role::Label, "Trash · work@example.org").is_some());
+        }
+        assert!(h.find(Role::MenuItem, "清空回收站").is_none());
+        h.key(Key::Escape);
+        h.settle();
+    }
+    assert!(db.folder_task("work").unwrap().is_none());
+}
+
+#[test]
+fn search_menus_follow_the_result_instead_of_the_previous_folder() {
+    let (dir, db) = folder_mailbox();
+    db.pin("work", "Trash", true).unwrap();
+    let mut h = folder_window(&dir);
+    for folder in ["Trash", "Trips"] {
+        h.click(Role::Link, &format!("{folder} · work@example.org"));
+        h.settle();
+        let inbox = h.app.inbox.as_mut().unwrap();
+        inbox.library.start(
+            Criteria {
+                accounts: vec!["home".into()],
+                ..Default::default()
+            },
+            &mut inbox.query,
+        );
+        inbox.refresh();
+        h.settle();
+        assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(2));
+        for trigger in ["文件夹操作", "列表操作"] {
+            h.click(Role::Button, trigger);
+            h.settle();
+            if trigger == "文件夹操作" {
+                h.get(Role::Label, "收件箱 · home@example.org");
+            }
+            assert!(h.find(Role::MenuItem, "清空回收站").is_none());
+            h.key(Key::Escape);
+            h.settle();
+        }
+    }
+}
+
+#[test]
+fn pop_folder_menus_pin_and_clear_the_local_storage_name() {
+    let (dir, db) = folder_mailbox();
+    db.0.execute_batch(
+        "INSERT INTO folders VALUES('home','回收站',0);
+         INSERT INTO roles VALUES('home','trash','回收站');
+         UPDATE messages SET folder='回收站' WHERE account='home';",
+    )
+    .unwrap();
+    let mut h = folder_window(&dir);
+    h.click(Role::Link, "home@example.org");
+    h.settle();
+    h.secondary_click_at(h.get(Role::Link, "回收站").center());
+    h.settle();
+    h.get(Role::MenuItem, "清空回收站");
+    h.click(Role::MenuItem, "固定到常用");
+    snapshot(&mut h);
+    h.settle();
+    h.click(Role::Link, "回收站 · home@example.org");
+    h.settle();
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.get(Role::MenuItem, "清空回收站");
+    h.click(Role::MenuItem, "取消固定");
+    snapshot(&mut h);
+    h.settle();
+    assert_eq!(
+        db.catalog().unwrap().pins,
+        [("work".into(), "Trips".into())]
+    );
+    h.click(Role::Button, "列表操作");
+    h.settle();
+    h.click(Role::MenuItem, "清空回收站");
+    h.settle();
+    h.get(Role::Heading, "清空“回收站”？");
+    assert_eq!(db.folder_task("home").unwrap().unwrap().count, 1);
+    h.click(Role::Button, "永久删除");
+    snapshot(&mut h);
+    assert!(db.locate(2).is_err());
+    assert_eq!(db.locate(1).unwrap().folder, "Trips");
+}
+
+#[test]
+fn rename_folder_dialog_starts_from_the_current_name() {
+    let (dir, db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    assert!(!h.get(Role::MenuItem, "重命名").node.is_disabled());
+    h.click(Role::MenuItem, "重命名");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, "文件夹名称").node.value(),
+        Some("Trips")
+    );
+    h.click(Role::Button, "保存");
+    h.settle();
+    assert!(
+        h.find(Role::TextInput, "文件夹名称").is_none(),
+        "an unchanged name only closes the dialog"
+    );
+    assert!(db.folder_task("work").unwrap().is_none());
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "重命名");
+    h.settle();
+    h.click(Role::TextInput, "文件夹名称");
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("Tours");
+    h.click(Role::Button, "保存");
+    h.settle();
+    let task = db.folder_task("work").unwrap().unwrap();
+    assert_eq!(
+        (task.folder.as_str(), task.operation.as_str()),
+        ("Trips", "rename")
+    );
+    assert_eq!(
+        queued_folder_operation(&db).map(|(_, _, target)| target),
+        Some("Tours".into())
+    );
+}
+
+#[test]
+fn a_changed_folder_version_dismisses_the_preview_without_deleting_mail() {
+    let (dir, mut db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    db.0.execute("INSERT INTO capabilities VALUES('work',1)", [])
+        .unwrap();
+    db.request_folder("work", "Trips", "remove", "").unwrap();
+    db.0.execute_batch(
+        "UPDATE folder_ops SET state='preview';
+         INSERT INTO actions(message,account,folder,validity,uid,subject,kind,target,phase,due)
+         VALUES(1,'work','Trips',1,10,'Trips','delete','','preview',0);",
+    )
+    .unwrap();
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.settle();
+    h.get(Role::Button, "删除文件夹");
+    db.0.execute(
+        "UPDATE folders SET validity=2 WHERE account='work' AND name='Trips'",
+        [],
+    )
+    .unwrap();
+    h.click(Role::Button, "删除文件夹");
+    h.settle();
+    assert!(h.find(Role::Button, "删除文件夹").is_none());
+    assert_eq!(
+        h.app.message.map(crate::i18n::Notice::text),
+        Some("文件夹状态已变化，请重新核对后再操作")
+    );
+    assert!(db.folder_task("work").unwrap().is_none());
+    assert_eq!(
+        db.0.query_row("SELECT count(*) FROM actions", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(db.locate(1).unwrap().folder, "Trips");
+}
+
+#[test]
+fn rename_folder_explains_pending_mail_actions() {
+    let (dir, mut db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    db.change(1, crate::organize::Change::Star(true)).unwrap();
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "重命名");
+    h.settle();
+    h.click(Role::TextInput, "文件夹名称");
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("Tours");
+    h.click(Role::Button, "保存");
+    h.settle();
+    h.get(Role::Label, "请先同步此文件夹的邮件操作或处理冲突");
+    assert!(db.folder_task("work").unwrap().is_none());
+}
+
+#[test]
+fn folder_confirmation_stays_with_the_scan_shown_on_pointer_down() {
+    let (dir, mut db) = folder_mailbox();
+    let mut second = Account::preset("other@example.org");
+    second.id = "other".into();
+    second.paused = true;
+    second.save(&db, None).unwrap();
+    db.0.execute_batch(
+        "INSERT INTO folders VALUES('other','Trash',1);
+         INSERT INTO roles VALUES('other','trash','Trash');
+         INSERT INTO capabilities VALUES('work',1),('other',1);",
+    )
+    .unwrap();
+    let mut h = folder_window(&dir);
+    for account in ["work", "other"] {
+        db.request_folder(account, "Trash", "clear", "").unwrap();
+    }
+    let finish_scan = |account: &str| {
+        db.0.execute(
+            "UPDATE folder_ops SET state='preview' WHERE account=?1",
+            [account],
+        )
+        .unwrap();
+        db.0.execute(
+            "INSERT INTO actions(message,account,folder,validity,uid,subject,kind,target,phase,due)
+             VALUES(0,?1,'Trash',1,10,'Trash','delete','','preview',0)",
+            [account],
+        )
+        .unwrap();
+    };
+    finish_scan("other");
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.settle();
+    h.get(Role::Heading, "清空“Trash”？");
+    assert!(h.all(Role::Label).iter().any(|label| {
+        label
+            .name()
+            .is_some_and(|text| text.starts_with("other@example.org · 1 封"))
+    }));
+    let confirm = h.get(Role::Button, "永久删除").center();
+    h.press_at(confirm);
+    // The account listed first finishes between pressing and releasing the same button.
+    finish_scan("work");
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.release_at(confirm);
+    h.settle();
+    let ready: String =
+        db.0.query_row(
+            "SELECT account FROM actions WHERE phase='ready'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ready, "other");
+    assert!(db.folder_task("other").unwrap().is_none());
+    assert_eq!(db.folder_task("work").unwrap().unwrap().count, 1);
+    assert!(h.all(Role::Label).iter().any(|label| {
+        label
+            .name()
+            .is_some_and(|text| text.starts_with("work@example.org · 1 封"))
+    }));
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(db.folder_task("work").unwrap().is_none());
+}
+
+#[test]
+fn deleting_and_clearing_ask_before_the_server_is_touched() {
+    let (dir, db) = folder_mailbox();
+    db.0.execute_batch("
+        INSERT INTO folders VALUES('work','Drafts',0);
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES(3,'work','Drafts',0,1,unixepoch(),'测试','a@example.org','草稿一','',1,0,0),
+              (4,'work','Drafts',0,2,unixepoch(),'测试','a@example.org','草稿二','',1,0,0);
+    ")
+    .unwrap();
+    db.0.execute("INSERT INTO capabilities VALUES('work',1)", [])
+        .unwrap();
+    db.pin("work", "Drafts", true).unwrap();
+    db.pin("work", "Trash", true).unwrap();
+    let mut h = folder_window(&dir);
+    h.click(Role::Link, "Drafts · work@example.org");
+    h.settle();
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    assert!(!h.get(Role::MenuItem, "删除文件夹").node.is_disabled());
+    h.click(Role::MenuItem, "删除文件夹");
+    snapshot(&mut h);
+    h.settle();
+    assert!(
+        h.find(Role::Heading, "删除“Drafts”？").is_some(),
+        "a local folder is counted at once and asks first"
+    );
+    assert!(
+        h.find(
+            Role::Label,
+            "work@example.org的这个文件夹含 2 封邮件。删除将同步到服务器，并移除常用入口。"
+        )
+        .is_some()
+    );
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(db.folder_task("work").unwrap().is_none());
+    assert!(
+        db.folders()
+            .unwrap()
+            .contains(&("work".into(), "Drafts".into()))
+    );
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "删除文件夹");
+    snapshot(&mut h);
+    h.settle();
+    h.click(Role::Button, "删除文件夹");
+    h.settle();
+    let task = db.folder_task("work").unwrap().unwrap();
+    assert_eq!(
+        (task.operation.as_str(), task.state.as_str()),
+        ("delete_empty", "ready")
+    );
+    // Emptying sits with the list of the trash, and the server is scanned before anything is asked.
+    db.0.execute("DELETE FROM folder_ops", []).unwrap();
+    h.click(Role::Link, "Trash · work@example.org");
+    h.settle();
+    h.click(Role::Button, "列表操作");
+    h.settle();
+    h.click(Role::MenuItem, "清空回收站");
+    snapshot(&mut h);
+    h.settle();
+    assert_eq!(
+        queued_folder_operation(&db).map(|(operation, _, _)| operation),
+        Some("clear".into())
+    );
+    assert!(h.find(Role::Button, "永久删除").is_none());
+    db.0.execute_batch(
+        "
+        UPDATE folder_ops SET state='preview';
+        INSERT INTO actions(message,account,folder,validity,uid,subject,kind,target,phase,due)
+            VALUES(1,'work','Trash',1,10,'发票副本','delete','','preview',0);
+    ",
+    )
+    .unwrap();
+    h.app.live.as_mut().unwrap().refresh();
+    h.settle();
+    assert!(h.find(Role::Heading, "清空“Trash”？").is_some());
+    assert!(h.find(Role::Button, "永久删除").is_some());
+    assert!(
+        h.find(
+            Role::Label,
+            "work@example.org · 1 封 · 只清除当前确认的邮件，保留之后收到的新信。 相关标签关联和提醒将被清除，操作无法撤销。"
+        )
+        .is_some()
+    );
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(db.folder_task("work").unwrap().is_none());
+    // Deleting an empty local folder uses the dedicated empty wording.
+    db.0.execute_batch("INSERT INTO folders VALUES('work','Empty',0);")
+        .unwrap();
+    db.pin("work", "Empty", true).unwrap();
+    h.app.live.as_mut().unwrap().reload = true;
+    snapshot(&mut h);
+    h.settle();
+    h.click(Role::Link, "Empty · work@example.org");
+    h.settle();
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "删除文件夹");
+    snapshot(&mut h);
+    h.settle();
+    assert!(h.find(Role::Heading, "删除“Empty”？").is_some());
+    assert!(
+        h.find(
+            Role::Label,
+            "work@example.org的这个文件夹是空的。删除将同步到服务器，并移除常用入口。"
+        )
+        .is_some()
+    );
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(db.folder_task("work").unwrap().is_none());
+}
+
+#[test]
+fn mapping_dialog_assigns_a_special_folder_that_is_missing() {
+    let (dir, db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    h.click(Role::MenuItem, "指定映射");
+    h.settle();
+    assert!(
+        h.find(Role::Label, "work@example.org").is_some(),
+        "the mapping dialog names its account even when there is only one IMAP account"
+    );
+    let unassigned: Vec<_> = h
+        .all(Role::Button)
+        .into_iter()
+        .filter(|button| button.name() == Some("未指定"))
+        .collect();
+    assert_eq!(
+        unassigned.len(),
+        4,
+        "only the unmapped roles offer a choice"
+    );
+    // The roles are listed in the order of the design; archive comes second.
+    h.click_at(unassigned[1].center());
+    h.settle();
+    h.click(Role::MenuItem, "Trips");
+    h.settle();
+    assert_eq!(db.role("work", "archive").unwrap(), "Trips");
+    assert!(h.find(Role::Label, "Trips").is_some());
+    let unassigned = h
+        .all(Role::Button)
+        .into_iter()
+        .filter(|button| button.name() == Some("未指定"))
+        .count();
+    assert_eq!(unassigned, 3);
+    // A folder that became special is no longer a candidate for the other roles.
+    let next = h
+        .all(Role::Button)
+        .into_iter()
+        .find(|button| button.name() == Some("未指定"))
+        .unwrap();
+    h.click_at(next.center());
+    h.settle();
+    assert!(h.find(Role::MenuItem, "Trips").is_none());
+    assert!(h.find(Role::MenuItem, "Reports").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, "完成");
+    h.settle();
+    assert!(h.find(Role::Button, "完成").is_none());
+}
+
+#[test]
+fn a_move_without_its_folder_offers_to_choose_it() {
+    let (dir, db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    wait_until(&mut h, |app| {
+        app.live
+            .as_ref()
+            .is_some_and(|live| live.body.is_some() && !live.reading())
+    });
+    h.settle();
+    h.click(Role::Button, "归档");
+    h.settle();
+    assert!(h.find(Role::Button, "指定文件夹").is_some());
+    assert!(h.find(Role::Button, "收起文件夹").is_none());
+    h.click(Role::Button, "指定文件夹");
+    h.settle();
+    assert!(h.find(Role::Button, "完成").is_some());
+    let unassigned = h
+        .all(Role::Button)
+        .into_iter()
+        .filter(|button| button.name() == Some("未指定"))
+        .count();
+    assert_eq!(unassigned, 4);
+    h.click(Role::Button, "完成");
+    h.settle();
+    assert_eq!(db.locate(1).unwrap().folder, "Trips");
+}
+
+#[test]
+fn a_stopped_folder_operation_is_reported_until_acknowledged() {
+    let (dir, db) = folder_mailbox();
+    db.0.execute(
+        "INSERT INTO folder_ops VALUES('work','Trips',1,'rename','Tours','failed')",
+        [],
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.settings.auto_read = 255;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    assert!(h.find(Role::Button, "知道了").is_some());
+    h.click(Role::Button, "知道了");
+    h.settle();
+    assert!(db.folder_task("work").unwrap().is_none());
+    assert!(h.find(Role::Button, "知道了").is_none());
+}
+
+#[test]
+#[ignore = "AC-29 changes process-wide CPUI language."]
+fn ac29_folder_and_account_menus_in_english() {
+    use crate::settings::Language;
+    crate::i18n::init(Language::Chinese);
+    let (dir, _db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    h.click(Role::Button, "切换语言");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "English");
+    h.settle();
+    // Account-level menu in English.
+    h.click(Role::Button, "Manage folders · work@example.org");
+    h.settle();
+    let account_items: Vec<_> = h
+        .all(Role::MenuItem)
+        .into_iter()
+        .map(|item| item.name().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        account_items,
+        ["New folder", "Map folder", "Rename system folder"]
+    );
+    assert!(
+        h.get(Role::MenuItem, "Rename system folder")
+            .node
+            .is_disabled()
+    );
+    assert!(h.get(Role::MenuItem, "Rename system folder").rect().right() <= 1280.);
+    h.key(Key::Escape);
+    h.settle();
+    // Folder-level menu in English.
+    h.click(Role::Button, "Folder actions");
+    h.settle();
+    let folder_items: Vec<_> = h
+        .all(Role::MenuItem)
+        .into_iter()
+        .map(|item| item.name().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        folder_items,
+        ["Unpin", "Pin to top", "Rename", "Delete folder"]
+    );
+    assert!(h.get(Role::MenuItem, "Delete folder").rect().right() <= 1280.);
+    h.key(Key::Escape);
+    h.settle();
+    // Right-clicking Trash under the expanded account exposes Empty Trash in English.
+    let trash_center = h.get(Role::Link, "Trash").center();
+    h.secondary_click_at(trash_center);
+    h.settle();
+    assert!(h.find(Role::MenuItem, "Empty Trash").is_some());
+    assert!(h.get(Role::MenuItem, "Empty Trash").rect().right() <= 1280.);
+    h.key(Key::Escape);
+    h.settle();
+    // Narrow 480x600 drawer keeps the English account menu inside the viewport.
+    h.resize(480, 600);
+    h.settle();
+    h.click(Role::Button, "Show sidebar");
+    h.settle();
+    h.click(Role::Button, "Manage folders · work@example.org");
+    h.settle();
+    let menu_item = h.get(Role::MenuItem, "Rename system folder").rect();
+    assert!(
+        menu_item.x >= 0. && menu_item.right() <= 480.,
+        "{menu_item:?}"
+    );
+    h.key(Key::Escape);
+    h.settle();
+    crate::i18n::init(Language::Chinese);
+}
+
+#[test]
+fn reminder_allows_new_folder_decisions_while_the_same_mail_is_open() {
+    let (dir, mut db) = folder_mailbox();
+    db.0.execute_batch(
+        "INSERT INTO folders VALUES('home','回收站',0);
+         INSERT INTO roles VALUES('home','trash','回收站');
+         UPDATE messages SET folder='回收站' WHERE account='home';",
+    )
+    .unwrap();
+    let mut h = folder_window(&dir);
+    let now = crate::outbox::now();
+    db.schedule(1, now - 10, now - 20).unwrap();
+    let (token, _) = due_notice(&mut h, &mut db, now);
+    assert!(h.app.activate_reminder(&token));
+    h.settle();
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "重命名");
+    h.settle();
+    h.click(Role::TextInput, "文件夹名称");
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("Tours");
+    h.click(Role::Button, "保存");
+    h.settle();
+    assert_eq!(db.folder_task("work").unwrap().unwrap().state, "ready");
+    db.0.execute(
+        "UPDATE folder_ops SET state='failed' WHERE account='work'",
+        [],
+    )
+    .unwrap();
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+    h.click(Role::Button, "知道了");
+    h.settle();
+    assert!(db.folder_task("work").unwrap().is_none());
+    db.request_folder("home", "回收站", "clear", "").unwrap();
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.settle();
+    h.get(Role::Heading, "清空“回收站”？");
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(db.folder_task("home").unwrap().is_none());
+    assert_eq!(db.locate(2).unwrap().folder, "回收站");
+}
+
+#[test]
+fn reminder_defers_only_the_interrupted_folder_decision() {
+    let (dir, mut db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    db.request_folder("work", "", "create", "New").unwrap();
+    db.0.execute(
+        "UPDATE folder_ops SET state='failed' WHERE account='work'",
+        [],
+    )
+    .unwrap();
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.settle();
+    h.get(Role::Button, "知道了");
+    h.app.locate_mail(1);
+    h.settle();
+    assert!(h.find(Role::Button, "知道了").is_none());
+    db.0.execute_batch(
+        "INSERT INTO folders VALUES('home','回收站',0);
+         INSERT INTO roles VALUES('home','trash','回收站');",
+    )
+    .unwrap();
+    db.request_folder("home", "回收站", "clear", "").unwrap();
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.settle();
+    h.get(Role::Heading, "清空“回收站”？");
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(h.find(Role::Button, "知道了").is_none());
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    h.get(Role::Button, "知道了");
+    h.click(Role::Button, "知道了");
+    h.settle();
+    assert!(db.folder_task("work").unwrap().is_none());
+}
+
 #[test]
 fn folder_storage_keys_restore_unambiguous_saved_scopes_and_sorting() {
     let (dir, db) = folder_mailbox();
@@ -3051,4 +4021,153 @@ fn folder_storage_keys_restore_unambiguous_saved_scopes_and_sorting() {
     assert_eq!(inbox.library.criteria.folder, travel.folder);
     inbox.refresh();
     assert_eq!(inbox.key(), Some(1));
+}
+
+#[test]
+fn folder_storage_keys_distinguish_identical_labels_in_navigation_and_actions() {
+    let (dir, db) = folder_mailbox();
+    db.0.execute_batch(
+        "INSERT INTO folders VALUES('work','R&D',9),('work','R&-D',12);
+         INSERT INTO capabilities VALUES('work',1);
+         INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+         VALUES(3,'work','R&D',9,1,100,'A','','First','',0,0,0),
+               (4,'work','R&-D',12,1,100,'A','','Second','',0,0,0);",
+    ).unwrap();
+    let mut h = folder_window(&dir);
+    h.app.locate_mail(3);
+    h.settle();
+    let inbox = h.app.inbox.as_ref().unwrap();
+    assert_eq!(inbox.visible.len(), 1);
+    assert_eq!(inbox.key(), Some(3));
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "固定到常用");
+    snapshot(&mut h);
+    h.settle();
+    assert!(
+        db.catalog()
+            .unwrap()
+            .pins
+            .contains(&("work".into(), "R&D".into()))
+    );
+    h.app.locate_mail(4);
+    h.settle();
+    let inbox = h.app.inbox.as_mut().unwrap();
+    assert_eq!(inbox.visible.len(), 1);
+    assert_eq!(inbox.key(), Some(4));
+    inbox.scope_current(&h.app.live.as_ref().unwrap().accounts);
+    db.save_search(None, "Second folder", &inbox.library.criteria)
+        .unwrap();
+    let saved = db.catalog().unwrap().searches.pop().unwrap().2;
+    inbox.library.criteria = saved;
+    inbox.refresh();
+    assert_eq!(inbox.visible.len(), 1);
+    assert_eq!(inbox.key(), Some(4));
+    h.click(Role::Link, "R&D · work@example.org");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(3));
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "重命名");
+    h.settle();
+    h.click(Role::Button, "保存");
+    h.settle();
+    assert!(db.folder_task("work").unwrap().is_none());
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "删除文件夹");
+    h.settle();
+    let task = db.folder_task("work").unwrap().unwrap();
+    assert_eq!((task.folder.as_str(), task.validity), ("R&D", 9));
+}
+
+#[test]
+fn external_mail_and_reminder_activation_keep_folder_dialogs_closed() {
+    let (dir, mut db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    h.click(Role::MenuItem, "新建文件夹");
+    h.settle();
+    assert!(h.find(Role::TextInput, "文件夹名称").is_some());
+    h.app.load("assets/mail/trip.eml".into());
+    wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    assert!(h.find(Role::TextInput, "文件夹名称").is_none());
+    assert!(h.find(Role::Label, "冬日徒步活动报名成功").is_some());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::TextInput, "文件夹名称").is_none());
+
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    h.click(Role::MenuItem, "指定映射");
+    h.settle();
+    assert!(h.find(Role::Button, "完成").is_some());
+    h.app.load("assets/mail/ride.eml".into());
+    wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    assert!(h.find(Role::Button, "完成").is_none());
+    assert!(h.find(Role::Label, "周六的骑行路线").is_some());
+
+    let now = crate::outbox::now();
+    db.schedule(1, now - 10, now - 20).unwrap();
+    let (token, _) = due_notice(&mut h, &mut db, now);
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, "管理文件夹 · work@example.org");
+    h.settle();
+    h.click(Role::MenuItem, "指定映射");
+    h.settle();
+    assert!(h.find(Role::Button, "完成").is_some());
+    assert!(h.app.activate_reminder(&token));
+    h.settle();
+    assert!(h.find(Role::Button, "完成").is_none());
+    assert!(h.app.reading);
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+}
+
+#[test]
+fn an_external_mail_hides_a_folder_decision_until_the_mailbox_returns() {
+    let (dir, mut db) = folder_mailbox();
+    let mut h = folder_window(&dir);
+    db.0.execute("INSERT INTO capabilities VALUES('work',1)", [])
+        .unwrap();
+    db.request_folder("work", "Trash", "clear", "").unwrap();
+    db.0.execute_batch(
+        "UPDATE folder_ops SET state='preview';
+         INSERT INTO actions(message,account,folder,validity,uid,subject,kind,target,phase,due)
+         VALUES(0,'work','Trash',1,23,'Trash','delete','','preview',0);",
+    )
+    .unwrap();
+    h.app.live.as_mut().unwrap().refresh_entries();
+    h.settle();
+    assert!(h.find(Role::Button, "永久删除").is_some());
+    h.app.load("assets/mail/trip.eml".into());
+    wait_until(&mut h, |app| app.local.is_some());
+    h.settle();
+    assert!(h.find(Role::Button, "永久删除").is_none());
+    let task = db.folder_task("work").unwrap().unwrap();
+    assert_eq!(task.count, 1);
+    h.move_to((900., 395.));
+    h.settle();
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.app.local.is_none());
+    assert_eq!(db.folder_task("work").unwrap(), Some(task.clone()));
+    assert!(h.find(Role::Button, "永久删除").is_some());
+    let now = crate::outbox::now();
+    db.schedule(1, now - 10, now - 20).unwrap();
+    let (token, _) = due_notice(&mut h, &mut db, now);
+    assert!(h.app.activate_reminder(&token));
+    h.settle();
+    assert!(h.find(Role::Button, "永久删除").is_none());
+    assert_eq!(h.app.inbox.as_ref().unwrap().key(), Some(1));
+    h.key(Key::Escape);
+    h.settle();
+    assert_eq!(db.folder_task("work").unwrap(), Some(task));
+    assert!(h.find(Role::Button, "永久删除").is_some());
+    h.click(Role::Button, "取消");
+    h.settle();
+    assert!(db.folder_task("work").unwrap().is_none());
 }

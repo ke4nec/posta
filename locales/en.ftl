@@ -547,20 +547,32 @@ select-multiple = Select multiple
 read = Read
 move-to-trash = Move to trash
 move-to-inbox = Move to Inbox
-review-and-delete = Review and delete
 operation-failed = Operation interrupted. Sync and check the result.
 got-it = Got it
 checking-folders = Checking folders…
+select-folder-first = Select a folder first
+system-folder-locked = System folders cannot be renamed or deleted
 unpin = Unpin
-pin-folder = Pin folder
+pin-favorite = Add to favorites
 pin-to-top = Pin to top
+folder-actions = Folder actions
+system-folders = System folders
+rename-system-folder = Rename system folder
+assign-mapping = Map folder
+rename-folder = Rename folder
+folder-account = Account
+save-folder = Save
+unassigned = Not assigned
+folder-name-invalid = Enter a folder name without control characters. INBOX is a reserved name.
+folder-name-taken = This account already has a folder with that name.
+pop-folders-readonly = POP3 folders exist only on this computer and cannot be created, renamed, deleted or mapped.
+folder-mapping = Special folders
+mapping-hint = Server special-use flags are read first, then standard folder names are matched.
 folder-name = Folder name
 rename = Rename
 delete-folder = Delete folder
-empty-folder = Clear
 delete-and-empty-unavailable = Permanent deletion and emptying are disabled because the server cannot selectively expunge messages.
 hide-organization-tools = Hide organization tools
-collapse-folders = Collapse folders
 dismiss-action-notice = Dismiss action notice
 server-only-supports-copying = Server only supports copying
 server-cannot-selectively-delete-messages = Server cannot selectively delete messages
@@ -663,7 +675,6 @@ paused = Paused
 notice-update-credentials = Update your authorization code
 notice-syncing = Syncing…
 edit-account-settings = Account settings
-folders = Folders
 manage-folders = Manage folders
 time = Time
 list-actions = List actions
@@ -767,15 +778,27 @@ preview-for = Notification preview for { $email }
 remove-account-label = Remove account { $label }
 exported-to = Exported to { $path }
 move-to-folder = Move to { $folder }
-delete-count = Permanently delete { $count ->
+delete-folder-question = Delete “{ $name }”?
+delete-folder-count = { $account }: this folder holds { $count ->
     [one] 1 message
    *[other] { $count } messages
-    }?
-delete-count-remove-folder = Permanently delete { $count ->
+    }. Deleting it syncs to the server and removes the favorite.
+delete-folder-empty = { $account }: this folder is empty. Deleting it syncs to the server and removes the favorite.
+empty-folder-role = Empty { $name }
+clear-folder-question = Empty “{ $name }”?
+clear-folder-count = { $account } · { $count ->
     [one] 1 message
    *[other] { $count } messages
-    } and remove the folder?
-assign-role = Set as { $label }
+    } · Only the messages listed now are deleted. Mail that arrives later is kept.
+folder-removal-stopped = Deletion stopped. { $count ->
+    [0] All confirmed messages are gone.
+    [one] Deletion is unconfirmed for 1 message.
+   *[other] Deletion is unconfirmed for { $count } messages.
+    } Sync to check the folder. Remaining steps will not retry automatically.
+clear-folder-warning = Tag links and reminders on these messages are removed. This cannot be undone.
+assign-folder-title = Choose a { $role } folder first
+assign-folder-body = { $account } has no { $role } folder. Choose the matching folder on the server.
+assign-folder-confirm = Choose folder
 sync-conflicts = Sync conflicts: { $count }
 account-count = { $account } · { $count }
 action-result = { $name } · Accepted: { $ok }, failed: { $failed }

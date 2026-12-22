@@ -284,7 +284,7 @@ impl MailActions<'_> {
                 if self.pinned {
                     crate::i18n::label!("unpin")
                 } else {
-                    crate::i18n::label!("pin-folder")
+                    crate::i18n::label!("pin-favorite")
                 },
                 Pin(!self.pinned),
             );

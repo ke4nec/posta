@@ -1,8 +1,9 @@
 use super::mail_actions::MailAction;
 use crate::{
+    folders::FolderTask,
     organize::{Change, Location, TrashBatch},
     outbox::{Error, Result, Store, millis},
-    sync::Record,
+    sync::{Record, decode_folder},
     zh,
 };
 use cpui::{Color, Place, Ui};
@@ -24,48 +25,132 @@ enum Tool {
     Back,
 }
 
-fn account_button(ui: &mut Ui<'_>, name: &str, width: f32) -> cpui::Response {
-    let mut theme = ui.theme();
-    let font = cpui::Font::ui(theme.font_size_sm);
-    let padding = theme.spacing * 1.25; // CPUI small button inset.
-    let line = width - 2. * padding;
-    if ui.font_system().measure(font, name).ceil() <= line {
-        return ui.button(name).ghost().small().response();
-    }
-
-    // Like recipient chips, let the wrapped label set the button height.
-    ui.stack().w(width).children(|ui| {
-        let (_, label) = ui.column().px(padding).py(4).children_with_response(|ui| {
-            ui.text(name).text_sm().w(line);
-        });
-        theme.control_height_sm = label.rect().h.max(theme.control_height_sm);
-        // The ghost button paints its hover color over the label.
-        theme.muted = theme.foreground.alpha(0.09);
-        ui.with_theme(theme, |ui| {
-            ui.button("")
-                .ghost()
-                .small()
-                .w_fill()
-                .aria_label(name)
-                .response()
-        })
-    })
+/// The action a user chose in the folder menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FolderMenuOutcome {
+    None,
+    Opened,
+    /// Local folder metadata (pins/order) changed; reload the snapshot without syncing.
+    Changed,
+    /// A folder operation was queued (or prepared for local POP3 confirmation).
+    Queued,
 }
 
-fn account_picker(ui: &mut Ui<'_>, profiles: &[crate::account::Account]) -> Option<String> {
-    let mut selected = None;
-    ui.flow().w_fill().px(12).gap(5).children(|ui| {
-        let width = ui.available_width();
-        for profile in profiles {
-            let name = profile.short_name(profiles);
-            let button = account_button(ui, name, width);
-            super::full_name_tooltip(ui, &button, name);
-            if button.clicked() {
-                selected = Some(profile.id.clone());
-            }
+/// The state change produced by a folder dialog.
+#[derive(Clone, PartialEq, Eq)]
+pub enum FolderDialogOutcome {
+    None,
+    /// Local metadata or POP3 mail changed; reload the snapshot without syncing.
+    Local,
+    /// `folder_ops` changed; refresh task status and start pending folder work immediately.
+    Queued,
+    /// An IMAP clear was confirmed into `actions`; refresh only that account's worker.
+    Replay(String),
+}
+
+/// A dialog that an item of the folder menu opened.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FolderDialog {
+    New,
+    Rename,
+    Mapping,
+}
+
+/// The account a folder menu acts on and, unless empty, one of its folders as the store names it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct FolderTarget {
+    pub account: String,
+    pub folder: String,
+}
+
+/// The special folders of an account, in the order the design lists them.
+const ROLES: [&str; 5] = ["sent", "archive", "junk", "trash", "drafts"];
+
+/// The name of a special folder as the interface shows it.
+pub fn role_label(role: &str) -> &'static str {
+    match role {
+        "trash" => crate::i18n::label!("trash-folder"),
+        "archive" => crate::i18n::label!("archive"),
+        "junk" => crate::i18n::label!("junk"),
+        "drafts" => crate::i18n::label!("draft"),
+        _ => crate::i18n::label!("sent"),
+    }
+}
+
+/// The mappings of an account and the folders a role without one may take.
+#[derive(Clone)]
+struct Mapping {
+    roles: Vec<(&'static str, Option<String>)>,
+    candidates: Vec<(String, String)>,
+}
+
+pub(crate) fn role_opt(store: &Store, account: &str, role: &str) -> Result<Option<String>> {
+    match store.role(account, role) {
+        Ok(name) => Ok(Some(name)),
+        Err(Error::Rejected) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn mapping_of(store: &Store, account: &str) -> Result<Mapping> {
+    let mut roles = Vec::with_capacity(ROLES.len());
+    for &role in &ROLES {
+        roles.push((role, role_opt(store, account, role)?));
+    }
+    let mut candidates = Vec::new();
+    for (owner, folder) in store.folders()? {
+        if owner == account && store.can_map(account, &folder)? {
+            candidates.push((folder.clone(), decode_folder(&folder).to_owned()));
         }
-    });
-    selected
+    }
+    Ok(Mapping { roles, candidates })
+}
+
+/// The role that makes `folder` clearable from the folder or list menu, if it is trash or junk.
+pub(crate) fn clearable_role(
+    store: &Store,
+    account: &str,
+    folder: &str,
+) -> Result<Option<&'static str>> {
+    for role in ["trash", "junk"] {
+        if role_opt(store, account, role)?.as_deref() == Some(folder) {
+            return Ok(Some(role));
+        }
+    }
+    Ok(None)
+}
+
+fn menu_item(
+    ui: &mut Ui<'_>,
+    label: impl std::fmt::Display,
+    icon: cpui::IconName,
+    danger: bool,
+    reason: Option<&'static str>,
+) -> bool {
+    let mut item = ui.menu_item(label).icon(icon).disabled(reason.is_some());
+    if danger {
+        item = item.danger();
+    }
+    if let Some(reason) = reason {
+        item = item.tooltip(reason);
+    }
+    item.clicked()
+}
+
+/// Opens a dialog of the folder menu. One opened from the drawer leaves the drawer behind.
+fn open(ui: &mut Ui<'_>, key: &str) {
+    if !ui.is_dialog_open(key) {
+        ui.open_dialog(key);
+        ui.close_dialog("nav");
+    }
+}
+
+fn folder_error_text(error: Error) -> &'static str {
+    match error {
+        Error::Invalid => crate::i18n::label!("folder-name-invalid"),
+        Error::Conflict => crate::i18n::label!("folder-name-taken"),
+        error => error.message(),
+    }
 }
 
 impl Selection<'_> {
@@ -401,12 +486,22 @@ pub struct Organizer {
     pub expanded: bool,
     pub anchor: Option<i64>,
     pub request: Option<(i64, MailAction)>,
-    pub folder_tasks: Vec<crate::folders::FolderTask>,
-    folder_panel: bool,
     pub editing_folder: bool,
-    account: String,
-    folder: String,
-    name: String,
+    pub folder_dialog: Option<FolderDialog>,
+    /// Set with a dialog so that it opens one frame after the click that chose it.
+    folder_wait: bool,
+    /// The folder operation of each account, read whenever the mailbox is polled.
+    pub folder_tasks: Vec<FolderTask>,
+    /// A later poll can put another account's completed scan ahead of the one on screen.
+    active_folder_task: Option<FolderTask>,
+    /// The mail opened by a reminder and the one decision that it interrupted.
+    deferred_folder_task: Option<(i64, i64)>,
+    folder_target: FolderTarget,
+    folder_name: String,
+    folder_error: Option<Error>,
+    /// The account and special folder a failed move still needs.
+    assign: Option<(String, String)>,
+    mapping: Option<Mapping>,
     conflicts: bool,
     confirm: Vec<(i64, Location)>,
     viewing: Option<i64>,
@@ -480,259 +575,697 @@ impl Organizer {
         self.since = None;
     }
 
-    pub fn create_folder(&mut self, account: Option<&str>) {
-        self.folder_panel = true;
-        self.account = account.unwrap_or_default().to_owned();
-        self.folder.clear();
-        self.name.clear();
-    }
-
-    pub fn toggle_folders(&mut self, record: Option<&Record>) {
-        self.folder_panel = !self.folder_panel;
-        if let Some(r) = record {
-            self.account.clone_from(&r.account);
-            self.folder.clone_from(&r.folder);
-        }
-    }
-
-    fn folders(&mut self, ui: &mut Ui<'_>, store: &mut Store) -> Result<bool> {
-        let profiles = crate::account::Account::load(store)?;
-        let folders = store.folders()?;
-        let mut request = None;
-        let mut confirmation = None;
-        let mut map = None;
-        if !profiles.iter().any(|p| p.id == self.account)
-            && let Some(first) = profiles.first()
-        {
-            self.account.clone_from(&first.id);
-            self.folder.clear();
-        }
-        if let Some(account) = account_picker(ui, &profiles) {
-            self.account = account;
-            self.folder.clear();
-            self.name.clear();
-        }
-        let Some(profile) = profiles.iter().find(|p| p.id == self.account) else {
-            return Ok(false);
+    /// Opens the dialog that creates a folder, in `account` when there is one.
+    pub fn new_folder(&mut self, account: Option<&str>) {
+        self.resume_folder_task();
+        self.close_folder_dialog();
+        self.folder_target = FolderTarget {
+            account: account.unwrap_or_default().to_owned(),
+            folder: String::new(),
         };
-        let account = &self.account;
-        let precise = store.precise(account)?;
-        if let Some(task) = store.folder_task(account)? {
-            ui.row()
-                .w_fill()
-                .px(12)
-                .gap(6)
-                .items_center()
-                .children(|ui| {
-                    ui.text(format!(
-                        "{} · {}",
-                        profile.short_name(&profiles),
-                        zh::folder_name(&task.folder, profile.pop)
-                    ))
-                    .truncate();
-                    match task.state.as_str() {
-                        "preview" => {
-                            // The question is asked in the row and again in its dialog.
-                            let id = if task.operation == "remove" {
-                                "delete-count-remove-folder"
-                            } else {
-                                "delete-count"
-                            };
-                            let question = crate::i18n::message(id)
-                                .arg("count", task.count)
-                                .to_string();
-                            ui.text(question.clone()).text_sm();
-                            if ui.button(crate::i18n::label!("cancel")).small().clicked() {
-                                confirmation = Some(false);
-                            }
-                            if ui
-                                .button(crate::i18n::label!("review-and-delete"))
-                                .small()
-                                .danger()
-                                .clicked()
-                            {
-                                ui.open_dialog("clear-folder");
-                            }
-                            if ui
-                                .alert_dialog("clear-folder", question)
-                                .description(format!(
-                                    "{} · {}",
-                                    profile.short_name(&profiles),
-                                    zh::folder_name(&task.folder, profile.pop)
-                                ))
-                                .cancel(crate::i18n::label!("cancel"))
-                                .confirm(crate::i18n::label!("delete-permanently"))
-                                .danger()
-                                .confirmed()
-                            {
-                                confirmation = Some(true);
-                            }
-                        }
-                        "failed" => {
-                            ui.text(crate::i18n::label!("operation-failed")).text_sm();
-                            if ui.button(crate::i18n::label!("got-it")).small().clicked() {
-                                confirmation = Some(false);
-                            }
-                        }
-                        _ => {
-                            ui.text(crate::i18n::label!("checking-folders")).text_sm();
-                        }
-                    }
-                });
-            if let Some(accept) = confirmation {
-                store.confirm_folder(&task, accept)?;
-                return Ok(true);
-            }
-            return Ok(false);
+        self.folder_dialog = Some(FolderDialog::New);
+        self.folder_wait = true;
+    }
+
+    fn close_folder_dialog(&mut self) {
+        self.folder_dialog = None;
+        self.editing_folder = false;
+        self.folder_wait = false;
+        self.folder_error = None;
+        self.folder_name.clear();
+        self.mapping = None;
+    }
+
+    /// An external activation dismisses the editing UI. The scan awaiting a decision
+    /// still belongs to the mailbox and resumes with the same task identity.
+    pub fn dismiss_folder_dialogs(&mut self) {
+        self.close_folder_dialog();
+        self.assign = None;
+    }
+
+    pub fn defer_folder_task(&mut self, key: i64) {
+        if let Some(task) = self.active_folder_task.take() {
+            self.deferred_folder_task = Some((key, task.id));
+        } else if let Some((mail, _)) = &mut self.deferred_folder_task {
+            *mail = key;
         }
-        ui.scroll().w_fill().max_h(86).px(12).children(|ui| {
-            if ui
-                .button(crate::i18n::label!("folder-inbox"))
-                .small()
-                .ghost()
-                .clicked()
-            {
-                self.folder = "INBOX".into();
-            }
-            for (a, name) in &folders {
-                if a == account
-                    && ui
-                        .button(zh::folder_name(name, profile.pop))
-                        .small()
-                        .ghost()
-                        .clicked()
-                {
-                    self.folder = name.clone();
-                }
-            }
+    }
+
+    pub fn resume_folder_task(&mut self) {
+        self.deferred_folder_task = None;
+    }
+
+    fn pinned(store: &Store, target: &FolderTarget) -> Result<bool> {
+        Ok(store.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pins WHERE account=?1 AND name=?2)",
+            rusqlite::params![target.account, target.folder],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The account-level folder menu: creating folders and mapping special roles for `account_id`.
+    pub fn account_menu(
+        &mut self,
+        ui: &mut Ui<'_>,
+        store: &mut Store,
+        account_id: &str,
+        profiles: &[crate::account::Account],
+    ) -> Result<FolderMenuOutcome> {
+        self.resume_folder_task();
+        let Some(profile) = profiles.iter().find(|p| p.id == account_id) else {
+            return Ok(FolderMenuOutcome::None);
+        };
+        let pop = profile.pop;
+        let busy = store.folder_task(account_id)?.is_some();
+        let pop_reason = pop.then_some(crate::i18n::label!("pop-folders-readonly"));
+        let busy_reason = busy.then_some(crate::i18n::label!("checking-folders"));
+        ui.menu_label(profile.short_name(profiles));
+        if menu_item(
+            ui,
+            crate::i18n::label!("create-folder"),
+            cpui::IconName::Plus,
+            false,
+            pop_reason.or(busy_reason),
+        ) {
+            self.new_folder(Some(&profile.id));
+            return Ok(FolderMenuOutcome::Opened);
+        }
+        ui.menu_separator();
+        ui.menu_label(crate::i18n::label!("system-folders"));
+        if menu_item(
+            ui,
+            crate::i18n::label!("assign-mapping"),
+            cpui::IconName::Folder,
+            false,
+            pop_reason.or(busy_reason),
+        ) {
+            self.close_folder_dialog();
+            self.folder_target = FolderTarget {
+                account: profile.id.clone(),
+                folder: String::new(),
+            };
+            self.folder_dialog = Some(FolderDialog::Mapping);
+            self.folder_wait = true;
+            return Ok(FolderMenuOutcome::Opened);
+        }
+        ui.menu_item(crate::i18n::label!("rename-system-folder"))
+            .icon(cpui::IconName::Lock)
+            .disabled(true);
+        Ok(FolderMenuOutcome::None)
+    }
+
+    /// The menu for a single folder: pinning, renaming, deleting, and (when `show_clear` is set)
+    /// emptying trash or junk.
+    pub fn folder_menu(
+        &mut self,
+        ui: &mut Ui<'_>,
+        store: &mut Store,
+        target: &FolderTarget,
+        profiles: &[crate::account::Account],
+        show_clear: bool,
+    ) -> Result<FolderMenuOutcome> {
+        self.resume_folder_task();
+        let Some(profile) = profiles.iter().find(|p| p.id == target.account) else {
+            return Ok(FolderMenuOutcome::None);
+        };
+        let pop = profile.pop;
+        let name = zh::folder_name(&target.folder, pop);
+        ui.menu_label(if name.is_empty() {
+            profile.short_name(profiles).to_owned()
+        } else {
+            format!("{name} · {}", profile.short_name(profiles))
         });
-        let folder = &self.folder;
-        if !folder.is_empty() {
-            let pinned: bool = store.0.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pins WHERE account=?1 AND name=?2)",
-                rusqlite::params![account, folder],
-                |row| row.get(0),
-            )?;
-            let change = ui.row().w_fill().px(12).gap(4).children(|ui| {
-                if ui
-                    .button(if pinned {
-                        crate::i18n::label!("unpin")
-                    } else {
-                        crate::i18n::label!("pin-folder")
-                    })
-                    .small()
-                    .ghost()
-                    .clicked()
-                {
-                    return Some(store.pin(account, folder, !pinned));
-                }
-                if pinned
-                    && ui
-                        .button(crate::i18n::label!("pin-to-top"))
-                        .small()
-                        .ghost()
-                        .clicked()
-                {
-                    return Some(store.reorder(None, Some((account, folder))));
-                }
-                None
-            });
-            if let Some(result) = change {
-                result?;
-                return Ok(true);
+        let busy = store.folder_task(&target.account)?.is_some();
+        let selected = !target.folder.is_empty();
+        let custom = selected && !store.special(&target.account, &target.folder)?;
+        let pinned = selected && Self::pinned(store, target)?;
+        let clear = if show_clear && selected {
+            clearable_role(store, &target.account, &target.folder)?
+        } else {
+            None
+        };
+        let precise = if (!pop && custom) || clear.is_some() {
+            store.precise(&target.account)?
+        } else {
+            false
+        };
+        let pop_reason = pop.then_some(crate::i18n::label!("pop-folders-readonly"));
+        let busy_reason = busy.then_some(crate::i18n::label!("checking-folders"));
+        let folder_reason = (!selected)
+            .then_some(crate::i18n::label!("select-folder-first"))
+            .or_else(|| (!custom).then_some(crate::i18n::label!("system-folder-locked")));
+        let pin_reason = (!selected).then_some(crate::i18n::label!("select-folder-first"));
+        if menu_item(
+            ui,
+            if pinned {
+                crate::i18n::label!("unpin")
+            } else {
+                crate::i18n::label!("pin-favorite")
+            },
+            cpui::IconName::Pin,
+            false,
+            pin_reason,
+        ) {
+            store.pin(&target.account, &target.folder, !pinned)?;
+            return Ok(FolderMenuOutcome::Changed);
+        }
+        if pinned
+            && ui
+                .menu_item(crate::i18n::label!("pin-to-top"))
+                .icon(cpui::IconName::Star)
+                .clicked()
+        {
+            store.reorder(None, Some((&target.account, &target.folder)))?;
+            return Ok(FolderMenuOutcome::Changed);
+        }
+        if menu_item(
+            ui,
+            crate::i18n::label!("rename"),
+            cpui::IconName::Edit,
+            false,
+            pop_reason.or(folder_reason).or(busy_reason),
+        ) {
+            self.close_folder_dialog();
+            self.folder_target = target.clone();
+            self.folder_name = name;
+            self.folder_dialog = Some(FolderDialog::Rename);
+            self.folder_wait = true;
+            return Ok(FolderMenuOutcome::Opened);
+        }
+        let delete_reason = pop_reason
+            .or(folder_reason)
+            .or_else(|| (!precise).then_some(crate::i18n::label!("delete-and-empty-unavailable")))
+            .or(busy_reason);
+        if menu_item(
+            ui,
+            crate::i18n::label!("delete-folder"),
+            cpui::IconName::Trash,
+            true,
+            delete_reason,
+        ) {
+            store.request_folder(&target.account, &target.folder, "remove", "")?;
+            return Ok(FolderMenuOutcome::Queued);
+        }
+        if let Some(role) = clear {
+            let clear_reason = (!precise)
+                .then_some(crate::i18n::label!("delete-and-empty-unavailable"))
+                .or(busy_reason);
+            if menu_item(
+                ui,
+                crate::i18n::message("empty-folder-role").arg("name", role_label(role)),
+                cpui::IconName::Trash,
+                true,
+                clear_reason,
+            ) {
+                store.request_folder(&target.account, &target.folder, "clear", "")?;
+                return Ok(FolderMenuOutcome::Queued);
             }
         }
-        let selected = !folder.is_empty() && folder != "INBOX";
-        let custom = selected && store.can_map(account, folder)?;
-        let clearable = ["junk", "trash"]
-            .iter()
-            .any(|r| store.role(account, r).is_ok_and(|n| n == *folder));
-        ui.row()
-            .w_fill()
-            .px(12)
-            .gap(6)
-            .items_center()
-            .children(|ui| {
-                ui.text(format!(
-                    "{} · {}",
-                    profile.short_name(&profiles),
-                    zh::folder_name(folder, profile.pop)
-                ))
-                .truncate()
-                .text_sm();
-                if !profile.pop {
-                    self.editing_folder = ui
-                        .text_input(&mut self.name)
-                        .placeholder(crate::i18n::label!("folder-name"))
-                        .w_fill()
-                        .response()
-                        .focused();
-                    if ui.button(crate::i18n::label!("create")).small().clicked() {
-                        request = Some("create");
-                    }
-                    if custom {
-                        if ui.button(crate::i18n::label!("rename")).small().clicked() {
-                            request = Some("rename");
-                        }
-                        if ui
-                            .button(crate::i18n::label!("delete-folder"))
-                            .small()
-                            .disabled(!precise)
-                            .clicked()
-                        {
-                            request = Some("remove");
-                        }
-                    }
-                }
-                if clearable
-                    && ui
-                        .button(crate::i18n::label!("empty-folder"))
-                        .small()
-                        .disabled(!precise)
-                        .clicked()
-                {
-                    request = Some("clear");
-                }
-            });
-        if !precise {
-            ui.text(crate::i18n::label!("delete-and-empty-unavailable"))
-                .text_sm()
-                .muted();
+        Ok(FolderMenuOutcome::None)
+    }
+
+    /// Shows the dialogs the folder menu opened and the decision a folder operation waits for.
+    pub fn folder_dialogs(
+        &mut self,
+        ui: &mut Ui<'_>,
+        store: &mut Store,
+        profiles: &[crate::account::Account],
+        reading: Option<i64>,
+    ) -> Result<FolderDialogOutcome> {
+        let mut outcome = FolderDialogOutcome::None;
+        let mut merge = |next: FolderDialogOutcome| match next {
+            FolderDialogOutcome::None => {}
+            FolderDialogOutcome::Local => outcome = FolderDialogOutcome::Local,
+            FolderDialogOutcome::Replay(account)
+                if !matches!(outcome, FolderDialogOutcome::Local) =>
+            {
+                outcome = FolderDialogOutcome::Replay(account);
+            }
+            FolderDialogOutcome::Queued if matches!(outcome, FolderDialogOutcome::None) => {
+                outcome = FolderDialogOutcome::Queued;
+            }
+            _ => {}
+        };
+        self.editing_folder = false;
+        if self
+            .deferred_folder_task
+            .is_some_and(|(mail, _)| Some(mail) != reading)
+        {
+            // Esc belongs to the reader on the frame that restores the decision.
+            ui.take_key(cpui::Key::Escape);
+            self.resume_folder_task();
         }
-        if custom {
-            ui.row().w_fill().px(12).gap(6).children(|ui| {
-                for (role, label) in [
-                    ("trash", crate::i18n::label!("trash-folder")),
-                    ("archive", crate::i18n::label!("archive")),
-                    ("junk", crate::i18n::label!("junk")),
-                    ("drafts", crate::i18n::label!("draft")),
-                    ("sent", crate::i18n::label!("sent")),
-                ] {
-                    if store.role(account, role).is_err()
-                        && ui
-                            .button(
-                                crate::i18n::message("assign-role")
-                                    .arg("label", label)
+        merge(self.folder_task_dialog(ui, store, profiles)?);
+        self.assign_dialog(ui, profiles);
+        // The sidebar draws before the content, so a dialog its menu just chose would open in
+        // the frame of the click and read that click as one on its scrim.
+        if std::mem::take(&mut self.folder_wait) {
+            return Ok(outcome);
+        }
+        match self.folder_dialog {
+            Some(FolderDialog::New | FolderDialog::Rename) => {
+                open(ui, "folder-name");
+                merge(self.folder_name_dialog(ui, store, profiles)?);
+                if !ui.is_dialog_open("folder-name") {
+                    self.close_folder_dialog();
+                }
+            }
+            Some(FolderDialog::Mapping) => {
+                open(ui, "folder-mapping");
+                if self.mapping_dialog(ui, store, profiles)? {
+                    merge(FolderDialogOutcome::Local);
+                }
+                if !ui.is_dialog_open("folder-mapping") {
+                    self.close_folder_dialog();
+                }
+            }
+            None => {}
+        }
+        Ok(outcome)
+    }
+
+    /// Asks whether a scanned folder may be emptied or removed, or reports an operation that
+    /// stopped.
+    fn folder_task_dialog(
+        &mut self,
+        ui: &mut Ui<'_>,
+        store: &mut Store,
+        profiles: &[crate::account::Account],
+    ) -> Result<FolderDialogOutcome> {
+        if self.active_folder_task.is_none() {
+            let deferred = self.deferred_folder_task.map(|(_, id)| id);
+            self.active_folder_task = self
+                .folder_tasks
+                .iter()
+                .find(|task| task.awaits_decision() && Some(task.id) != deferred)
+                .cloned();
+        }
+        let Some(task) = &self.active_folder_task else {
+            return Ok(FolderDialogOutcome::None);
+        };
+        let Some(profile) = profiles
+            .iter()
+            .find(|p| p.id == task.account)
+            .filter(|_| self.folder_tasks.contains(task))
+        else {
+            // Discard this frame's input along with the obsolete dialog.
+            ui.close_dialog("folder-task");
+            self.active_folder_task = None;
+            ui.request_repaint();
+            return Ok(FolderDialogOutcome::None);
+        };
+        let decision = ui.key(("folder-task", task), |ui| {
+            Self::folder_decision(ui, task, profile, profiles)
+        });
+        let Some(accept) = decision else {
+            return Ok(FolderDialogOutcome::None);
+        };
+        let result = store.confirm_folder(task, accept);
+        if let Err(error) = result
+            && error != Error::FolderPreviewExpired
+        {
+            return Err(error);
+        }
+        ui.close_dialog("folder-task");
+        self.folder_tasks.retain(|queued| queued != task);
+        let outcome = if !accept {
+            FolderDialogOutcome::Queued
+        } else if profile.pop {
+            FolderDialogOutcome::Local
+        } else if task.operation == "remove" {
+            FolderDialogOutcome::Queued
+        } else {
+            FolderDialogOutcome::Replay(task.account.clone())
+        };
+        self.active_folder_task = None;
+        result.map(|()| outcome)
+    }
+
+    fn folder_decision(
+        ui: &mut Ui<'_>,
+        task: &FolderTask,
+        profile: &crate::account::Account,
+        profiles: &[crate::account::Account],
+    ) -> Option<bool> {
+        let owner = profile.short_name(profiles).to_owned();
+        let name = zh::folder_name(&task.folder, profile.pop);
+        open(ui, "folder-task");
+        if task.state == "failed" {
+            // Keep the failure notice open until the user explicitly acknowledges it.
+            let close = ui
+                .dialog("folder-task")
+                .title(crate::i18n::label!("operation-failed"))
+                .children(|ui| {
+                    ui.column().w_fill().gap(10).children(|ui| {
+                        if !task.folder.is_empty() {
+                            ui.text(format!("{owner} · {name}"))
+                                .text_sm()
+                                .muted()
+                                .truncate();
+                        }
+                        if task.operation == "delete_empty" {
+                            ui.text(
+                                crate::i18n::message("folder-removal-stopped")
+                                    .arg("count", task.count)
                                     .to_string(),
                             )
+                            .text_sm();
+                        }
+                        ui.row().w_fill().justify_end().children(|ui| {
+                            ui.button(crate::i18n::label!("got-it"))
+                                .small()
+                                .primary()
+                                .clicked()
+                        })
+                    })
+                })
+                == Some(true);
+            return close.then_some(false);
+        }
+        let remove = task.operation == "remove";
+        let title = if remove {
+            crate::i18n::message("delete-folder-question").arg("name", name)
+        } else {
+            crate::i18n::message("clear-folder-question").arg("name", name)
+        }
+        .to_string();
+        let description = if remove {
+            if task.count == 0 {
+                crate::i18n::message("delete-folder-empty")
+            } else {
+                crate::i18n::message("delete-folder-count").arg("count", task.count)
+            }
+            .arg("account", owner)
+            .to_string()
+        } else {
+            format!(
+                "{} {}",
+                crate::i18n::message("clear-folder-count")
+                    .arg("account", owner)
+                    .arg("count", task.count),
+                crate::i18n::label!("clear-folder-warning")
+            )
+        };
+        let accept = ui
+            .alert_dialog("folder-task", title)
+            .description(description)
+            .cancel(crate::i18n::label!("cancel"))
+            .confirm(if remove {
+                crate::i18n::label!("delete-folder")
+            } else {
+                crate::i18n::label!("delete-permanently")
+            })
+            .danger()
+            .confirmed();
+        (accept || ui.dialog_dismissed("folder-task")).then_some(accept)
+    }
+
+    /// Offers to choose the special folder that a failed move still needs.
+    fn assign_dialog(&mut self, ui: &mut Ui<'_>, profiles: &[crate::account::Account]) {
+        let Some((account, role)) = self.assign.clone() else {
+            return;
+        };
+        let Some(profile) = profiles.iter().find(|p| p.id == account) else {
+            self.assign = None;
+            return;
+        };
+        open(ui, "assign-folder");
+        let owner = profile.short_name(profiles).to_owned();
+        let role = role_label(&role);
+        if ui
+            .alert_dialog(
+                "assign-folder",
+                crate::i18n::message("assign-folder-title").arg("role", role),
+            )
+            .description(
+                crate::i18n::message("assign-folder-body")
+                    .arg("account", owner)
+                    .arg("role", role),
+            )
+            .cancel(crate::i18n::label!("cancel"))
+            .confirm(crate::i18n::label!("assign-folder-confirm"))
+            .confirmed()
+        {
+            self.assign = None;
+            self.close_folder_dialog();
+            self.folder_target.account = account;
+            self.folder_dialog = Some(FolderDialog::Mapping);
+            self.folder_wait = true;
+        } else if !ui.is_dialog_open("assign-folder") {
+            self.assign = None;
+        }
+    }
+
+    /// Names a new folder, or a new name for the current one.
+    fn folder_name_dialog(
+        &mut self,
+        ui: &mut Ui<'_>,
+        store: &mut Store,
+        profiles: &[crate::account::Account],
+    ) -> Result<FolderDialogOutcome> {
+        let rename = self.folder_dialog == Some(FolderDialog::Rename);
+        let accounts: Vec<_> = profiles.iter().filter(|p| !p.pop).collect();
+        let title = if rename {
+            crate::i18n::label!("rename-folder")
+        } else {
+            crate::i18n::label!("create-folder")
+        };
+        let Some(&first) = accounts.first() else {
+            let close = ui.dialog("folder-name").title(title).children(|ui| {
+                ui.column().w_fill().gap(8).children(|ui| {
+                    ui.text(crate::i18n::label!("pop-folders-readonly"))
+                        .text_sm()
+                        .muted();
+                    ui.row().w_fill().justify_end().children(|ui| {
+                        ui.button(crate::i18n::label!("got-it"))
                             .small()
+                            .primary()
                             .clicked()
-                    {
-                        map = Some(role);
+                    })
+                })
+            }) == Some(true);
+            if close {
+                ui.close_dialog("folder-name");
+            }
+            return Ok(FolderDialogOutcome::None);
+        };
+        if !accounts.iter().any(|p| p.id == self.folder_target.account) {
+            self.folder_target.account = first.id.clone();
+        }
+        let busy = self
+            .folder_tasks
+            .iter()
+            .any(|task| task.account == self.folder_target.account);
+        let mut close = false;
+        let mut save = false;
+        let danger = ui.theme().danger;
+        ui.dialog("folder-name").title(title).children(|ui| {
+            ui.column().w_fill().gap(8).children(|ui| {
+                if !rename {
+                    ui.text(crate::i18n::label!("folder-account"))
+                        .text_sm()
+                        .muted();
+                    let current = accounts
+                        .iter()
+                        .copied()
+                        .find(|p| p.id == self.folder_target.account)
+                        .unwrap_or(first);
+                    if accounts.len() > 1 {
+                        let trigger = ui.button(current.short_name(profiles)).small().response();
+                        ui.dropdown_menu(&trigger).children(|ui| {
+                            for profile in &accounts {
+                                if ui.menu_item(profile.short_name(profiles)).clicked() {
+                                    self.folder_target.account = profile.id.clone();
+                                    self.folder_error = None;
+                                }
+                            }
+                        });
+                    } else {
+                        ui.text(current.short_name(profiles)).truncate();
                     }
                 }
+                let input = ui
+                    .text_input(&mut self.folder_name)
+                    .placeholder(crate::i18n::label!("folder-name"))
+                    .aria_label(crate::i18n::label!("folder-name"))
+                    .w_fill()
+                    .autofocus()
+                    .response();
+                self.editing_folder = input.focused();
+                save |= input.submitted() && !busy;
+                if busy {
+                    ui.text(crate::i18n::label!("checking-folders"))
+                        .text_sm()
+                        .muted();
+                } else if let Some(error) = self.folder_error {
+                    ui.text(folder_error_text(error))
+                        .text_sm()
+                        .text_color(danger);
+                }
+                ui.row().w_fill().gap(6).justify_end().children(|ui| {
+                    if ui.button(crate::i18n::label!("cancel")).small().clicked() {
+                        close = true;
+                    }
+                    if ui
+                        .button(crate::i18n::label!("save-folder"))
+                        .small()
+                        .primary()
+                        .disabled(busy || self.folder_name.trim().is_empty())
+                        .clicked()
+                    {
+                        save = true;
+                    }
+                });
             });
+        });
+        if save && !close {
+            match self.save_folder_name(store) {
+                Ok(outcome) => {
+                    ui.close_dialog("folder-name");
+                    return Ok(outcome);
+                }
+                Err(error) => self.folder_error = Some(error),
+            }
         }
-        if let Some(role) = map {
-            store.map_role(account, folder, role)?;
-            return Ok(true);
+        if close {
+            ui.close_dialog("folder-name");
         }
-        if let Some(operation) = request {
-            store.request_folder(account, folder, operation, &self.name)?;
-            self.name.clear();
-            return Ok(true);
+        Ok(FolderDialogOutcome::None)
+    }
+
+    fn save_folder_name(&mut self, store: &mut Store) -> Result<FolderDialogOutcome> {
+        let name = self.folder_name.trim();
+        if self.folder_dialog == Some(FolderDialog::Rename) {
+            if name == decode_folder(&self.folder_target.folder) {
+                return Ok(FolderDialogOutcome::None);
+            }
+            store.request_folder(
+                &self.folder_target.account,
+                &self.folder_target.folder,
+                "rename",
+                name,
+            )?;
+        } else {
+            store.request_folder(&self.folder_target.account, "", "create", name)?;
         }
-        Ok(false)
+        Ok(FolderDialogOutcome::Queued)
+    }
+
+    /// Lets an unmapped special folder take one of the account's own folders. Returns whether
+    /// the mailbox changed.
+    fn mapping_dialog(
+        &mut self,
+        ui: &mut Ui<'_>,
+        store: &mut Store,
+        profiles: &[crate::account::Account],
+    ) -> Result<bool> {
+        let accounts: Vec<_> = profiles.iter().filter(|p| !p.pop).collect();
+        let Some(&first) = accounts.first() else {
+            ui.close_dialog("folder-mapping");
+            return Ok(false);
+        };
+        if !accounts.iter().any(|p| p.id == self.folder_target.account) {
+            self.folder_target.account = first.id.clone();
+            self.mapping = None;
+        }
+        let mapping = match &self.mapping {
+            Some(cached) => cached.clone(),
+            None => {
+                let loaded = mapping_of(store, &self.folder_target.account)?;
+                self.mapping = Some(loaded.clone());
+                loaded
+            }
+        };
+        let account = self.folder_target.account.clone();
+        let current = accounts
+            .iter()
+            .copied()
+            .find(|p| p.id == account)
+            .unwrap_or(first);
+        let mut close = false;
+        let mut changed = false;
+        let mut failure = None;
+        ui.dialog("folder-mapping")
+            .title(crate::i18n::label!("folder-mapping"))
+            .children(|ui| {
+                ui.column().w_fill().gap(8).children(|ui| {
+                    ui.text(crate::i18n::label!("folder-account"))
+                        .text_sm()
+                        .muted();
+                    if accounts.len() > 1 {
+                        let trigger = ui.button(current.short_name(profiles)).small().response();
+                        ui.dropdown_menu(&trigger).children(|ui| {
+                            for profile in &accounts {
+                                if ui.menu_item(profile.short_name(profiles)).clicked() {
+                                    self.folder_target.account = profile.id.clone();
+                                    self.mapping = None;
+                                }
+                            }
+                        });
+                    } else {
+                        ui.text(current.short_name(profiles)).truncate();
+                    }
+                    ui.text(crate::i18n::label!("mapping-hint"))
+                        .text_sm()
+                        .muted();
+                    for (role, mapped) in mapping.roles {
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.text(role_label(role)).w_fill();
+                            match mapped {
+                                Some(folder) => {
+                                    let name = zh::folder_name(&folder, false);
+                                    ui.text(&name).truncate().tooltip(&name);
+                                }
+                                None if mapping.candidates.is_empty() => {
+                                    ui.text(crate::i18n::label!("unassigned")).text_sm().muted();
+                                }
+                                None => {
+                                    let trigger = ui
+                                        .button(crate::i18n::label!("unassigned"))
+                                        .small()
+                                        .response();
+                                    let outcome = ui.dropdown_menu(&trigger).children(|ui| {
+                                        for (folder, name) in &mapping.candidates {
+                                            if ui.menu_item(name).clicked() {
+                                                return Some(
+                                                    store.map_role(&account, folder, role),
+                                                );
+                                            }
+                                        }
+                                        None
+                                    });
+                                    if let Some(result) = outcome.flatten() {
+                                        match result {
+                                            Ok(()) => {
+                                                changed = true;
+                                                self.mapping = None;
+                                            }
+                                            Err(error) => failure = Some(error),
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    ui.row().w_fill().justify_end().children(|ui| {
+                        if ui
+                            .button(crate::i18n::label!("complete"))
+                            .small()
+                            .primary()
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        if close {
+            ui.close_dialog("folder-mapping");
+        }
+        Ok(changed)
     }
 
     /// `touched` names the mail whose records a change made, which a caller can reread in place.
@@ -778,8 +1311,7 @@ impl Organizer {
                 ui.request_repaint_after(delay.saturating_sub(since.elapsed()));
             }
         }
-        self.editing_folder = false;
-        if self.expanded || self.folder_panel || !self.issues.is_empty() || self.summary.is_some() {
+        if self.expanded || !self.issues.is_empty() || self.summary.is_some() {
             ui.row()
                 .w_fill()
                 .items_center()
@@ -796,15 +1328,6 @@ impl Organizer {
                         self.expanded = false;
                         self.clear_selection();
                         self.summary = None;
-                    }
-                    if self.folder_panel
-                        && ui
-                            .button(crate::i18n::label!("collapse-folders"))
-                            .small()
-                            .ghost()
-                            .clicked()
-                    {
-                        self.folder_panel = false;
                     }
                     if !self.issues.is_empty()
                         && ui
@@ -829,9 +1352,6 @@ impl Organizer {
                         }
                     }
                 });
-        }
-        if self.folder_panel {
-            changed |= self.folders(ui, store)?;
         }
         if self.conflicts {
             ui.scroll().w_fill().max_h(126).px(12).children(|ui| {
@@ -1015,6 +1535,7 @@ impl Organizer {
             None
         };
         let mut missing = trash.as_ref().is_some_and(|batch| batch.missing_mapping);
+        let mut unassigned: Option<(String, &str)> = None;
         if let Some(batch) = &trash {
             touched.extend(batch.keys());
         }
@@ -1025,6 +1546,12 @@ impl Organizer {
                 if batch.contains(key) {
                     count.0 += 1;
                 } else {
+                    if unassigned.is_none()
+                        && batch.missing_mapping
+                        && role_opt(store, account, "trash")?.is_none()
+                    {
+                        unassigned = Some((account.clone(), "trash"));
+                    }
                     count.1 += 1;
                 }
                 continue;
@@ -1032,10 +1559,11 @@ impl Organizer {
             let action = if delete {
                 Change::Delete(location)
             } else if let Some(role) = role {
-                match store.role(account, role) {
-                    Ok(name) => Change::Move(name),
-                    Err(_) => {
+                match role_opt(store, account, role)? {
+                    Some(name) => Change::Move(name),
+                    None => {
                         missing = true;
+                        unassigned = Some((account.clone(), role));
                         count.1 += 1;
                         continue;
                     }
@@ -1081,7 +1609,11 @@ impl Organizer {
         };
         self.summary =
             (missing || !results.is_empty()).then_some(Summary::Results { missing, results });
-        self.folder_panel |= missing;
+        if self.assign.is_none()
+            && let Some((account, role)) = unassigned
+        {
+            self.assign = Some((account, role.to_owned()));
+        }
         self.clear_selection();
         Ok(true)
     }
@@ -1130,112 +1662,6 @@ impl std::fmt::Display for Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cpui::{App, Ui};
-    use cpui_test::{Harness, Role, Setup};
-
-    struct AccountPickerFixture {
-        profiles: Vec<crate::account::Account>,
-        selected: Option<String>,
-    }
-
-    impl App for AccountPickerFixture {
-        fn ui(&mut self, ui: &mut Ui<'_>) {
-            if let Some(account) = account_picker(ui, &self.profiles) {
-                self.selected = Some(account);
-            }
-        }
-    }
-
-    #[test]
-    fn long_account_choices_wrap_and_remain_clickable() {
-        let profiles = [
-            "first.very.long.account.address.for.organizer@example.org",
-            "second.very.long.account.address.for.organizer@example.org",
-            "third.very.long.account.address.for.organizer@example.org",
-        ]
-        .map(crate::account::Account::preset)
-        .to_vec();
-        let first_email = profiles[0].email.clone();
-        let target = profiles[2].email.clone();
-        let target_id = profiles[2].id.clone();
-        let mut h = Harness::with(
-            Setup::new().size(360, 240),
-            AccountPickerFixture {
-                profiles,
-                selected: None,
-            },
-        );
-        h.settle();
-
-        let buttons = h.all(Role::Button);
-        assert_eq!(buttons.len(), 3);
-        let first = h.get(Role::Button, &first_email).rect();
-        let last = h.get(Role::Button, &target).rect();
-        assert!(
-            last.y > first.y && last.x >= 0.0 && last.x < 360.0,
-            "long account buttons should wrap onto following lines within the viewport: first={first:?}, last={last:?}"
-        );
-        h.click(Role::Button, &target);
-        h.settle();
-        assert_eq!(h.app.selected.as_deref(), Some(target_id.as_str()));
-    }
-
-    #[test]
-    fn account_choices_wider_than_a_line_fit_and_identify_each_account() {
-        let profiles = ["org", "net"].map(|suffix| {
-            crate::account::Account::preset(&format!(
-                "warehouse.west.warehouse.west.warehouse.west.warehouse.west@regional-mail.example.{suffix}"
-            ))
-        });
-        let mut h = Harness::with(
-            Setup::new().size(480, 600),
-            AccountPickerFixture {
-                profiles: profiles.to_vec(),
-                selected: None,
-            },
-        );
-        for width in [480, 360] {
-            h.resize(width, 600);
-            h.settle();
-            for profile in &profiles {
-                let button = h.get(Role::Button, &profile.email).rect();
-                assert!(
-                    button.x >= 12. && button.right() <= width as f32 - 12.,
-                    "{button:?}"
-                );
-                let label = h.get(Role::Label, &profile.email).rect();
-                assert!(label.right() <= button.right() && label.bottom() <= button.bottom());
-                assert!(
-                    label.h > 24.,
-                    "the entire email should wrap inside the button"
-                );
-                h.hover(Role::Button, &profile.email);
-                h.advance(Duration::from_secs(1));
-                h.settle();
-                let frame = h.snapshot();
-                let mut last_line = (label.y + label.h / 2.) as usize..label.bottom() as usize;
-                assert!(
-                    last_line.any(|y| {
-                        let start = y * frame.width as usize + label.x as usize;
-                        let line = &frame.pixels[start..start + label.w as usize];
-                        line.iter().any(|&pixel| pixel != line[0])
-                    }),
-                    "hover must keep the distinguishing suffix visible"
-                );
-                let tooltip = h.only(Role::Tooltip).rect();
-                assert!(h.all(Role::Label).iter().any(|label| {
-                    label.name() == Some(profile.email.as_str())
-                        && label.rect().y >= tooltip.y
-                        && label.rect().bottom() <= tooltip.bottom()
-                        && label.rect().right() <= tooltip.right()
-                }));
-                h.click(Role::Button, &profile.email);
-                h.settle();
-                assert_eq!(h.app.selected.as_ref(), Some(&profile.id));
-            }
-        }
-    }
-
     #[test]
     fn summary_names_the_missing_special_folder_before_the_results() {
         let summary = Summary::Results {

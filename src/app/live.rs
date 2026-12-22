@@ -358,6 +358,13 @@ impl Live {
         Ok(())
     }
 
+    pub fn refresh_account(&mut self, account: &str) {
+        if let Some(worker) = self.workers.get_mut(account) {
+            worker.refresh();
+        }
+        self.next_check = 0;
+    }
+
     pub fn refresh(&mut self) {
         for worker in self.workers.values_mut() {
             worker.refresh();
@@ -887,10 +894,50 @@ impl Posta {
     }
 
     pub(super) fn organize(&mut self, ui: &mut Ui<'_>) {
+        if self.local.is_some() {
+            return;
+        }
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if !live.accounts.is_empty() && !self.center.open {
+            let result = live.actions.folder_dialogs(
+                ui,
+                &mut live.store,
+                &live.accounts,
+                if self.reading {
+                    self.inbox.as_ref().and_then(Inbox::key)
+                } else {
+                    None
+                },
+            );
+            match result {
+                Ok(crate::components::organizer::FolderDialogOutcome::Local) => {
+                    live.reload = true;
+                    live.refresh_entries();
+                }
+                Ok(crate::components::organizer::FolderDialogOutcome::Queued) => {
+                    live.refresh_entries();
+                    ui.request_repaint();
+                }
+                Ok(crate::components::organizer::FolderDialogOutcome::Replay(account)) => {
+                    live.refresh_account(&account);
+                    ui.request_repaint();
+                }
+                Err(error) => {
+                    if error == Error::FolderPreviewExpired {
+                        live.refresh_entries();
+                        live.reload = true;
+                    }
+                    self.message = Some(crate::i18n::Notice::Error(error));
+                }
+                Ok(crate::components::organizer::FolderDialogOutcome::None) => {}
+            }
+        }
         let (Some(live), Some(inbox)) = (&mut self.live, &mut self.inbox) else {
             return;
         };
-        if self.local.is_some() || live.queue.is_some() || live.accounts.is_empty() {
+        if live.queue.is_some() || live.accounts.is_empty() {
             return;
         }
         let selected = inbox

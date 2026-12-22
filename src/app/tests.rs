@@ -2832,17 +2832,31 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
         assert!(h.find(Role::Button, name).is_some());
     }
     assert_eq!(db.catalog().unwrap().searches.len(), 2);
-    h.click(Role::Button, "管理文件夹");
+    // The folder menu floats at its trigger; nothing opens over the content.
+    h.click(Role::Link, "生活");
     h.settle();
-    h.click(Role::Button, "收件箱");
+    h.click(Role::Button, "文件夹操作");
     h.settle();
-    h.click(Role::Button, "固定文件夹");
+    let menu = h.get(Role::MenuItem, "固定到常用").rect();
+    let trigger = h.get(Role::Button, "文件夹操作").rect();
+    assert!(
+        menu.right() > trigger.x && menu.x < trigger.right() && menu.right() <= 1280.,
+        "the menu should float beside its trigger: {menu:?} vs {trigger:?}"
+    );
+    assert!(h.find(Role::Button, "收起文件夹").is_none());
+    h.click(Role::MenuItem, "固定到常用");
     h.settle();
     assert_eq!(
         db.catalog().unwrap().pins,
         vec![(profile.id.clone(), "INBOX".into())]
     );
-    h.click(Role::Button, "取消固定");
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "置顶");
+    h.settle();
+    h.click(Role::Button, "文件夹操作");
+    h.settle();
+    h.click(Role::MenuItem, "取消固定");
     h.settle();
     assert!(db.catalog().unwrap().pins.is_empty());
 }

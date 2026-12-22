@@ -1,6 +1,6 @@
 use super::{
     AddEntry, FocusSource, Posta,
-    inbox::{Filter, Folder},
+    inbox::{Filter, Folder, Inbox},
     worker::Worker,
 };
 use crate::components::{
@@ -13,6 +13,7 @@ use crate::{
         editor::Editor,
         library::{NavigationAction, count_label},
         mail_actions::{MailAction, MailActions},
+        organizer::{FolderMenuOutcome, FolderTarget, clearable_role, role_label},
         reader::{Command, Reader},
         row::{MailRow, RowAction},
         rule, window_controls,
@@ -25,6 +26,55 @@ use cpui::{Color, FileDialog, FontWeight, IconName as I, Key, Response, Side, St
 const DIVIDER: f32 = 5.0;
 const MIN_READER: f32 = 348.0;
 const SYNC_DIALOG: &str = "sync-status";
+
+/// Search keeps the previous folder for navigation only. Only an actual folder list can
+/// offer to empty the entire folder.
+fn folder_target(inbox: &Inbox, accounts: &[crate::account::Account]) -> (FolderTarget, bool) {
+    if !inbox.library.active() {
+        match inbox.folder {
+            Folder::Server(i) => {
+                if let Some((owner, name)) = inbox.folders.get(i) {
+                    return (
+                        FolderTarget {
+                            account: owner.clone(),
+                            folder: name.clone(),
+                        },
+                        true,
+                    );
+                }
+                return (FolderTarget::default(), false);
+            }
+            Folder::Account(i) => {
+                let target = accounts
+                    .get(i)
+                    .map(|a| FolderTarget {
+                        account: a.id.clone(),
+                        folder: "INBOX".into(),
+                    })
+                    .unwrap_or_default();
+                return (target, false);
+            }
+            _ => {}
+        }
+    }
+    let first = || {
+        accounts
+            .first()
+            .map_or_else(FolderTarget::default, |account| FolderTarget {
+                account: account.id.clone(),
+                folder: String::new(),
+            })
+    };
+    let target = inbox
+        .selected
+        .and_then(|id| inbox.headers.get(id))
+        .and_then(|header| inbox.records.get(header.sample))
+        .map_or_else(first, |record| FolderTarget {
+            account: record.account.clone(),
+            folder: record.folder.clone(),
+        });
+    (target, false)
+}
 
 impl Posta {
     pub(super) fn layout(&mut self, ui: &mut Ui<'_>) {
@@ -296,19 +346,95 @@ impl Posta {
                         self.jump = Some(0);
                         ui.close_dialog("nav");
                     }
-                    ui.sidebar_label(crate::i18n::label!("accounts"));
+                    let mut add_account = false;
+                    ui.row()
+                        .w_fill()
+                        .pl(8)
+                        .pr(2)
+                        .pt(8)
+                        .pb(4)
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(crate::i18n::label!("accounts"))
+                                .text_sm()
+                                .muted()
+                                .font_bold()
+                                .w_fill()
+                                .truncate();
+                            if self.live.is_some() {
+                                let current_theme = ui.theme();
+                                let compact = Theme {
+                                    control_height: (current_theme.control_height - 10.0)
+                                        .max(current_theme.font_size + 6.0),
+                                    foreground: current_theme.muted_foreground,
+                                    ..current_theme
+                                };
+                                let add = ui.with_theme(compact, |ui| {
+                                    ui.button(crate::i18n::label!("add-account"))
+                                        .icon(I::Plus)
+                                        .icon_only()
+                                        .ghost()
+                                        .tooltip(crate::i18n::label!("add-account"))
+                                        .response()
+                                });
+                                if self.add_entry == Some(AddEntry::Sidebar) {
+                                    ui.focus(&add);
+                                    self.add_entry = None;
+                                }
+                                add_account = add.clicked();
+                            }
+                        });
+                    if add_account
+                        && let Some(live) = &mut self.live
+                        && !open_add_account(
+                            ui,
+                            drawer,
+                            &mut self.editor,
+                            live,
+                            &mut self.add_entry,
+                        )
+                    {
+                        return;
+                    }
                     for (i, name) in inbox.labels.iter().enumerate() {
+                        let account_id = self
+                            .live
+                            .as_ref()
+                            .map(|live| live.accounts[i].id.clone());
+                        let account_open = matches!(current, Some(Folder::Account(index)) if index == i)
+                            || account_id.as_deref().is_some_and(|id| {
+                                matches!(current, Some(Folder::Server(j)) if inbox.folders.get(j).is_some_and(|(owner, _)| owner == id))
+                            });
                         let response = sidebar_account(
                             ui,
                             &mut current,
                             i,
+                            account_open,
                             name,
                             &count_label(inbox.unread[i]),
                         );
                         ui.tooltip(&response, name.as_str());
                         if let Some(live) = &mut self.live {
-                            let profile = &mut live.accounts[i];
-                            let (status, last_text, synced) = {
+                            let account_id = live.accounts[i].id.clone();
+                            let short_name = live.accounts[i].short_name(&live.accounts).to_owned();
+                            let pop = live.accounts[i].pop;
+                            let outcome = ui.context_menu(&response).children(|ui| {
+                                live.actions.account_menu(
+                                    ui,
+                                    &mut live.store,
+                                    &account_id,
+                                    &live.accounts,
+                                )
+                            });
+                            apply_folder_menu(
+                                ui,
+                                outcome,
+                                live,
+                                &mut self.local,
+                                &mut self.message,
+                            );
+                            let (status, last_text, synced, color, paused, can_send) = {
+                                let profile = &live.accounts[i];
                                 let worker = live.workers.get(&profile.id);
                                 let status = worker
                                     .map_or(crate::i18n::Notice::LocalMail, Worker::display_status);
@@ -318,7 +444,14 @@ impl Posta {
                                             .arg("last", last)
                                             .to_string()
                                     });
-                                (status, last_text, status == crate::i18n::Notice::Synced)
+                                (
+                                    status,
+                                    last_text,
+                                    status == crate::i18n::Notice::Synced,
+                                    profile.color.unwrap_or(i),
+                                    profile.paused,
+                                    profile.can_send,
+                                )
                             };
                             let primary = if synced {
                                 last_text.as_deref().unwrap_or(status.text())
@@ -326,6 +459,8 @@ impl Posta {
                                 status.text()
                             };
                             let mut edit_account = false;
+                            let mut toggle_pause = false;
+                            let mut menu_outcome = None;
                             let current_theme = ui.theme();
                             let compact = Theme {
                                 control_height: (current_theme.control_height - 10.0)
@@ -344,7 +479,7 @@ impl Posta {
                                     ui.row()
                                         .size(7, 7)
                                         .rounded_full()
-                                        .bg(palette.accounts[profile.color.unwrap_or(i) % 3]);
+                                        .bg(palette.accounts[color % 3]);
                                     ui.text(primary)
                                         .text_size(11.5)
                                         .muted()
@@ -352,29 +487,56 @@ impl Posta {
                                         .w_fill()
                                         .tooltip(primary);
                                     ui.with_theme(compact, |ui| {
-                                        if action(
+                                        toggle_pause = action(
                                             ui,
-                                            if profile.paused { I::Refresh } else { I::Pause },
-                                            if profile.paused {
+                                            if paused { I::Refresh } else { I::Pause },
+                                            if paused {
                                                 crate::i18n::label!("restore-mail")
                                             } else {
                                                 crate::i18n::label!("pause")
                                             },
-                                        ) && let Err(error) = super::system::toggle_pause(
-                                            profile,
-                                            &live.store,
-                                            &mut live.workers,
-                                        ) {
-                                            self.message = Some(crate::i18n::Notice::Error(error));
-                                        }
+                                        );
                                         edit_account = action(
                                             ui,
                                             I::Edit,
                                             crate::i18n::label!("edit-account-settings"),
                                         );
+                                        let more_label = format!(
+                                            "{} · {short_name}",
+                                            crate::i18n::label!("manage-folders")
+                                        );
+                                        let more = crate::components::icon_button(
+                                            ui,
+                                            I::More,
+                                            more_label.as_str(),
+                                        );
+                                        menu_outcome = ui.dropdown_menu(&more).children(|ui| {
+                                            live.actions.account_menu(
+                                                ui,
+                                                &mut live.store,
+                                                &account_id,
+                                                &live.accounts,
+                                            )
+                                        });
                                     });
                                 });
-                            let worker = live.workers.get(&profile.id);
+                            if toggle_pause
+                                && let Err(error) = super::system::toggle_pause(
+                                    &mut live.accounts[i],
+                                    &live.store,
+                                    &mut live.workers,
+                                )
+                            {
+                                self.message = Some(crate::i18n::Notice::Error(error));
+                            }
+                            apply_folder_menu(
+                                ui,
+                                menu_outcome,
+                                live,
+                                &mut self.local,
+                                &mut self.message,
+                            );
+                            let worker = live.workers.get(&account_id);
                             let mut switch = false;
                             if worker.is_some_and(|w| w.uidl_missing) {
                                 ui.column().w_fill().px(10).gap(3).pb(4).children(|ui| {
@@ -391,7 +553,7 @@ impl Posta {
                             if let Some(progress) = worker.and_then(|w| w.progress.as_ref()) {
                                 crate::components::sync_progress(ui, progress);
                             }
-                            if (!synced && last_text.is_some()) || !profile.can_send {
+                            if (!synced && last_text.is_some()) || !can_send {
                                 ui.column()
                                     .w_fill()
                                     .gap(2)
@@ -402,7 +564,7 @@ impl Posta {
                                         if !synced && let Some(last) = last_text.as_deref() {
                                             ui.text(last).text_size(11).muted().w_fill().truncate();
                                         }
-                                        if !profile.can_send {
+                                        if !can_send {
                                             ui.text(crate::i18n::label!("smtp-pending"))
                                                 .text_sm()
                                                 .text_color(palette.warning);
@@ -422,86 +584,68 @@ impl Posta {
                                 }
                                 self.local = None;
                                 live.wizard = Some(if switch {
-                                    Wizard::imap_from_pop(profile)
+                                    Wizard::imap_from_pop(&live.accounts[i])
                                 } else {
-                                    Wizard::new(Some(profile))
+                                    Wizard::new(Some(&live.accounts[i]))
                                 });
                                 ui.close_dialog("nav");
                             }
-                            if inbox.folders.iter().any(|(owner, _)| *owner == profile.id) {
-                                ui.key(("folders", &profile.id), |ui| {
-                                    ui.collapsible(crate::i18n::label!("folders"))
-                                        .children(|ui| {
-                                            for (j, (owner, folder)) in
-                                                inbox.folders.iter().enumerate()
-                                            {
-                                                if *owner == profile.id {
-                                                    ui.sidebar_item(
+                            if account_open
+                                && inbox.folders.iter().any(|(owner, _)| *owner == account_id)
+                            {
+                                ui.key(("folders", &account_id), |ui| {
+                                    ui.column().w_fill().pl(15).gap(1).pb(4).children(|ui| {
+                                        for (j, (owner, folder)) in
+                                            inbox.folders.iter().enumerate()
+                                        {
+                                            if *owner == account_id {
+                                                let item = ui
+                                                    .sidebar_item(
                                                         &mut current,
                                                         Some(Folder::Server(j)),
-                                                        zh::folder_name(folder, profile.pop),
+                                                        zh::folder_name(folder, pop),
                                                     )
-                                                    .icon(I::FolderOpen);
-                                                }
+                                                    .icon(I::FolderOpen)
+                                                    .response();
+                                                let item_target = FolderTarget {
+                                                    account: owner.clone(),
+                                                    folder: folder.clone(),
+                                                };
+                                                let outcome =
+                                                    ui.context_menu(&item).children(|ui| {
+                                                        live.actions.folder_menu(
+                                                            ui,
+                                                            &mut live.store,
+                                                            &item_target,
+                                                            &live.accounts,
+                                                            true,
+                                                        )
+                                                    });
+                                                apply_folder_menu(
+                                                    ui,
+                                                    outcome,
+                                                    live,
+                                                    &mut self.local,
+                                                    &mut self.message,
+                                                );
                                             }
-                                        })
+                                        }
+                                    });
                                 });
                             }
                         }
                     }
-                    if let Some(live) = &mut self.live {
+                    if self.live.is_none() {
+                        ui.sidebar_label(crate::i18n::label!("demo"));
                         if ui
-                            .button(crate::i18n::label!("manage-folders"))
-                            .icon(I::Folder)
+                            .button(crate::i18n::label!("files"))
+                            .icon(I::FolderOpen)
                             .ghost()
                             .w_fill()
                             .clicked()
                         {
-                            live.actions.toggle_folders(
-                                inbox
-                                    .selected
-                                    .and_then(|id| inbox.records.get(inbox.headers[id].sample)),
-                            );
-                            live.queue = None;
-                            self.local = None;
-                            ui.close_dialog("nav");
+                            open_local_mail(ui, true);
                         }
-                        let add = ui
-                            .button(crate::i18n::label!("add-account"))
-                            .ghost()
-                            .w_fill()
-                            .response();
-                        if self.add_entry == Some(AddEntry::Sidebar) {
-                            ui.focus(&add);
-                            self.add_entry = None;
-                        }
-                        if add.clicked() {
-                            if let Some(editor) = &mut self.editor
-                                && !editor.save(&mut live.store)
-                            {
-                                return;
-                            }
-                            self.add_entry = Some(if drawer {
-                                AddEntry::Drawer
-                            } else {
-                                AddEntry::Sidebar
-                            });
-                            live.wizard = Some(Wizard::new(None));
-                            ui.request_repaint();
-                            ui.close_dialog("nav");
-                        }
-                    } else {
-                        ui.sidebar_label(crate::i18n::label!("demo"));
-                    }
-                    if ui
-                        .button(crate::i18n::label!("files"))
-                        .icon(I::FolderOpen)
-                        .ghost()
-                        .w_fill()
-                        .clicked()
-                    {
-                        ui.close_dialog("nav");
-                        ui.show_file_dialog("eml", FileDialog::open_file().filter("EML", &["eml"]));
                     }
                 });
             });
@@ -524,16 +668,30 @@ impl Posta {
                         }
                         Some(NavigationAction::Folder) => {
                             let owner = match inbox.folder {
-                                Folder::Account(i) => Some(live.accounts[i].id.as_str()),
-                                Folder::Server(i) => Some(inbox.folders[i].0.as_str()),
+                                Folder::Account(i) => Some(live.accounts[i].id.clone()),
+                                Folder::Server(i) => Some(inbox.folders[i].0.clone()),
                                 _ => inbox
                                     .selected
-                                    .map(|i| live.accounts[inbox.headers[i].account].id.as_str()),
+                                    .map(|i| live.accounts[inbox.headers[i].account].id.clone()),
                             };
-                            live.actions.create_folder(owner);
+                            live.actions.new_folder(owner.as_deref());
                         }
                         Some(NavigationAction::Tags) => inbox.library.create_tags = true,
                         Some(NavigationAction::SmartFolder) => inbox.library.new_search(),
+                        Some(NavigationAction::AddAccount) => {
+                            open_add_account(
+                                ui,
+                                drawer,
+                                &mut self.editor,
+                                live,
+                                &mut self.add_entry,
+                            );
+                            return;
+                        }
+                        Some(NavigationAction::OpenLocal) => {
+                            open_local_mail(ui, true);
+                            return;
+                        }
                         None => return,
                     }
                     live.queue = None;
@@ -687,7 +845,7 @@ impl Posta {
                         .outline()
                         .clicked()
                     {
-                        ui.show_file_dialog("eml", FileDialog::open_file().filter("EML", &["eml"]));
+                        open_local_mail(ui, false);
                     }
                 });
             });
@@ -1078,6 +1236,26 @@ impl Posta {
                         }
                     }
                     if let Some(live) = &mut self.live {
+                        let (target, listed) = folder_target(inbox, &live.accounts);
+                        let trigger = ui
+                            .button(crate::i18n::label!("folder-actions"))
+                            .ghost()
+                            .small()
+                            .icon(I::Folder)
+                            .icon_only()
+                            .tooltip(crate::i18n::label!("folder-actions"))
+                            .response();
+                        let outcome = ui.dropdown_menu(&trigger).children(|ui| {
+                            live.actions.folder_menu(
+                                ui,
+                                &mut live.store,
+                                &target,
+                                &live.accounts,
+                                listed,
+                            )
+                        });
+                        apply_folder_menu(ui, outcome, live, &mut self.local, &mut self.message);
+                        let store = &mut live.store;
                         let trigger = ui
                             .button(crate::i18n::label!("list-actions"))
                             .ghost()
@@ -1085,28 +1263,65 @@ impl Posta {
                             .icon_only()
                             .tooltip(crate::i18n::label!("list-actions"))
                             .response();
-                        ui.dropdown_menu(&trigger).children(|ui| {
+                        let outcome = ui.dropdown_menu(&trigger).children(|ui| {
+                            live.actions.resume_folder_task();
                             if ui
                                 .menu_item(crate::i18n::label!("move-bulk-actions"))
                                 .clicked()
                             {
                                 live.actions.expanded = true;
                             }
-                            if ui
-                                .menu_item(crate::i18n::label!("manage-folders"))
-                                .clicked()
-                            {
-                                live.actions.toggle_folders(
-                                    inbox
-                                        .selected
-                                        .and_then(|id| inbox.records.get(inbox.headers[id].sample)),
-                                );
+                            // Emptying sits with the list of the trash or junk folder, as designed.
+                            if listed && !target.folder.is_empty() {
+                                let clear = clearable_role(store, &target.account, &target.folder)?;
+                                if let Some(role) = clear {
+                                    let reason = if !store.precise(&target.account)? {
+                                        Some(crate::i18n::label!("delete-and-empty-unavailable"))
+                                    } else if store.folder_task(&target.account)?.is_some() {
+                                        Some(crate::i18n::label!("checking-folders"))
+                                    } else {
+                                        None
+                                    };
+                                    let mut item = ui
+                                        .menu_item(
+                                            crate::i18n::message("empty-folder-role")
+                                                .arg("name", role_label(role))
+                                                .to_string(),
+                                        )
+                                        .icon(I::Trash)
+                                        .danger()
+                                        .disabled(reason.is_some());
+                                    if let Some(reason) = reason {
+                                        item = item.tooltip(reason);
+                                    }
+                                    if item.clicked() {
+                                        store.request_folder(
+                                            &target.account,
+                                            &target.folder,
+                                            "clear",
+                                            "",
+                                        )?;
+                                        return Ok(true);
+                                    }
+                                }
                             }
                             if ui.menu_item(crate::i18n::label!("tags-priority")).clicked() {
                                 inbox.library.tags_open = true;
                                 ui.open_dialog("tags");
                             }
+                            Ok::<_, crate::outbox::Error>(false)
                         });
+                        match outcome {
+                            Some(Ok(true)) => {
+                                self.local = None;
+                                live.refresh_entries();
+                                ui.request_repaint();
+                            }
+                            Some(Err(error)) => {
+                                self.message = Some(crate::i18n::Notice::Error(error));
+                            }
+                            _ => {}
+                        }
                     }
                     if action(ui, I::List, crate::i18n::label!("compact")) {
                         self.settings.compact = !self.settings.compact;
@@ -1696,10 +1911,71 @@ impl Posta {
     }
 }
 
+fn open_local_mail(ui: &mut Ui<'_>, close_nav: bool) {
+    if close_nav {
+        ui.close_dialog("nav");
+    }
+    ui.show_file_dialog("eml", FileDialog::open_file().filter("EML", &["eml"]));
+}
+
+fn open_add_account(
+    ui: &mut Ui<'_>,
+    drawer: bool,
+    editor: &mut Option<Editor>,
+    live: &mut super::live::Live,
+    add_entry: &mut Option<AddEntry>,
+) -> bool {
+    if let Some(draft) = editor
+        && !draft.save(&mut live.store)
+    {
+        return false;
+    }
+    *add_entry = Some(if drawer {
+        AddEntry::Drawer
+    } else {
+        AddEntry::Sidebar
+    });
+    live.wizard = Some(Wizard::new(None));
+    ui.close_dialog("nav");
+    ui.request_repaint();
+    true
+}
+
+fn apply_folder_menu(
+    ui: &mut Ui<'_>,
+    outcome: Option<crate::outbox::Result<FolderMenuOutcome>>,
+    live: &mut super::live::Live,
+    local: &mut Option<super::LocalMail>,
+    message: &mut Option<crate::i18n::Notice>,
+) {
+    match outcome {
+        Some(Ok(FolderMenuOutcome::Changed)) => {
+            live.queue = None;
+            *local = None;
+            live.reload = true;
+        }
+        Some(Ok(FolderMenuOutcome::Queued)) => {
+            live.queue = None;
+            *local = None;
+            live.refresh_entries();
+            ui.request_repaint();
+        }
+        Some(Ok(FolderMenuOutcome::Opened)) => {
+            live.queue = None;
+            *local = None;
+        }
+        Some(Err(error)) => {
+            *message = Some(crate::i18n::Notice::Error(error));
+        }
+        _ => {}
+    }
+}
+
 fn sidebar_account(
     ui: &mut Ui<'_>,
     current: &mut Option<Folder>,
     index: usize,
+    expanded: bool,
     name: &str,
     unread: &str,
 ) -> Response {
@@ -1760,8 +2036,12 @@ fn sidebar_account(
                 .aria_description(description)
                 .response()
         });
-        if response.clicked() && !selected {
-            *current = Some(Folder::Account(index));
+        if response.clicked() {
+            *current = Some(if expanded {
+                Folder::Inbox
+            } else {
+                Folder::Account(index)
+            });
             response.mark_changed();
         }
         let hovered_now = response.hovered();

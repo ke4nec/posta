@@ -32,6 +32,8 @@ pub enum NavigationAction {
     Folder,
     Tags,
     SmartFolder,
+    AddAccount,
+    OpenLocal,
 }
 
 pub fn navigation_footer(ui: &mut Ui<'_>) -> Option<NavigationAction> {
@@ -57,15 +59,43 @@ pub fn navigation_footer(ui: &mut Ui<'_>) -> Option<NavigationAction> {
             .response();
         ui.dropdown_menu(&trigger)
             .children(|ui| {
-                if ui.menu_item(crate::i18n::label!("create-folder")).clicked() {
-                    Some(NavigationAction::Folder)
-                } else if ui.menu_item(crate::i18n::label!("create-tag")).clicked() {
-                    Some(NavigationAction::Tags)
-                } else if ui.menu_item(crate::i18n::label!("create-smart")).clicked() {
-                    Some(NavigationAction::SmartFolder)
-                } else {
-                    None
+                if ui
+                    .menu_item(crate::i18n::label!("create-folder"))
+                    .icon(IconName::Folder)
+                    .clicked()
+                {
+                    return Some(NavigationAction::Folder);
                 }
+                if ui
+                    .menu_item(crate::i18n::label!("create-tag"))
+                    .icon(IconName::Tag)
+                    .clicked()
+                {
+                    return Some(NavigationAction::Tags);
+                }
+                if ui
+                    .menu_item(crate::i18n::label!("create-smart"))
+                    .icon(IconName::Search)
+                    .clicked()
+                {
+                    return Some(NavigationAction::SmartFolder);
+                }
+                ui.menu_separator();
+                if ui
+                    .menu_item(crate::i18n::label!("add-account"))
+                    .icon(IconName::Plus)
+                    .clicked()
+                {
+                    return Some(NavigationAction::AddAccount);
+                }
+                if ui
+                    .menu_item(crate::i18n::label!("files"))
+                    .icon(IconName::FolderOpen)
+                    .clicked()
+                {
+                    return Some(NavigationAction::OpenLocal);
+                }
+                None
             })
             .flatten()
     })

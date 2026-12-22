@@ -37,9 +37,21 @@ const MAIL_PANELS: &[&str] = &[
     "choose-contact",
     "reminders",
     "delete-mail",
-    "clear-folder",
+    "folder-name",
+    "folder-task",
+    "folder-mapping",
+    "assign-folder",
     "wrap",
     "sync-status",
+];
+
+/// The dialogs of the folder menu. They are declared after the shortcuts run, so the Escape
+/// that closes one must not also reach the mail handlers.
+const FOLDER_PANELS: [&str; 4] = [
+    "folder-name",
+    "folder-task",
+    "folder-mapping",
+    "assign-folder",
 ];
 
 pub(crate) fn base_options() -> Options {
@@ -216,6 +228,9 @@ impl Posta {
     fn suspend_overlays(&mut self) -> bool {
         self.preferences.suspend();
         self.dismiss_mail_panels = true;
+        if let Some(live) = &mut self.live {
+            live.actions.dismiss_folder_dialogs();
+        }
         self.center.open = false;
         self.center.focus = None;
         if let Some(editor) = &mut self.editor
@@ -650,7 +665,12 @@ impl Posta {
             self.focus_search = true;
             self.back();
         }
-        if ui.key_pressed(Key::Escape) && !ui.is_dialog_open("nav") && !self.reader.dismiss() {
+        let folder_panel = FOLDER_PANELS.iter().any(|key| ui.is_dialog_open(*key));
+        if ui.key_pressed(Key::Escape)
+            && !folder_panel
+            && !ui.is_dialog_open("nav")
+            && !self.reader.dismiss()
+        {
             if self.local.is_some() {
                 ui.take_key(Key::Escape);
             }
@@ -851,17 +871,6 @@ impl Posta {
                 ui.take_key(key);
             }
         }
-        if std::mem::take(&mut self.dismiss_mail_panels) {
-            for &panel in MAIL_PANELS {
-                if ui.is_dialog_open(panel) {
-                    ui.close_dialog(panel);
-                }
-            }
-            if let Some(inbox) = &mut self.inbox {
-                inbox.library.tags_open = false;
-                inbox.library.files_open = false;
-            }
-        }
         if self.desktop.is_some()
             && self
                 .visual_check
@@ -901,6 +910,18 @@ impl Posta {
             }
         }
         self.receive(ui);
+        // Receiving an external EML can request dismissal in this very frame.
+        if std::mem::take(&mut self.dismiss_mail_panels) {
+            for &panel in MAIL_PANELS {
+                if ui.is_dialog_open(panel) {
+                    ui.close_dialog(panel);
+                }
+            }
+            if let Some(inbox) = &mut self.inbox {
+                inbox.library.tags_open = false;
+                inbox.library.files_open = false;
+            }
+        }
         if self.preferences.update()
             && let Some(live) = &mut self.live
         {
