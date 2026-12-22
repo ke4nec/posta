@@ -370,9 +370,13 @@ impl MailRow<'_> {
                                 }
                                 if self.selecting {
                                     if self.starred {
-                                        ui.icon(IconName::Star)
-                                            .size(16)
-                                            .text_color(palette.star)
+                                        let star = super::mail_actions::filled_star(
+                                            palette.star,
+                                            palette.star_stroke,
+                                        );
+                                        ui.image(&star)
+                                            .size(16, 16)
+                                            .alt(crate::i18n::label!("stars"))
                                             .tooltip(crate::i18n::label!("stars"));
                                     }
                                 } else {
@@ -384,6 +388,7 @@ impl MailRow<'_> {
                                         .children(|ui| {
                                             if super::mail_actions::star_button(
                                                 ui,
+                                                None,
                                                 self.starred,
                                                 self.star_writable,
                                                 true,
@@ -441,6 +446,8 @@ mod tests {
         compact: bool,
         unread: bool,
         selected: bool,
+        selecting: bool,
+        starred: bool,
     }
 
     impl App for RowFixture {
@@ -460,9 +467,9 @@ mod tests {
                 attachment: false,
                 selected: self.selected,
                 request_focus: None,
-                selecting: false,
+                selecting: self.selecting,
                 unread: self.unread,
-                starred: false,
+                starred: self.starred,
                 star_writable: true,
                 priority: 0,
                 reminder: None,
@@ -537,6 +544,49 @@ mod tests {
                 h.only(Role::ListBoxOption).node.description(),
                 Some(crate::i18n::label!("read"))
             );
+        }
+    }
+
+    #[test]
+    fn selecting_mode_renders_filled_star_with_palette_colors() {
+        for (dark, fill) in [(false, 0xf5c518), (true, 0xffd43b)] {
+            let mut h = Harness::with(
+                Setup::new().size(380, 100).theme(Palette::theme(dark)),
+                RowFixture {
+                    selecting: true,
+                    starred: true,
+                    ..Default::default()
+                },
+            );
+            h.settle();
+            let rect = h.get(Role::Image, crate::i18n::label!("stars")).rect();
+            let frame = h.snapshot();
+            let mut pixels = Vec::new();
+            for y in rect.y.floor() as usize..rect.bottom().ceil() as usize {
+                for x in rect.x.floor() as usize..rect.right().ceil() as usize {
+                    pixels.push(frame.pixels[y * frame.width as usize + x] & 0xffffff);
+                }
+            }
+            assert!(
+                pixels.contains(&fill),
+                "expected filled star color {fill:#06x} in rect {rect:?}"
+            );
+            if dark {
+                // Dark mode draws #ffd43b over #1f2023 with no dark rim, so blue never drops below
+                // the background's 0x23 (minus rounding).
+                assert!(
+                    pixels.iter().all(|&p| (p & 0xff) >= 0x22),
+                    "unexpected dark rim pixel in dark mode"
+                );
+            } else {
+                // A blend of #f5c518 and #ffffff stays at least as bright as #f5c518; pixels
+                // darker than both come from the #b47b00 rim.
+                let has_rim = pixels.iter().any(|&p| {
+                    let (r, g, b) = ((p >> 16) & 0xff, (p >> 8) & 0xff, p & 0xff);
+                    r < 0xe8 && g < 0xb8 && b < 0x35
+                });
+                assert!(has_rim, "expected darkened #b47b00 rim in light mode");
+            }
         }
     }
 }

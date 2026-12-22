@@ -23,7 +23,7 @@
   --ink:#1c1d20; --muted:#63656c; --line:#e9eaee; --hairline:#eff0f3;
   --accent:#005fc5; --button:#0068d6; --tint:#edf5ff; --hover:#f3f4f7;
   --nav-selection:#e7e8ec; --control:#ffffff; --track:#eceef2; --indicator:#0a7cff;
-  --green:#197141; --orange:#9b5000; --red:#b32a2a; --star:#c97700;
+  --green:#197141; --orange:#9b5000; --red:#b32a2a; --star:#f5c518; --star-stroke:#b47b00;
   --tray-dot:#e03131; --tray-error:#b32a2a;
   --mark-bg:#fff1a6; --mark-ink:#513a0d; --match:#ffc65c;
   --life:#16834f; --work:#246bce; --digest:#b65d0b;
@@ -36,7 +36,7 @@
   --ink:#f2f3f5; --muted:#a6a8b0; --line:#313338; --hairline:#292b30;
   --accent:#73b6ff; --button:#0c73db; --tint:#1d334c; --hover:#2b2d31;
   --nav-selection:#2e3035; --control:#36383e; --track:#27292e; --indicator:#58adff;
-  --green:#65da8c; --orange:#ffbd68; --red:#ff9390; --star:#ffb340;
+  --green:#65da8c; --orange:#ffbd68; --red:#ff9390; --star:#ffd43b; --star-stroke:#ffd43b;
   --tray-dot:#e03131; --tray-error:#b32a2a;
   --mark-bg:#5b4b26; --mark-ink:#fff3c5; --match:#874615;
   --life:#58cf87; --work:#7db8ff; --digest:#ffb15f;
@@ -198,6 +198,7 @@ body.focus #studio,body.focus #notes { display:none }
 @media(forced-colors:active) {
   #appearance [aria-pressed=true],.mail.chosen,.active,.sampleFocus { outline:2px solid Highlight; outline-offset:-2px }
   .unreadMark,.dot { background:CanvasText }
+  .starred svg { color:CanvasText; fill:CanvasText }
   .trayBadgeFill { fill:Highlight }
   .trayBadgeInk { fill:HighlightText }
 }
@@ -325,7 +326,15 @@ button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-o
 .unreadMark { background:var(--indicator); width:8px; height:8px; border-radius:50%; flex:none }
 .dark .mail.unread:not(.chosen) { background:color-mix(in srgb,var(--accent) 8%,var(--surface)) }
 .dark .mail.unread:not(.chosen):hover { background:color-mix(in srgb,var(--accent) 13%,var(--surface)) }
-.starred svg { color:var(--star); fill:currentColor }
+.starred svg { color:var(--star-stroke); fill:var(--star); stroke-width:2; paint-order:stroke fill }
+@keyframes star-pop {
+  0% { transform:scale(.8); animation-timing-function:cubic-bezier(0,0,.58,1) }
+  45% { transform:scale(1.16); animation-timing-function:cubic-bezier(0,0,.58,1) }
+  100% { transform:scale(1) }
+}
+@media(forced-colors:none) and (prefers-reduced-motion:no-preference) {
+  .starred.pop svg { animation:star-pop .22s linear }
+}
 .tag { font-size:10.5px; line-height:16px; padding:0 4px; background:color-mix(in srgb,var(--color) 11%,var(--surface)); color:color-mix(in srgb,var(--color) 52%,var(--ink)); border-radius:4px; white-space:nowrap }
 .rows>.link { min-height:28px; padding-block:4px; font-size:12.5px }
 .toolbar { padding:0 14px; flex:none; min-height:42px; border-bottom:1px solid var(--hairline); gap:2px }
@@ -683,7 +692,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
     </section>
     <section class="wide palette">
       <h3>明亮与黑暗配色</h3>
-      <p>大面积使用中性灰和纯白，正文以明暗对比区分层级。侧栏用灰底标出当前文件夹，邮件列表用低强度蓝底标出未读、用更明确的浅蓝或深蓝底标出选中行。蓝点、粗体和蓝色时间共同表示未读，橙色星标用于跟进。</p>
+      <p>大面积使用中性灰和纯白，正文以明暗对比区分层级。侧栏用灰底标出当前文件夹，邮件列表用低强度蓝底标出未读、用更明确的浅蓝或深蓝底标出选中行。蓝点、粗体和蓝色时间共同表示未读，鲜亮黄色星标用于跟进（浅色模式配细金褐描边保证图标 3∶1 对比度）。</p>
       <div class="palettePair">
         <div class="scheme scheme-light"><h4>明亮<small>纯白与银灰</small></h4><div class="swatches"></div></div>
         <div class="scheme scheme-dark"><h4>黑暗<small>炭黑与深灰</small></h4><div class="swatches"></div></div>
@@ -722,7 +731,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <div class="sampleRow" id="mailSamples"></div>
       <div class="stateSamples" id="mailStateSamples" inert aria-label="已读与未读状态对照"></div>
       <p>已读与未读采用多重同时可见的差异，而不只依赖颜色：已读发件人恢复 400 常规字重，主题使用次级文字色；未读发件人与主题为 700 粗体，发件人和时间使用主色，头像左侧显示 8 px 蓝点，并增加低强度蓝色行底。选中行使用更深的选中底色，未读蓝点仍保留，因此“未读”和“当前选中”可以独立识别。该方案结合 Gmail 的字重分层与 Outlook 的左侧未读标识。</p>
-      <p>发件人用 13.5 px，主题用 13 px，摘要用 12 px。星标、优先级和提醒分别用星形、箭头和铃铛表示；未加星项在悬停、选中或聚焦时显现。</p>
+      <p>发件人用 13.5 px，主题用 13 px，摘要用 12 px。星标、优先级和提醒分别用星形、箭头和铃铛表示；未加星项在悬停、选中或聚焦时显现。点击加星时，星标在固定槽位内轻微回弹（0.80 → 1.16 → 1.00，0.22 秒，不抖动周边布局），取消加星立即复原；首次渲染、滚动复用或切换邮件时不触发，减弱动态效果与高对比度下自动关闭。</p>
       <p>系统托盘图标：常态为蓝色信封；存在未读邮件且无同步异常时，右上角显示带白边的红色小圆点（<code>#E03131</code>，半径为图标边长的 0.21 倍，外圈 20% 白色描边）；同步异常优先级高于未读，改为更大的红色圆点（<code>#B32A2A</code>，半径 0.28 倍）配白色描边与白色感叹号；高对比度模式下随系统高亮色和文字色切换。托盘角标色固定，不随应用浅深色切换。</p>
       <h3 class="subhead">键盘操作</h3>
       <div class="keyList">
@@ -989,6 +998,7 @@ const emptyOverlays=['drawer','tray','chooseFile','localError','saveFile','saveM
 const localViews=['eml','find'];
 const expanded=new Set(['常用文件夹','标签','账户']);
 const stars=new Set([1,4,8]);
+let poppedStar=null;
 const unread=new Set([1,2,3,5,6,7,8,9,10,11,14,15]);
 const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 function button(label,action,graphic='',kind='btn',extra='') {
@@ -1173,7 +1183,8 @@ function viewRows(view) {
 const priorities={2:0,7:2,8:0};
 const priority=i=>priorities[i]??1;
 function starButton(i,size=16) {
-  return ic('star','!star:'+i,stars.has(i)?'取消星标':'加星',stars.has(i)?'starred':'',size);
+  const cls=stars.has(i)?(poppedStar===i?'starred pop':'starred'):'';
+  return ic('star','!star:'+i,stars.has(i)?'取消星标':'加星',cls,size);
 }
 function renderMail(i,view,state={}) {
   const [name,acct,time,subject,summary,,file,label]=messages[i];
@@ -1791,7 +1802,7 @@ function buildGuide() {
     surface:'阅读底色',side:'侧栏',field:'输入背景',line:'分隔线',ink:'主要文字',muted:'辅助文字',
     accent:'链接与焦点',button:'确认按钮',tint:'邮件选中',green:'成功',orange:'警告',red:'错误',
     'nav-selection':'侧栏选中',control:'控件表面',indicator:'未读圆点',
-    hover:'悬停底色',star:'星标',
+    hover:'悬停底色',star:'星标','star-stroke':'星标描边',
     'tray-dot':'托盘未读','tray-error':'托盘异常','mark-bg':'搜索命中',
     life:'生活账户',work:'工作账户',digest:'订阅账户'
   };
@@ -3399,8 +3410,10 @@ function activate(action,btn) {
       $('[data-mail="'+selected+'"]')?.focus({preventScroll:true});
       break;
     case 'star':
-      stars.has(index)?stars.delete(index):stars.add(index);
+      if(stars.has(index)) { stars.delete(index); poppedStar=null; }
+      else { stars.add(index); poppedStar=index; }
       if(current==='context') navigate('inbox');else render(true);
+      poppedStar=null;
       break;
     case 'mark':unread.add(selected);navigate('inbox');break;
     case 'archive':navigate('archive');flash('已归档');break;
