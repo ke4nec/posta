@@ -384,7 +384,7 @@ blockquote { margin:10px 0 10px 4px; padding-left:14px; border-left:2px solid va
 .sheet h2,.panel h2 { font-size:16.5px }
 .sheet .content,.panel .content { padding:4px 18px 14px; line-height:1.72; overflow-wrap:anywhere }
 .sheet footer,.panel footer,.wizard footer { background:color-mix(in srgb,var(--field) 55%,var(--surface)); padding:9px 16px; border-top:1px solid var(--hairline); justify-content:end; gap:6px; flex-wrap:wrap }
-.menu { position:absolute; min-width:206px; padding:5px; z-index:8; max-height:85%; overflow:auto }
+.menu { display:flex; flex-direction:column; position:absolute; min-width:206px; width:max-content; padding:5px; z-index:8; max-height:85%; overflow:auto }
 .menu>button { width:100%; justify-content:start; gap:8px; padding:5px 9px; font-size:13px; min-height:28px }
 .line3>span[tabindex] { flex:none; white-space:nowrap }
 .navitem[data-act="outbox"] .count { color:var(--accent); font-weight:600 }
@@ -711,7 +711,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <h3>账户身份与邮件状态</h3>
       <div class="sampleRow" id="accountSamples"></div>
       <p>同一账户在导航、列表、阅读区和发件人选择器中沿用同一种识别色。账户默认显示完整名称，超出可用宽度时省略截断，悬停可滚动查看完整名称；色点与名称一起显示，回复时可核对完整发件地址。</p>
-      <p>同步状态分两级：顶栏只显示全局摘要和立即同步按钮，摘要可点击查看各账户同步状态；单账户且侧栏可见时不重复显示“已同步”；多账户正常时显示“全部已同步”，异常、同步中或暂停时分别汇总账户数量或状态。侧栏账户行正常时只显示识别色点和“上次同步”时间，同步中、暂停或错误时才显示状态文案，并在下方保留上次成功时间；暂停与编辑账户操作位于账户行右侧。</p>
+      <p>同步状态分两级：顶栏只显示全局摘要和立即同步按钮，摘要可点击查看各账户同步状态；单账户且侧栏可见时不重复显示“已同步”；多账户正常时显示“全部已同步”，异常、同步中或暂停时分别汇总账户数量或状态。侧栏账户行正常时只显示识别色点和“上次同步”时间，同步中、暂停或错误时才显示状态文案，并在下方保留上次成功时间；暂停、编辑账户与管理文件夹（账户菜单）位于账户行右侧。账户与文件夹管理拆分为两级菜单：右键账户或点击账户行“…”打开账户文件夹菜单（新建文件夹、指定映射、置灰的重命名系统文件夹）；右键文件夹或点击列表标题栏“文件夹操作”打开文件夹菜单（固定/取消固定、已固定时置顶、重命名、删除文件夹，回收站与垃圾邮件另含清空项）。点击已展开的账户可收起并返回全部收件箱。</p>
       <div class="sampleRow" id="mailSamples"></div>
       <div class="stateSamples" id="mailStateSamples" inert aria-label="已读与未读状态对照"></div>
       <p>已读与未读采用多重同时可见的差异，而不只依赖颜色：已读发件人恢复 400 常规字重，主题使用次级文字色；未读发件人与主题为 700 粗体，发件人和时间使用主色，头像左侧显示 8 px 蓝点，并增加低强度蓝色行底。选中行使用更深的选中底色，未读蓝点仍保留，因此“未读”和“当前选中”可以独立识别。该方案结合 Gmail 的字重分层与 Outlook 的左侧未读标识。</p>
@@ -912,8 +912,8 @@ const groups=[
   ['首次使用与账户接入','§2.1 · §3.1 · AC-01 / 04 / 11–13 / 31','首次进入可跳过，主动添加可取消。空态可以打开本地邮件，或从主区、侧栏和设置添加邮箱。目录可预览保存失败、最后一个账户移除及邮件链接唤起。测试连接时可从目录切换到“发信待配置”等结果。连接和存储结果均为模拟。',{
     welcome:'添加邮箱',noAccount:'未添加邮箱的收件箱',skipError:'跳过时保存失败',profileError:'账户库读取失败',lastAccount:'最后一个邮箱',removeLast:'移除最后一个邮箱',mailLink:'零账户邮件链接',localError:'本地邮件读取失败',preset:'邮箱与授权码',manual:'手动配置',test:'正在测试连接',success:'收发测试通过',partial:'发信待配置',testError:'连接失败',tls:'证书错误',oauthOnly:'仅支持 OAuth 的提示',pop:'POP3 首次收取',uidl:'缺少 UIDL',vault:'凭据库不可用',firstSync:'首次同步'
   }],
-  ['文件夹与批量整理','§3.3 · §4.2 · AC-19 / 20 / 27','跨账户操作分别汇总结果。移动限定同一账户，永久删除前列出确认范围。POP3 文件夹的操作只影响本机副本。',{
-    account:'账户文件夹树',sent:'已发送',archive:'归档',spam:'垃圾邮件',trash:'回收站',serverDraft:'服务器草稿只读',custom:'自定义文件夹',create:'新建菜单',folderMenu:'文件夹菜单',newFolder:'新建文件夹',renameFolder:'重命名文件夹',deleteFolder:'删除非空文件夹',pinned:'常用文件夹管理',context:'邮件右键菜单',organize:'整理与优先级',move:'移动邮件',copyOnly:'仅能复制',batch:'跨账户多选',report:'批量操作结果',undoDelete:'移入回收站撤销',delete:'永久删除',clear:'清空文件夹',noDelete:'无法精确清除',noMapping:'缺少文件夹映射'
+  ['文件夹与批量整理','§3.3 · §4.2 · AC-19 / 20 / 27','账户行右键或“…”管理账户级文件夹（新建、指定映射）；文件夹右键或列表标题栏“文件夹操作”管理当前文件夹（固定、置顶、重命名、删除及清空回收站/垃圾邮件）。跨账户操作分别汇总结果，移动限定同一账户，永久删除前列出确认范围。POP3 文件夹的操作只影响本机副本。',{
+    account:'账户文件夹树',sent:'已发送',archive:'归档',spam:'垃圾邮件',trash:'回收站',serverDraft:'服务器草稿只读',custom:'自定义文件夹',create:'新建菜单',accountMenu:'账户文件夹菜单',folderMenu:'文件夹菜单',listActions:'列表操作',newFolder:'新建文件夹',renameFolder:'重命名文件夹',deleteFolder:'删除非空文件夹',pinned:'常用文件夹管理',context:'邮件右键菜单',organize:'整理与优先级',move:'移动邮件',copyOnly:'仅能复制',batch:'跨账户多选',report:'批量操作结果',undoDelete:'移入回收站撤销',delete:'永久删除',clear:'清空文件夹',noDelete:'无法精确清除',noMapping:'缺少文件夹映射'
   }],
   ['标签与提醒','§4.2.1 · §4.5 · AC-21–26','标签和提醒绑定到当前账户中的这份邮件。归档后仍能找到它，移入垃圾邮件或回收站时暂停提醒。打开原信后仍需主动完成。',{
     tagged:'标签邮件',grouped:'分组邮件',tags:'标签与分组',newTag:'新建标签',editTag:'标签改名与移组',group:'编辑分组',duplicate:'标签重名',batchTags:'批量添加或移除',dropTag:'删除标签',dropGroup:'删除分组',reminders:'提醒中心',remind:'稍后提醒',later:'延期与编辑提醒',due:'到期原信',completed:'已完成提醒',locate:'原邮件待定位',paused:'提醒已暂停'
@@ -968,7 +968,7 @@ const messages=[
 ];
 let current='inbox', selected=0, width=0, query='', mode='auto', isReading=false;
 let language='zh-CN';
-let order='time', accountIndex=0, selectedRows=[], savedDraft=null, composeMode='compose', contactIndex=0;
+let order='time', accountIndex=0, menuFolder='', menuParent='', menuAnchor=null, selectedRows=[], savedDraft=null, composeMode='compose', contactIndex=0;
 let navHidden=false, compact=false, zoom=100, undoSeconds=0, lastListTop=0, lastView='inbox', fontChoice='recommended';
 // 界面目录可直接打开独立场景。应用内跳转沿用当前账户状态和打开来源。
 let zeroAccount=false, skipFailed=false, pendingLink=false, singleAccount=false;
@@ -1043,10 +1043,10 @@ const folderViews={account:'收件箱',sent:'已发送',archive:'归档',spam:'�
 const listViews=['inbox','unread','attached','starred','results','noResults','incomplete','smart','tagged','grouped','history','reminders','batch','empty',...Object.keys(folderViews)];
 const specialMail={invoice:2,unsafe:12,link:12,risk:12,due:2,remote:3,loaded:3,remind:0,later:2,paused:5,missing:4,contact:0,large:4};
 const readerViews=['read','details','plain','eml','quote','invoice','find','unsafe','remote','loaded','missing','broken','large','due','paused','thread'];
-function navItem(title,id,graphic,count='',extra='',scroll=false) {
+function navItem(title,id,graphic,count='',extra='',scroll=false,attrs='') {
   const active=current===id||id==='inbox'&&['read','unread','attached','more','details','drawer'].includes(current);
   const text=scroll?`<span class="grow scrollText" title="${escape(title)}"><span>${escape(title)}</span></span>`:`<span class="grow cut">${title}</span>`;
-  return `<button class="navitem ${active?'active':''} ${extra}" data-act="${id}">${graphic.startsWith('<')?graphic:icon(graphic,18)}${text}${count!==''?`<b class="count">${count}</b>`:''}</button>`;
+  return `<button class="navitem ${active?'active':''} ${extra}" data-act="${id}" ${attrs}>${graphic.startsWith('<')?graphic:icon(graphic,18)}${text}${count!==''?`<b class="count">${count}</b>`:''}</button>`;
 }
 function navGroup(name,contents,action) {
   const show=expanded.has(name);
@@ -1070,17 +1070,17 @@ function unreadCount() {
   return singleAccount?viewRows('unread').length:unread.size;
 }
 function sidebar(drawer=false) {
-  const folderOpen=Object.hasOwn(folderViews,current)||['folderMenu','newFolder','renameFolder','deleteFolder','clear'].includes(current);
+  const folderOpen=Object.hasOwn(folderViews,current)||['accountMenu','folderMenu','listActions','newFolder','renameFolder','deleteFolder','clear'].includes(current);
   const list=visibleAccounts().map((name,i)=>{
     const opened=folderOpen&&i===accountIndex;
     const symbol=`<i class="addrIcon" style="--color:${colors[i]}">${icon('mail',15)}</i>`;
     const num=messages.filter((m,j)=>m[1]===i&&unread.has(j)).length;
-    const folders=Object.entries(folderViews).map(([id,title],j)=>navItem(title,id,['inbox','send','archive','alert','trash','file','folder'][j],'','minor')).join('');
+    const folders=Object.entries(folderViews).map(([id,title],j)=>navItem(title,id,['inbox','send','archive','alert','trash','file','folder'][j],'','minor',false,`data-folder-menu="${id}"`)).join('');
     const offline=['offline','missing','queued'].includes(current);
     const lastSync=['上次同步 10:45','上次同步 10:42','上次同步 09:15'][i];
     const accountState=offline?'离线':current==='auth'&&i===1?'认证失效':current==='firstSync'&&i===1?'正在同步…':lastSync;
-    const info=`<div class="accountInfo flex">${dot(colors[i])}<span class="grow cut">${accountState}</span>${ic('pause','pause','暂停','',16)}${ic('edit','!identity:'+i,'编辑账户','',16)}</div>${accountState!==lastSync?`<div class="accountSub">${lastSync}</div>`:''}`;
-    return navItem(inboxAccounts[i],opened?'inbox':'!account:'+i,symbol,num||'','minor',true)+info+(opened?`<div style="margin-left:15px">${folders}${link('管理文件夹','folderMenu','more')}</div>`:'');
+    const info=`<div class="accountInfo flex">${dot(colors[i])}<span class="grow cut">${accountState}</span>${ic('pause','pause','暂停','',16)}${ic('edit','!identity:'+i,'编辑账户','',16)}${ic('more','!accountMenu:'+i,'管理文件夹','',16)}</div>${accountState!==lastSync?`<div class="accountSub">${lastSync}</div>`:''}`;
+    return navItem(inboxAccounts[i],opened?'inbox':'!account:'+i,symbol,num||'','minor',true,`data-account-menu="${i}"`)+info+(opened?`<div style="margin-left:15px">${folders}</div>`:'');
   }).join('');
   return `<aside class="sidebar stack">
     <div class="brand between">${logo}${ic(drawer?'x':'pane',drawer?'!back':'!nav',drawer?'关闭导航':'折叠导航')}</div>
@@ -1194,12 +1194,10 @@ function mailList(view,items) {
   if(search) controls=`<div style="padding:0 14px 8px"><div class="btns">${dateFilter?button('本月 ×','!date','','pill'):''}${attachmentFilter?button('有附件 ×','!attachFilter','','pill'):''}${link(view==='smart'?'编辑条件':'保存搜索',view==='smart'?'editSearch':'saveSearch')}</div>${hint('全部账户 · 本机索引近 90 天 · '+(view==='incomplete'?'63%':'100%'))}</div>`;
   if(view==='reminders'||view==='tagged'||view==='grouped') controls='<div style="padding-left:14px">'+options(['全部账户',...visibleAccounts()].join('|'))+'</div>';
   if(view==='history') controls=`<div style="padding:0 14px 8px">${hint(messages[contactIndex][5]+' · 近 90 天')+options('当前账户|全部账户')+link('往来附件','files')}</div>`;
-  if(['spam','trash'].includes(view)) controls=`<div style="padding-inline:15px">${link('清空'+title,'clear','trash')}</div>`;
-  if(view==='account') controls=`<div class="between" style="padding-inline:14px">${link('文件夹操作','folderMenu')}</div>`;
   if(view==='batch') controls=`<div class="between" style="padding-inline:14px">${link('全选','!all')+link('取消多选','inbox')}</div>`;
   const heading=view==='account'?`<h2 class="grow scrollText" title="${escape(title)}"><span>${escape(title)}</span></h2>`:`<h2 class="grow cut">${title}</h2>`;
   return `<div class="list stack ${compact?'compact':''}">
-    <div class="listHead flex">${heading}${ic('funnel','filter','筛选', '',17)+ic('sort','sort','排序方式')}</div>${controls}
+    <div class="listHead flex">${heading}${ic('funnel','filter','筛选', '',17)+ic('sort','sort','排序方式')+ic('folder','folderMenu','文件夹操作','',17)+ic('more','listActions','列表操作','',17)}</div>${controls}
     <div class="rows scroll grow" role="list">
       ${current==='newMail'?button('有 3 封新邮件','inbox','up','navitem active'):''}
       ${sendingPending?banner('发信待配置','warn',link('补全发信配置','servers')):''}
@@ -1360,7 +1358,23 @@ ${msg[4]}
     case 'risk': return issue('此附件只能另存为',row('活动说明.exe','应用程序 · 1.2 MB')+banner('文件名中含有改变文字方向的字符，已移除。可执行文件可能损害计算机，请先核实发件人。','danger')+field('安全文件名','活动说明.exe'),'!saved','另存为');
     case 'nextUnread': return note('已到达列表末尾','当前筛选范围内还有未读邮件。要从第一封未读继续吗？','!firstUnread','从头继续','mail');
     case 'create': return menu([['新建文件夹','newFolder','folder'],['新建标签','newTag','tag'],['新建分组','group','grid'],['新建智能文件夹','advanced','smart'],['添加邮箱','welcome','plus'],['打开本地邮件','chooseFile','file']],'bottom:54px;left:16px');
-    case 'folderMenu': return menu(['生活 · 项目资料',['固定到常用','pinned','pin'],['新建文件夹','newFolder','plus'],['重命名','renameFolder','edit'],['删除文件夹','deleteFolder','trash'],'','系统文件夹',['指定映射','mapping','folder'],['重命名系统文件夹','','lock']],'bottom:18%;left:15%');
+    case 'accountMenu': return menu([accounts[accountIndex],['新建文件夹','newFolder','plus'],'','系统文件夹',['指定映射','mapping','folder'],['重命名系统文件夹','','lock']],'top:115px;left:16px');
+    case 'folderMenu': {
+      const folderId=Object.hasOwn(folderViews,menuFolder)?menuFolder:Object.hasOwn(folderViews,lastView)?lastView:'custom';
+      const custom=folderId==='custom';
+      const clearRole=folderId==='spam'?'垃圾邮件':folderId==='trash'?'回收站':'';
+      const items=[folderViews[folderId]+' · '+accounts[accountIndex],[custom?'取消固定':'固定到常用','pinned','pin']];
+      if(custom) items.push(['置顶','pinned','star']);
+      items.push(['重命名',custom?'renameFolder':'','edit'],['删除文件夹',custom?'deleteFolder':'','trash']);
+      if(clearRole) items.push(['清空'+clearRole,'clear','trash']);
+      return menu(items,'top:115px;left:16px');
+    }
+    case 'listActions': {
+      const items=[['移动与批量操作','batch','box']];
+      if(lastView==='spam'||lastView==='trash') items.push(['清空'+(lastView==='spam'?'垃圾邮件':'回收站'),'clear','trash']);
+      items.push(['标签与优先级','tags','tag']);
+      return menu(items,'top:115px;left:16px');
+    }
     case 'newFolder':case 'renameFolder':return note(screens[id],group(choice('所属账户','生活|工作')+field('文件夹名称',id==='newFolder'?'骑行活动':'项目资料')),'custom','保存','folder');
     case 'deleteFolder': return destructive('删除“项目资料”？','生活账户的这个文件夹含 16 封邮件。删除将同步到服务器，并移除常用入口。','删除文件夹','inbox');
     case 'pinned': return note('常用文件夹',row('项目资料','生活',ic('down','!reorder','下移')+link('取消固定','!drop'))+row('项目资料','工作',ic('up','!reorder','上移')+link('取消固定','!drop'))+hint('取消固定只移除快捷入口，原文件夹仍在账户中。'),'inbox','完成','pin');
@@ -1723,7 +1737,7 @@ const parentScreens={
   removeLast:'lastAccount',
   remove:'accounts',confirmRemove:'accounts',exportData:'storage',clean:'storage',index:'sorting',pause:'accounts',diagnostic:'network',associations:'general',
   newTag:'tags',editTag:'tags',group:'tags',duplicate:'tags',dropTag:'tags',dropGroup:'tags',batchTags:'batch',removeSearch:'smart',
-  newFolder:'account',renameFolder:'account',deleteFolder:'account',folderMenu:'account',clear:'trash',noDelete:'trash',noMapping:'account',
+  newFolder:'account',renameFolder:'account',deleteFolder:'account',accountMenu:'account',folderMenu:'account',listActions:'inbox',clear:'trash',noDelete:'trash',noMapping:'account',
   fixAddress:'delivery',resend:'unknown',cancelTask:'queued',exitBuffer:'buffer',bulkSave:'files',link:'unsafe',risk:'unsafe',completed:'reminders',
   locate:'reminders',later:'due',saveSearch:'results',editSearch:'smart',signature:'reply',cross:'reply',discard:'draft',noSubject:'compose'
 };
@@ -1990,6 +2004,8 @@ const english={
   "不限": "Any",
   "已读状态": "Read status",
   "已读": "Read",
+  "选中 · 未读": "Selected · Unread",
+  "已读与未读状态对照": "Read and unread state comparison",
   "已加星": "Starred",
   "未加星": "Unstarred",
   "优先级": "Priority",
@@ -2229,6 +2245,7 @@ const english={
   "回收站": "Trash",
   "Drafts · 只读": "Drafts · Read-only",
   "管理文件夹": "Manage folders",
+  "账户文件夹菜单": "Account folder menu",
   "文件夹操作": "Folder actions",
   "我": "Me",
   "发给陈晨": "To 陈晨",
@@ -2244,9 +2261,13 @@ const english={
   "新建分组": "New group",
   "新建智能文件夹": "New smart folder",
   "固定到常用": "Add to favorites",
+  "置顶": "Pin to top",
   "重命名": "Rename",
   "删除文件夹": "Delete folder",
-  "系统文件夹": "System folder",
+  "系统文件夹": "System folders",
+  "列表操作": "List actions",
+  "移动与批量操作": "Move & bulk actions",
+  "标签与优先级": "Tags & priority",
   "指定映射": "Map folder",
   "重命名系统文件夹": "Rename system folder",
   "所属账户": "Account",
@@ -2930,7 +2951,7 @@ function layout(id) {
   const layer=editorLayer(id)||composeLayer(id)||systemLayer(id)||futureLayer(id);
   if(!layer) throw Error('未定义的界面 '+id);
   if(id==='chooseFile'&&localOrigin==='welcome'&&previous==='welcome') return setup('welcome')+layer;
-  const parent=parentScreens[id]||(['context','more','organize','contact','remind','download','source','saveMail'].includes(id)?'read':'inbox');
+  const parent=(['accountMenu','folderMenu','listActions'].includes(id)&&menuParent)||parentScreens[id]||(['context','more','organize','contact','remind','download','source','saveMail'].includes(id)?'read':'inbox');
   return layout(parent)+layer;
 }
 const isNarrow=()=>frame.clientWidth<760;
@@ -2964,6 +2985,36 @@ function render(keepScroll=false) {
   if(current==='find') findText();
   document.title='Posta · 轻盈三栏 · '+screens[current];
   designShell();
+  positionMenu();
+}
+function positionMenu() {
+  if(!['accountMenu','folderMenu','listActions'].includes(current)) return;
+  const menuEl=app.querySelector(':scope > .menu');
+  if(!menuEl) return;
+  const appRect=app.getBoundingClientRect();
+  const menuRect=menuEl.getBoundingClientRect();
+  const gap=6, pad=8;
+  const folderId=Object.hasOwn(folderViews,menuFolder)?menuFolder:Object.hasOwn(folderViews,lastView)?lastView:'custom';
+  const selector=menuAnchor?.selector||(
+    current==='accountMenu'?`[data-act="!accountMenu:${accountIndex}"]`:
+    current==='folderMenu'?`[data-folder-menu="${folderId}"]`:
+    '[data-act="listActions"]'
+  );
+  const trigger=app.querySelector(selector);
+  if(!trigger) return;
+  const rect=trigger.getBoundingClientRect();
+  let x=current==='listActions'?rect.right-appRect.left-menuRect.width:rect.left-appRect.left;
+  let y=rect.bottom-appRect.top+gap;
+  if((current==='folderMenu'||current==='accountMenu')&&trigger.matches('[data-folder-menu],[data-account-menu]')) {
+    x=rect.right-appRect.left+gap;
+    y=rect.top-appRect.top;
+  } else if(y+menuRect.height>appRect.height-pad) {
+    y=rect.top-appRect.top-menuRect.height-gap;
+  }
+  menuEl.style.left=Math.max(pad,Math.min(x,appRect.width-menuRect.width-pad))+'px';
+  menuEl.style.top=Math.max(pad,Math.min(y,appRect.height-menuRect.height-pad))+'px';
+  menuEl.style.right='';
+  menuEl.style.bottom='';
 }
 function bindScrollText() {
   for(const el of app.querySelectorAll('.scrollText')) {
@@ -3087,6 +3138,9 @@ function navigate(id,fromCatalog=false) {
   if(directory.open) directory.close();
   captureDraft();
   if(fromCatalog) {
+    menuFolder='';
+    menuParent='';
+    menuAnchor=null;
     selected=specialMail[id]??0;
     selectedRows=id==='batchTags'?[0,1,2]:[];
     composeMode=id==='cross'||id==='signature'?'reply':id;
@@ -3122,6 +3176,11 @@ function navigate(id,fromCatalog=false) {
     composeMode=id;
   }
   if(id==='manual'&&fromCatalog) protocol='IMAP';
+  if(id!=='folderMenu') menuFolder='';
+  if(!['accountMenu','folderMenu','listActions'].includes(id)) {
+    menuParent='';
+    menuAnchor=null;
+  }
   current=id;
   isReading=readerViews.includes(id)||['disk','auth','offline'].includes(id);
   render();
@@ -3205,6 +3264,7 @@ function changeWidth(value) {
   frame.style.width=width?'min(98%, '+(width+2)+'px)':'';
   frame.style.height=width?heights[width]+'px':'';
   designShell();
+  positionMenu();
 }
 function nextUnread(start=false) {
   const items=viewRows(current);
@@ -3232,6 +3292,11 @@ function backFromOverlay() {
 }
 function activate(action,btn) {
   if(!action) return;
+  if(action==='folderMenu'||action==='listActions') {
+    menuFolder='';
+    menuParent=listViews.includes(current)?current:'';
+    menuAnchor=btn?{selector:`[data-act="${action}"]`}:null;
+  }
   if(action[0]!=='!') return navigate(action);
   const [key,val]=action.slice(1).split(':');
   const index=Number(val);
@@ -3285,6 +3350,12 @@ function activate(action,btn) {
     case 'nav':navHidden=true;render(true);$('[data-act="!showNav"]')?.focus({preventScroll:true});break;
     case 'fold':expanded.has(val)?expanded.delete(val):expanded.add(val);render(true);break;
     case 'account':accountIndex=index;navigate('account');break;
+    case 'accountMenu':
+      accountIndex=index;
+      menuParent=listViews.includes(current)?current:'';
+      menuAnchor={selector:`[data-act="!accountMenu:${index}"]`};
+      navigate('accountMenu');
+      break;
     case 'tag':tagIndex=index;navigate('tagged');break;
     case 'identity':accountIndex=index;navigate('identity');break;
     case 'open':selected=index;navigate('read');break;
@@ -3401,6 +3472,24 @@ document.addEventListener('click',e=>{
   } else openMail(i);
 });
 app.addEventListener('contextmenu',e=>{
+  const acct=e.target.closest('[data-account-menu]');
+  if(acct) {
+    e.preventDefault();
+    accountIndex=Number(acct.dataset.accountMenu);
+    menuParent=listViews.includes(current)?current:'';
+    menuAnchor={selector:`[data-account-menu="${accountIndex}"]`};
+    navigate('accountMenu');
+    return;
+  }
+  const fld=e.target.closest('[data-folder-menu]');
+  if(fld) {
+    e.preventDefault();
+    menuFolder=fld.dataset.folderMenu;
+    menuParent=listViews.includes(current)?current:'';
+    menuAnchor={selector:`[data-folder-menu="${menuFolder}"]`};
+    navigate('folderMenu');
+    return;
+  }
   const mail=e.target.closest('[data-mail]');
   if(!mail) return;
   e.preventDefault();
