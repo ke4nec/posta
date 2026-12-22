@@ -379,7 +379,28 @@ impl MailLayout {
     }
 }
 
-pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
+pub fn text_tooltip(ui: &mut Ui<'_>, target: &cpui::Response, text: &str) {
+    if !text.contains('·') {
+        ui.tooltip(target, text);
+        return;
+    }
+    let _ = ui.tooltip_with(target, text).children(|ui| {
+        let tip = ui.theme();
+        let max_line = 320.0 * tip.text_scale.max(1.0) - 16.0;
+        let single_line = ui
+            .font_system()
+            .measure(cpui::Font::ui(tip.font_size_sm), text)
+            <= max_line;
+        // CPUI's wrapped tooltip measures each break unit separately, which undersizes
+        // contextual CJK middle dots (`·`). Keep short labels on one whole-measured line.
+        ui.text(text)
+            .text_sm()
+            .text_color(tip.tooltip_foreground)
+            .when(single_line, |text| text.truncate());
+    });
+}
+
+pub fn icon_button(ui: &mut Ui<'_>, icon: IconName, name: &str) -> cpui::Response {
     if !name.contains('·') {
         return ui
             .button(name)
@@ -387,7 +408,7 @@ pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
             .icon(icon)
             .icon_only()
             .tooltip(name)
-            .clicked();
+            .response();
     }
     let theme = ui.theme();
     let icon_only = Theme {
@@ -402,21 +423,12 @@ pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
             .aria_label(name)
             .response()
     });
-    let _ = ui.tooltip_with(&response, name).children(|ui| {
-        let tip = ui.theme();
-        let max_line = 320.0 * tip.text_scale.max(1.0) - 16.0;
-        let single_line = ui
-            .font_system()
-            .measure(cpui::Font::ui(tip.font_size_sm), name)
-            <= max_line;
-        // CPUI's wrapped tooltip measures each break unit separately, which undersizes
-        // contextual CJK middle dots (`·`). Keep short labels on one whole-measured line.
-        ui.text(name)
-            .text_sm()
-            .text_color(tip.tooltip_foreground)
-            .when(single_line, |text| text.truncate());
-    });
-    response.clicked()
+    text_tooltip(ui, &response, name);
+    response
+}
+
+pub fn action(ui: &mut Ui<'_>, icon: IconName, name: &str) -> bool {
+    icon_button(ui, icon, name).clicked()
 }
 
 pub fn window_controls(ui: &mut Ui<'_>) {

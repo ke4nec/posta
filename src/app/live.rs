@@ -162,12 +162,16 @@ impl Live {
                 warn: false,
             });
         }
-        let (mut attention, mut paused, mut synced) = (0, 0, 0);
+        let (mut attention, mut paused, mut synced, mut notify_failed) = (0, 0, 0, 0);
         let mut syncing = false;
         for profile in &self.accounts {
             let worker = self.workers.get(&profile.id);
-            match worker.map_or(crate::i18n::Notice::LocalMail, |w| w.status) {
+            match worker.map_or(crate::i18n::Notice::LocalMail, Worker::display_status) {
                 crate::i18n::Notice::Synced => synced += 1,
+                crate::i18n::Notice::NotifyFailed => {
+                    synced += 1;
+                    notify_failed += 1;
+                }
                 crate::i18n::Notice::LocalMail => {}
                 crate::i18n::Notice::Syncing => syncing = true,
                 crate::i18n::Notice::Paused => paused += 1,
@@ -198,8 +202,13 @@ impl Live {
         } else {
             (crate::i18n::label!("local-mail").to_owned(), false)
         };
+        let tooltip = if !warn && !syncing && paused == 0 && notify_failed > 0 {
+            format!("{text} · {}", crate::i18n::Notice::NotifyFailed.text())
+        } else {
+            text.clone()
+        };
         Some(SyncSummary {
-            tooltip: text.clone(),
+            tooltip,
             text,
             warn,
         })
@@ -532,6 +541,7 @@ impl Live {
                 && let Some(batch) = worker.notification.take()
             {
                 let body = batch.body(&self.store, account)?;
+                // Persist across sync completions until notifications are disabled or a toast succeeds.
                 worker.notification_failed = toast(account, &body).is_err();
             }
             if worker.poll(&self.root, account, &self.store, self.exit.is_some())? {

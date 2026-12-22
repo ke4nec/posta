@@ -125,6 +125,8 @@ impl Worker {
         }
     }
 
+    /// Only receive sync failures and missing credentials count toward tray sync errors;
+    /// sending and sent-copy errors are reported through the outbox and account status.
     pub(super) fn sync_failed(&self) -> bool {
         self.failures > 0 || self.passwords.is_none()
     }
@@ -655,9 +657,15 @@ mod tests {
 
         sync_event(&mut live, &a, Event::Complete);
         assert!(notifications(&mut live, 14, true).is_empty());
+        let summary = live.sync_summary(true).unwrap();
+        assert_eq!(summary.text, crate::i18n::label!("all-synced"));
         assert_eq!(
-            live.sync_summary(true).unwrap().text,
-            crate::i18n::label!("all-synced")
+            summary.tooltip,
+            format!(
+                "{} · {}",
+                crate::i18n::label!("all-synced"),
+                Notice::NotifyFailed.text()
+            )
         );
         assert_eq!(live.tray_status().failed, 0);
         assert_eq!(live.workers[&a.id].display_status(), Notice::NotifyFailed);

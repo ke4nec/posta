@@ -3962,9 +3962,14 @@ fn sync_status_is_not_duplicated_between_title_bar_and_sidebar() {
             Some(crate::i18n::label!("notice-syncing").to_owned())
         );
         live.workers.get_mut(&second).unwrap().status = crate::i18n::Notice::Synced;
+        let summary = live.sync_summary(true).unwrap();
+        assert_eq!(summary.text, all_synced);
         assert_eq!(
-            live.sync_summary(true).map(|s| s.text),
-            Some(all_synced.to_owned())
+            summary.tooltip,
+            format!(
+                "{all_synced} · {}",
+                crate::i18n::Notice::NotifyFailed.text()
+            )
         );
     }
 }

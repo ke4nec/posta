@@ -852,13 +852,18 @@ impl Posta {
                                             },
                                             ..theme
                                         };
-                                        if ui.with_theme(style, |ui| {
+                                        let button = ui.with_theme(style, |ui| {
                                             ui.button(summary.text.as_str())
                                                 .ghost()
                                                 .small()
-                                                .tooltip(summary.tooltip.as_str())
-                                                .clicked()
-                                        }) {
+                                                .response()
+                                        });
+                                        crate::components::text_tooltip(
+                                            ui,
+                                            &button,
+                                            summary.tooltip.as_str(),
+                                        );
+                                        if button.clicked() {
                                             ui.open_dialog(SYNC_DIALOG);
                                         }
                                     }
