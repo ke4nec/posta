@@ -36,7 +36,7 @@ impl Inbox {
                 c.accounts = vec![accounts[i].id.clone()];
             }
             Folder::Server(i) => {
-                c.folder = Some(self.folders[i].1.clone());
+                c.folder = Some(self.folders[i].1.as_str().into());
                 c.accounts = vec![self.folders[i].0.clone()];
             }
             Folder::Starred => c.star = 1,
@@ -284,7 +284,7 @@ impl Posta {
                     }
                     Folder::Server(i) => {
                         lib.editing.accounts = vec![inbox.folders[i].0.clone()];
-                        lib.editing.folder = Some(inbox.folders[i].1.clone());
+                        lib.editing.folder = Some(inbox.folders[i].1.as_str().into());
                     }
                     Folder::Starred => lib.editing.star = 1,
                 }

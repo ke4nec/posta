@@ -62,6 +62,29 @@ pub(crate) fn views(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Older saved searches held a display label. A new search stores the server key
+/// so two folders with the same label can be searched independently.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+pub enum FolderScope {
+    Key(String),
+    #[serde(untagged)]
+    Label(String),
+}
+
+impl From<&str> for FolderScope {
+    fn from(name: &str) -> Self {
+        Self::Key(name.into())
+    }
+}
+
+impl FolderScope {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Key(name) | Self::Label(name) => name,
+        }
+    }
+}
+
 #[derive(Default, Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub struct Criteria {
@@ -74,7 +97,7 @@ pub struct Criteria {
     pub filename: String,
     pub contact: String,
     pub accounts: Vec<String>,
-    pub folder: Option<String>,
+    pub folder: Option<FolderScope>,
     pub include_deleted: bool,
     pub read: i32,
     pub star: i32,
@@ -280,11 +303,14 @@ impl Store {
         Ok(())
     }
     pub fn view_sort(&self, view: &str) -> Result<i32> {
+        Ok(self.saved_sort(view)?.unwrap_or_default())
+    }
+
+    pub fn saved_sort(&self, view: &str) -> Result<Option<i32>> {
         Ok(self
             .0
             .query_row("SELECT mode FROM sorts WHERE view=?1", [view], |r| r.get(0))
-            .optional()?
-            .unwrap_or_default())
+            .optional()?)
     }
 
     pub fn reindex(&self, account: Option<&str>) -> Result<()> {
@@ -419,6 +445,18 @@ impl Days {
     }
 }
 
+pub fn unique_folder<'a>(
+    folders: &'a [(String, String)],
+    account: &str,
+    label: &str,
+) -> Option<&'a str> {
+    let mut matches = folders
+        .iter()
+        .filter(|(owner, name)| owner == account && crate::sync::decode_folder(name) == label);
+    let (_, name) = matches.next()?;
+    matches.next().is_none().then_some(name)
+}
+
 impl Criteria {
     pub fn valid(
         &self,
@@ -439,14 +477,31 @@ impl Criteria {
             && self.folder_valid(folders)
     }
 
+    pub fn resolve_folder(&mut self, folders: &[(String, String)]) {
+        let Some(FolderScope::Label(label)) = &self.folder else {
+            return;
+        };
+        if label == "INBOX" {
+            self.folder = Some("INBOX".into());
+        } else if let [owner] = self.accounts.as_slice()
+            && let Some(name) = unique_folder(folders, owner, label)
+        {
+            self.folder = Some(name.into());
+        }
+    }
+
     fn folder_valid(&self, folders: &[(String, String)]) -> bool {
-        self.folder.as_ref().is_none_or(|name| {
-            name == "INBOX"
-                || self.accounts.len() == 1
-                    && folders
-                        .iter()
-                        .any(|(a, n)| a == &self.accounts[0] && n == name)
-        })
+        match &self.folder {
+            None => true,
+            Some(FolderScope::Label(_)) => false,
+            Some(FolderScope::Key(name)) => {
+                name == "INBOX"
+                    || self.accounts.len() == 1
+                        && folders
+                            .iter()
+                            .any(|(a, n)| a == &self.accounts[0] && n == name)
+            }
+        }
     }
 
     pub fn remove_invalid(
@@ -502,13 +557,10 @@ impl Criteria {
         };
         if (!self.include_deleted && (r.trash || r.junk))
             || (!self.accounts.is_empty() && !self.accounts.contains(&r.account))
-            || self.folder.as_ref().is_some_and(|f| {
-                if r.folder.contains('&') {
-                    f != &crate::sync::decode_folder(&r.folder)
-                } else {
-                    f != &r.folder
-                }
-            })
+            || self
+                .folder
+                .as_ref()
+                .is_some_and(|scope| !matches!(scope, FolderScope::Key(name) if *name == r.folder))
             || !flag(self.read, !r.unread)
             || !flag(self.star, r.starred)
             || !flag(self.attachment, r.attachment)

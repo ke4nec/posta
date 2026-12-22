@@ -1045,14 +1045,14 @@ impl Posta {
                         let theme = ui.theme();
                         let (title_response, _) = crate::components::scroll_text(
                             ui,
-                            title,
+                            &title,
                             Style::row().w_fill(),
                             17.0,
                             theme.foreground,
                             FontWeight::SEMIBOLD,
                             None,
                         );
-                        ui.tooltip(&title_response, title);
+                        ui.tooltip(&title_response, &title);
                     } else {
                         ui.text(title).font_semibold().text_size(17).truncate();
                         ui.spacer();

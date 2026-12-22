@@ -11,11 +11,25 @@ impl Inbox {
         self.library.reset();
         self.query.clear();
         if let Some(live) = live {
-            self.library.criteria.sort = live
-                .store
-                .view_sort(&self.view_id(&live.accounts))
-                .unwrap_or_default();
+            self.library.criteria.sort = self.saved_sort(live).unwrap_or_default();
         }
+    }
+
+    fn saved_sort(&self, live: &Live) -> Result<i32> {
+        if let Some(mode) = live.store.saved_sort(&self.view_id(&live.accounts))? {
+            return Ok(mode);
+        }
+        // Older folder views used the decoded label in their sort key.
+        if let Folder::Server(i) = self.folder {
+            let (account, name) = &self.folders[i];
+            let label = crate::sync::decode_folder(name);
+            if label != *name
+                && crate::catalog::unique_folder(&self.folders, account, &label).is_some()
+            {
+                return live.store.view_sort(&format!("folder:{account}:{label}"));
+            }
+        }
+        Ok(0)
     }
 
     pub(super) fn change_sort(&mut self, live: &Live, mode: i32) -> Result<()> {

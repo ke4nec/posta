@@ -13,7 +13,6 @@ use crate::{
     mail,
     outbox::{Entry, Error, Result, Store, now},
     platform,
-    sync::decode_folder,
 };
 use cpui::Ui;
 use std::collections::HashMap;
@@ -303,13 +302,7 @@ impl Live {
     }
 
     fn with_records(&self, records: Vec<crate::sync::Record>) -> Result<Inbox> {
-        let folders = self
-            .store
-            .folders()?
-            .into_iter()
-            .map(|(id, name)| (id, decode_folder(&name)))
-            .collect();
-        let mut inbox = Inbox::live(&self.accounts, records, folders);
+        let mut inbox = Inbox::live(&self.accounts, records, self.store.folders()?);
         inbox
             .library
             .load(&self.store, &self.accounts, &inbox.folders)?;

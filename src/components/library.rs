@@ -13,8 +13,8 @@ use std::{
     time::Duration,
 };
 
-fn scope_folder<'a>(criteria: &'a Criteria, accounts: &[Account]) -> Option<&'a str> {
-    let folder = criteria.folder.as_deref()?;
+fn scope_folder(criteria: &Criteria, accounts: &[Account]) -> Option<String> {
+    let folder = criteria.folder.as_ref()?.name();
     let pop = matches!(criteria.accounts.as_slice(), [id] if accounts.iter().any(|a| a.id == *id && a.pop));
     Some(zh::folder_name(folder, pop))
 }
@@ -93,10 +93,9 @@ impl Folder {
                 .position(|a| a.id == owner)
                 .map(Self::Account);
         }
-        let name = crate::sync::decode_folder(folder);
         folders
             .iter()
-            .position(|(id, label)| id == owner && *label == name)
+            .position(|(id, name)| id == owner && name == folder)
             .map(Self::Server)
     }
 }
@@ -226,6 +225,9 @@ impl Library {
         folders: &[(String, String)],
     ) -> Result<()> {
         self.catalog = db.catalog()?;
+        for (_, _, criteria) in &mut self.catalog.searches {
+            criteria.resolve_folder(folders);
+        }
         self.update_calendar(db)?;
         self.validate(accounts, folders);
         self.last = None;
@@ -393,7 +395,9 @@ impl Library {
                             .to_string(),
                     )
                 });
-                if previous_accounts != c.accounts.len() && c.folder.as_deref() != Some("INBOX") {
+                if previous_accounts != c.accounts.len()
+                    && c.folder.as_ref().is_some_and(|f| f.name() != "INBOX")
+                {
                     c.folder = None;
                 }
             });
@@ -474,10 +478,7 @@ impl Library {
                         let Some(target) = Folder::resolve(accounts, folders, id, folder) else {
                             continue;
                         };
-                        let name = match target {
-                            Folder::Server(i) => zh::folder_name(&folders[i].1, account.pop),
-                            _ => crate::i18n::label!("folder-inbox"),
-                        };
+                        let name = zh::folder_name(folder, account.pop);
                         let label = account.short_name(accounts);
                         let item = format!("{name} · {label}");
                         ui.key((id, folder), |ui| {

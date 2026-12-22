@@ -97,25 +97,25 @@ impl Inbox {
         inbox
     }
 
-    pub fn title(&self, accounts: &[crate::account::Account]) -> &str {
+    pub fn title(&self, accounts: &[crate::account::Account]) -> String {
         if self.library.active() {
             if let Some(id) = self.library.smart
                 && let Some((_, name, _)) = self.library.catalog.searches.iter().find(|v| v.0 == id)
             {
-                return name;
+                return name.clone();
             }
             if !self.library.criteria.contact.is_empty() {
-                return crate::i18n::label!("contact-mail");
+                return crate::i18n::label!("contact-mail").into();
             }
-            return crate::i18n::label!("search-results");
+            return crate::i18n::label!("search-results").into();
         }
         match self.folder {
-            Folder::Account(i) => &self.labels[i],
+            Folder::Account(i) => self.labels[i].clone(),
             Folder::Server(i) => {
                 let (owner, name) = &self.folders[i];
                 zh::folder_name(name, accounts.iter().any(|a| a.id == *owner && a.pop))
             }
-            other => other.title(),
+            other => other.title().into(),
         }
     }
 
@@ -253,7 +253,7 @@ impl Inbox {
                         Folder::Account(account) => h.account == account && r.folder == "INBOX",
                         Folder::Starred => h.starred && !r.junk && !r.trash,
                         Folder::Server(i) => self.folders.get(i).is_some_and(|(account, name)| {
-                            *account == r.account && *name == crate::sync::decode_folder(&r.folder)
+                            *account == r.account && *name == r.folder
                         }),
                     }
                 };

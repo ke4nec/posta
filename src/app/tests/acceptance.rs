@@ -2983,3 +2983,72 @@ fn ac29_legacy_index_and_user_labels_survive_language_change_and_reopen() {
         check(&h);
     }
 }
+
+/// An IMAP account with two custom folders and a trash, next to a POP account. The first custom
+/// folder is pinned, and the window lists it, so the folder menus act on it until another is.
+fn folder_mailbox() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    for (id, pop) in [("work", false), ("home", true)] {
+        let mut account = Account::preset(&format!("{id}@example.org"));
+        account.id = id.into();
+        account.paused = true;
+        account.pop = pop;
+        account.save(&db, None).unwrap();
+    }
+    db.0.execute_batch("
+        INSERT INTO folders VALUES('work','INBOX',1),('work','Trips',1),('work','Reports',1),
+                                  ('work','Trash',1),('home','INBOX',0);
+        INSERT INTO roles VALUES('work','trash','Trash');
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES(1,'work','Trips',1,10,unixepoch(),'测试','a@example.org','发票副本','',1,0,0),
+              (2,'home','INBOX',0,10,unixepoch()-10,'测试','a@example.org','发票副本','',1,0,0);
+    ")
+    .unwrap();
+    db.0.execute(
+        "UPDATE messages SET body=?1 WHERE key=1",
+        [include_bytes!("../../../assets/mail/ride.eml").as_slice()],
+    )
+    .unwrap();
+    db.pin("work", "Trips", true).unwrap();
+    (dir, db)
+}
+
+#[test]
+fn folder_storage_keys_restore_unambiguous_saved_scopes_and_sorting() {
+    let (dir, db) = folder_mailbox();
+    db.0.execute_batch(
+        r#"
+        INSERT INTO folders VALUES('work','&U,BTFw-',9),('work','R&D',11),('work','R&-D',12);
+        INSERT INTO sorts VALUES('folder:work:台北',2);
+        INSERT INTO searches(name,criteria) VALUES
+            ('Travel','{"accounts":["work"],"folder":"台北"}'),
+            ('Ambiguous','{"accounts":["work"],"folder":"R&D"}');
+        UPDATE messages SET folder='&U,BTFw-',validity=9 WHERE key=1;
+    "#,
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut inbox = live.inbox().unwrap();
+    let travel = inbox.library.catalog.searches[0].2.clone();
+    let ambiguous = &inbox.library.catalog.searches[1].2;
+    assert!(travel.valid(&inbox.library.catalog, &live.accounts, &inbox.folders));
+    assert!(!ambiguous.valid(&inbox.library.catalog, &live.accounts, &inbox.folders));
+    let folder = crate::components::library::Folder::resolve(
+        &live.accounts,
+        &inbox.folders,
+        "work",
+        "&U,BTFw-",
+    )
+    .unwrap();
+    inbox.enter_folder(folder, Some(&live));
+    assert_eq!(inbox.library.criteria.sort, 2);
+    assert_eq!(inbox.title(&live.accounts), "台北");
+    inbox.change_sort(&live, 0).unwrap();
+    inbox.enter_folder(folder, Some(&live));
+    assert_eq!(inbox.library.criteria.sort, 0);
+    inbox.scope_current(&live.accounts);
+    assert_eq!(inbox.library.criteria.folder, travel.folder);
+    inbox.refresh();
+    assert_eq!(inbox.key(), Some(1));
+}

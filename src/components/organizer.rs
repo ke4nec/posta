@@ -2,7 +2,7 @@ use super::mail_actions::MailAction;
 use crate::{
     organize::{Change, Location, TrashBatch},
     outbox::{Error, Result, Store, millis},
-    sync::{Record, decode_folder},
+    sync::Record,
     zh,
 };
 use cpui::{Color, Place, Ui};
@@ -85,7 +85,7 @@ impl Selection<'_> {
             if ui
                 .menu_item(
                     crate::i18n::message("move-to-folder")
-                        .arg("folder", zh::folder_name(&decode_folder(&folder), pop))
+                        .arg("folder", zh::folder_name(&folder, pop))
                         .to_string(),
                 )
                 .clicked()
@@ -526,7 +526,7 @@ impl Organizer {
                     ui.text(format!(
                         "{} · {}",
                         profile.short_name(&profiles),
-                        zh::folder_name(&decode_folder(&task.folder), profile.pop)
+                        zh::folder_name(&task.folder, profile.pop)
                     ))
                     .truncate();
                     match task.state.as_str() {
@@ -557,7 +557,7 @@ impl Organizer {
                                 .description(format!(
                                     "{} · {}",
                                     profile.short_name(&profiles),
-                                    zh::folder_name(&decode_folder(&task.folder), profile.pop)
+                                    zh::folder_name(&task.folder, profile.pop)
                                 ))
                                 .cancel(crate::i18n::label!("cancel"))
                                 .confirm(crate::i18n::label!("delete-permanently"))
@@ -596,7 +596,7 @@ impl Organizer {
             for (a, name) in &folders {
                 if a == account
                     && ui
-                        .button(zh::folder_name(&decode_folder(name), profile.pop))
+                        .button(zh::folder_name(name, profile.pop))
                         .small()
                         .ghost()
                         .clicked()
@@ -655,7 +655,7 @@ impl Organizer {
                 ui.text(format!(
                     "{} · {}",
                     profile.short_name(&profiles),
-                    zh::folder_name(&decode_folder(folder), profile.pop)
+                    zh::folder_name(folder, profile.pop)
                 ))
                 .truncate()
                 .text_sm();
