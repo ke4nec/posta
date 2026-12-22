@@ -1628,8 +1628,10 @@ impl Posta {
                     .change(key, crate::organize::Change::Star(!header.starred))
                 {
                     Ok(()) => {
+                        let account = live.accounts[header.account].id.clone();
                         live.touch([key]);
-                        live.refresh();
+                        live.replay_account(&account);
+                        ui.request_repaint();
                     }
                     Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),
                 }

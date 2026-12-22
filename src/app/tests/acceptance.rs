@@ -4335,6 +4335,42 @@ fn an_external_mail_hides_a_folder_decision_until_the_mailbox_returns() {
 }
 
 #[test]
+fn flag_updates_queue_lightweight_replay_for_only_the_affected_account() {
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute(
+        "UPDATE messages SET body=?1",
+        [include_bytes!("../../../assets/mail/invoice.eml").as_slice()],
+    )
+    .unwrap();
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    for account in &mut live.accounts {
+        account.paused = true;
+    }
+    for worker in live.workers.values_mut() {
+        worker.postpone_sync();
+    }
+    let mut h = window(1280);
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
+    h.settle();
+
+    let row_rect = h.all(Role::ListBoxOption)[0].rect();
+    let row_center = (row_rect.x + row_rect.w * 0.5, row_rect.y + row_rect.h * 0.5);
+    h.secondary_click_at(row_center);
+    h.settle();
+    h.click(Role::MenuItem, crate::i18n::label!("add-star"));
+    h.settle();
+
+    let live = h.app.live.as_ref().unwrap();
+    assert!(live.workers["work"].replay_requested());
+    assert!(!live.workers["work"].sync_requested());
+    assert!(!live.workers["home"].replay_requested());
+    assert!(!live.workers["home"].sync_requested());
+}
+
+#[test]
 fn organizer_auto_read_matches_preferences_and_keeps_disabled_mail_unread() {
     use crate::settings::Settings;
 

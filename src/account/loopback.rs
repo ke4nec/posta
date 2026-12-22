@@ -1156,13 +1156,11 @@ fn star_permissions_are_rechecked_on_reconnect_without_affecting_pop() {
         stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
         imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
         imap_reply(&mut stream, "LOGIN ", "");
-        imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
         imap_reply(
             &mut stream,
             "SELECT ",
             "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n* OK [PERMANENTFLAGS (\\Seen \\Flagged)] flags\r\n",
         );
-        imap_reply(&mut stream, "UID SEARCH UID 12", "* SEARCH 12\r\n");
         imap_reply(
             &mut stream,
             "UID STORE 12 -FLAGS (\\Flagged)",
@@ -1591,10 +1589,161 @@ fn moving_one_message_never_expunges_a_previously_deleted_neighbor() {
         if mode == "IMAP4rev1" {
             assert_eq!(store.issues().unwrap()[0].2, "copy_only");
         } else {
-            assert_eq!(
-                records.iter().find(|r| r.key == 1).unwrap().folder,
-                "Archive"
-            );
+            let moved = records.iter().find(|r| r.key == 1).unwrap();
+            assert_eq!(moved.folder, "Archive");
+            assert!(!moved.pending);
+            let location = store.locate(1).unwrap();
+            assert_eq!((location.validity, location.uid), (7, 99));
         }
     }
+}
+
+#[test]
+fn replay_flags_reuses_selection_skips_capability_and_search_and_respects_prior_move() {
+    use crate::organize::Change;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("work@example.org");
+    account.id = "work".into();
+    store
+        .0
+        .execute_batch(
+            "INSERT INTO folders VALUES('work','INBOX',9),('work','Archive',7);
+             INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+             VALUES('work','INBOX',9,12,100,'A','a@example.org','one','',1,0,0),
+                   ('work','INBOX',9,13,101,'B','b@example.org','two','',1,0,0);",
+        )
+        .unwrap();
+    store.change(1, Change::Star(true)).unwrap();
+    store.change(1, Change::Read(true)).unwrap();
+    store.change(2, Change::Move("Archive".into())).unwrap();
+    store.change(2, Change::Star(true)).unwrap();
+
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    account.incoming = endpoint;
+    let peer = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+        imap_reply(&mut stream, "LOGIN ", "");
+        imap_reply(
+            &mut stream,
+            "SELECT \"INBOX\"",
+            "* 2 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n* OK [PERMANENTFLAGS (\\Seen \\Flagged)] flags\r\n",
+        );
+        imap_reply(
+            &mut stream,
+            "UID STORE 12 +FLAGS (\\Flagged)",
+            "* 1 FETCH (UID 12 FLAGS (\\Flagged))\r\n",
+        );
+        imap_reply(
+            &mut stream,
+            "UID STORE 12 +FLAGS (\\Seen)",
+            "* 1 FETCH (UID 12 FLAGS (\\Flagged \\Seen))\r\n",
+        );
+        let mut trailing = String::new();
+        let _ = stream.read_line(&mut trailing);
+        assert!(trailing.is_empty(), "unexpected command: {trailing}");
+    });
+
+    let summary = store.replay_flags(&account, "test").unwrap();
+    peer.join().unwrap();
+    assert_eq!(summary.touched, [1, 1]);
+    assert!(!summary.reload);
+    let records = store.index().unwrap();
+    let first = records.iter().find(|r| r.key == 1).unwrap();
+    let second = records.iter().find(|r| r.key == 2).unwrap();
+    assert!(!first.pending && first.starred && !first.unread);
+    assert!(second.pending);
+    let remaining: i64 = store
+        .0
+        .query_row("SELECT count(*) FROM actions WHERE message=2", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(remaining, 2);
+}
+
+#[test]
+fn replay_flags_reselects_after_an_incomplete_folder_response() {
+    use crate::organize::Change;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("work@example.org");
+    account.id = "work".into();
+    store.0.execute_batch(
+        "INSERT INTO folders VALUES('work','INBOX',9),('work','Archive',7);
+         INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+         VALUES('work','INBOX',9,12,100,'A','a@example.org','one','',1,0,0),
+               ('work','Archive',7,12,101,'B','b@example.org','two','',1,0,0);",
+    ).unwrap();
+    store.change(1, Change::Star(true)).unwrap();
+    store.change(2, Change::Star(true)).unwrap();
+    store.change(1, Change::Read(true)).unwrap();
+
+    let (endpoint, login) = folder_peer();
+    account.incoming = endpoint;
+    let peer = thread::spawn(move || {
+        let mut stream = login();
+        let inbox = "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n";
+        imap_reply(&mut stream, "SELECT \"INBOX\"", inbox);
+        imap_reply(
+            &mut stream,
+            "UID STORE 12 +FLAGS (\\Flagged)",
+            "* 1 FETCH (UID 12 FLAGS (\\Flagged))\r\n",
+        );
+        imap_reply(&mut stream, "SELECT \"Archive\"", "* 1 EXISTS\r\n");
+        imap_reply(&mut stream, "SELECT \"INBOX\"", inbox);
+        imap_reply(
+            &mut stream,
+            "UID STORE 12 +FLAGS (\\Seen)",
+            "* 1 FETCH (UID 12 FLAGS (\\Seen \\Flagged))\r\n",
+        );
+    });
+    let result = store.replay_flags(&account, "test");
+    peer.join().unwrap();
+    let summary = result.unwrap();
+    assert_eq!(summary.touched, [1, 1]);
+    assert!(summary.reload);
+    assert_eq!(store.issues().unwrap()[0].1, "two");
+}
+
+#[test]
+fn replay_flags_marks_missing_uid_conflict_without_uid_search() {
+    use crate::organize::Change;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("work@example.org");
+    account.id = "work".into();
+    store
+        .0
+        .execute_batch(
+            "INSERT INTO folders VALUES('work','INBOX',9);
+             INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+             VALUES('work','INBOX',9,12,100,'A','a@example.org','one','',1,0,0);",
+        )
+        .unwrap();
+    store.change(1, Change::Read(true)).unwrap();
+
+    let (endpoint, server, acceptor) = fixture("localhost", false);
+    account.incoming = endpoint;
+    let peer = thread::spawn(move || {
+        let mut stream = BufReader::new(acceptor.accept(accept(server)).unwrap());
+        stream.get_mut().write_all(b"* OK hello\r\n").unwrap();
+        imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+        imap_reply(&mut stream, "LOGIN ", "");
+        imap_reply(
+            &mut stream,
+            "SELECT \"INBOX\"",
+            "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n* OK [PERMANENTFLAGS (\\Seen \\Flagged)] flags\r\n",
+        );
+        imap_reply(&mut stream, "UID STORE 12 +FLAGS (\\Seen)", "");
+    });
+
+    let summary = store.replay_flags(&account, "test").unwrap();
+    peer.join().unwrap();
+    assert!(summary.touched.is_empty());
+    assert!(summary.reload);
+    assert_eq!(store.issues().unwrap()[0].2, "conflict");
 }

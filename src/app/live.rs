@@ -365,6 +365,28 @@ impl Live {
         self.next_check = 0;
     }
 
+    pub fn replay_account(&mut self, account: &str) {
+        if let Some(worker) = self.workers.get_mut(account) {
+            worker.request_replay();
+        }
+        self.next_check = 0;
+    }
+
+    pub fn queue_changes(&mut self, keys: &[i64]) {
+        match self.store.action_accounts(keys) {
+            Ok(accounts) => {
+                for (account, needs_sync) in accounts {
+                    if needs_sync {
+                        self.refresh_account(&account);
+                    } else {
+                        self.replay_account(&account);
+                    }
+                }
+            }
+            Err(_) => self.refresh(),
+        }
+    }
+
     pub fn refresh(&mut self) {
         for worker in self.workers.values_mut() {
             worker.refresh();
@@ -498,12 +520,14 @@ impl Live {
             self.indexing = None;
             self.snapshot |= result?;
         }
-        // Drain completed folder operations before the 1-second poll throttle so dialogs and
-        // updated folder trees show immediately when the background thread wakes the UI.
-        let mut folder_done = false;
-        for worker in self.workers.values_mut() {
+        // Drain writes before the poll throttle so the UI updates as soon as a worker wakes it.
+        let stamp = now();
+        for account in &self.accounts {
+            let Some(worker) = self.workers.get_mut(&account.id) else {
+                continue;
+            };
             if let Some(outcome) = worker.take_folders() {
-                folder_done = true;
+                self.next_check = 0;
                 match outcome {
                     // A rejected DELETE can follow successful UID expunges.
                     Ok(crate::folders::FolderRun::Changed) | Err(_) => self.snapshot = true,
@@ -511,11 +535,14 @@ impl Live {
                     Ok(crate::folders::FolderRun::Scanned | crate::folders::FolderRun::Idle) => {}
                 }
             }
+            if let Some(outcome) = worker.take_replay(account, stamp) {
+                self.next_check = 0;
+                match outcome {
+                    Ok(summary) if !summary.reload => self.patch.extend(summary.touched),
+                    _ => self.snapshot = true,
+                }
+            }
         }
-        if folder_done {
-            self.next_check = 0;
-        }
-        let stamp = now();
         if stamp < self.next_check && self.next_check <= stamp + 1 {
             return Ok(());
         }
@@ -551,6 +578,13 @@ impl Live {
             }
             Ok(())
         })?;
+        if self.exit.is_none() {
+            for account in &self.accounts {
+                if let Some(worker) = self.workers.get_mut(&account.id) {
+                    worker.start_replay(&self.root, account, &waker);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -992,10 +1026,12 @@ impl Posta {
                 // A change to known mail is shown at once; folder operations need the mailbox.
                 if touched.is_empty() {
                     live.reload = true;
+                    live.refresh();
                 } else {
+                    live.queue_changes(&touched);
                     live.touch(touched);
+                    ui.request_repaint();
                 }
-                live.refresh();
             }
             Err(error) => self.message = Some(crate::i18n::Notice::Error(error)),
             _ => {}

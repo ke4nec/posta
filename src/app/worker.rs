@@ -61,6 +61,8 @@ pub(super) struct Worker {
     pub completed_sync: bool,
     pub uidl_missing: bool,
     sync: Option<Receiver<Event>>,
+    replaying: Option<Receiver<Result<crate::organize::ReplaySummary>>>,
+    replay_pending: bool,
     folders: Option<Receiver<Result<FolderRun>>>,
     sending: Option<Receiver<Result<()>>>,
     copying: Option<Receiver<Result<()>>>,
@@ -108,6 +110,8 @@ impl Worker {
             completed_sync: false,
             uidl_missing: false,
             sync: None,
+            replaying: None,
+            replay_pending: false,
             folders: None,
             cancel_sync: Default::default(),
             sending: None,
@@ -145,8 +149,83 @@ impl Worker {
     pub fn busy(&self) -> bool {
         self.sending.is_some()
             || self.copying.is_some()
+            || self.replaying.is_some()
             || self.folders.is_some()
             || self.sync.is_some() && self.idle.is_none()
+    }
+
+    pub(super) fn request_replay(&mut self) {
+        self.replay_pending = true;
+    }
+
+    fn sync_failure(&mut self, account: &Account, error: Error, stamp: i64) {
+        if error == Error::Uidl {
+            self.uidl_missing = true;
+        }
+        self.status = crate::i18n::Notice::Error(error);
+        self.next_sync = match error {
+            Error::Auth | Error::OAuth | Error::Uidl => i64::MAX,
+            _ if account.interval == u32::MAX => i64::MAX,
+            _ => stamp + [10, 30, 120, 300][self.failures.min(3)],
+        };
+        self.failures += 1;
+        self.refresh_after_sync = false;
+    }
+
+    pub(super) fn take_replay(
+        &mut self,
+        account: &Account,
+        stamp: i64,
+    ) -> Option<Result<crate::organize::ReplaySummary>> {
+        let rx = self.replaying.as_ref()?;
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err(Error::Storage),
+        };
+        self.replaying = None;
+        if let Err(error) = result {
+            // An open IDLE session would keep the scheduled receive from starting.
+            self.stop();
+            self.sync_failure(account, error, stamp);
+        }
+        Some(result)
+    }
+
+    pub(super) fn start_replay(&mut self, root: &Path, account: &Account, waker: &cpui::Waker) {
+        if !self.replay_pending || self.replaying.is_some() || self.failures > 0 {
+            return;
+        }
+        if account.pop {
+            self.replay_pending = false;
+            return;
+        }
+        if account.paused || self.folders.is_some() || (self.sync.is_some() && self.idle.is_none())
+        {
+            return;
+        }
+        let Some(passwords) = self.passwords.as_ref() else {
+            self.replay_pending = false;
+            return;
+        };
+        self.replay_pending = false;
+        let password = passwords.incoming.clone();
+        let (tx, rx) = mpsc::channel();
+        self.replaying = Some(rx);
+        let (root, profile, wake) = (root.to_owned(), account.clone(), waker.clone());
+        thread::spawn(move || {
+            let result = Store::open(&root).and_then(|mut db| db.replay_flags(&profile, &password));
+            if let Err(error) = &result {
+                diagnostics::record(&root, &profile.id, Phase::ImapSync, *error, None);
+            }
+            let _ = tx.send(result);
+            wake.wake();
+        });
+    }
+
+    #[cfg(test)]
+    pub(super) fn replay_requested(&self) -> bool {
+        self.replay_pending || self.replaying.is_some()
     }
 
     pub(super) fn take_folders(&mut self) -> Option<Result<FolderRun>> {
@@ -284,17 +363,9 @@ impl Worker {
                         done = true;
                     }
                     Event::Failed(error) => {
-                        if error == Error::Uidl {
-                            self.uidl_missing = true;
-                        }
-                        self.status = crate::i18n::Notice::Error(error);
-                        self.next_sync = match error {
-                            Error::Auth | Error::OAuth | Error::Uidl => i64::MAX,
-                            _ if account.interval == u32::MAX => i64::MAX,
-                            _ => stamp + [10, 30, 120, 300][self.failures.min(3)],
-                        };
-                        self.failures += 1;
+                        self.sync_failure(account, error, stamp);
                         done = true;
+                        break;
                     }
                 }
             }
@@ -342,8 +413,14 @@ impl Worker {
             self.status = crate::i18n::Notice::UpdateCredentials;
             return Ok(changed);
         };
-        if self.sync.is_none() && self.folders.is_none() && stamp >= self.next_sync {
+        if self.sync.is_none()
+            && self.folders.is_none()
+            && self.replaying.is_none()
+            && stamp >= self.next_sync
+        {
             self.status = crate::i18n::Notice::Syncing;
+            // receive() drains existing actions first. Later changes request a fresh replay.
+            self.replay_pending = false;
             let (tx, rx) = mpsc::channel();
             self.sync = Some(rx);
             self.cancel_sync = Default::default();
@@ -919,6 +996,109 @@ mod tests {
                 assert!(worker.next_sync < i64::MAX);
             }
         }
+    }
+
+    #[test]
+    fn failed_flag_replay_leaves_idle_and_retries_on_the_sync_deadline() {
+        use crate::account::loopback::{folder_peer, imap_reply};
+        use crate::organize::Change;
+        use std::net::{TcpListener, TcpStream};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (endpoint, login) = folder_peer();
+        let mut account = Account::preset("work@example.org");
+        account.incoming = endpoint;
+        account
+            .save(&Store::open(dir.path()).unwrap(), None)
+            .unwrap();
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        insert_header(&live, &account, 9, 1);
+        live.store.change(1, Change::Read(true)).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let worker = live.workers.get_mut(&account.id).unwrap();
+        worker.passwords = Some("test".into());
+        worker.idle = Some(MailSocket::from(socket));
+        let (_idle, rx) = mpsc::channel();
+        worker.sync = Some(rx);
+        worker.next_sync = now() + 300;
+        let (tx, rx) = mpsc::channel();
+        worker.replaying = Some(rx);
+        tx.send(Err(Error::Network)).unwrap();
+        let waker = cpui::Waker::new(|| {});
+        let start = now();
+        live.poll(waker.clone(), None, false).unwrap();
+        let worker = live.workers.get_mut(&account.id).unwrap();
+        assert!(worker.idle.is_none());
+        assert!(worker.sync_failed());
+        let deadline = worker.next_sync;
+        assert!((start + 10..=now() + 10).contains(&deadline));
+        assert!(live.store.record(1).unwrap().unwrap().pending);
+
+        worker.request_replay();
+        worker.start_replay(dir.path(), &account, &waker);
+        assert!(worker.replaying.is_none());
+        worker
+            .poll_at(dir.path(), &account, &live.store, false, deadline - 1)
+            .unwrap();
+        assert!(worker.sync.is_none());
+        let peer = thread::spawn(move || {
+            let inbox = "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n";
+            let mut stream = login();
+            imap_reply(&mut stream, "SELECT \"INBOX\"", inbox);
+            imap_reply(
+                &mut stream,
+                "UID STORE 1 +FLAGS (\\Seen)",
+                "* 1 FETCH (UID 1 FLAGS (\\Seen))\r\n",
+            );
+            drop(stream);
+            let mut stream = login();
+            imap_reply(&mut stream, "SELECT \"INBOX\"", inbox);
+            imap_reply(&mut stream, "UID SEARCH ALL", "* SEARCH 1\r\n");
+            imap_reply(&mut stream, "UID SEARCH SINCE ", "* SEARCH\r\n");
+            imap_reply(&mut stream, "LIST ", "* LIST () \"/\" \"INBOX\"\r\n");
+            imap_reply(&mut stream, "CAPABILITY", "* CAPABILITY IMAP4rev1\r\n");
+            imap_reply(&mut stream, "LOGOUT", "* BYE closing\r\n");
+        });
+        let started = std::time::Instant::now();
+        loop {
+            worker
+                .poll_at(dir.path(), &account, &live.store, false, deadline)
+                .unwrap();
+            if worker.sync.is_none() {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(12));
+            thread::sleep(Duration::from_millis(10));
+        }
+        peer.join().unwrap();
+        assert!(!worker.sync_failed());
+        assert_eq!(worker.status, crate::i18n::Notice::Synced);
+        assert!(!live.store.record(1).unwrap().unwrap().pending);
+        assert!(!worker.replay_requested());
+    }
+
+    #[test]
+    fn failed_imap_login_blocks_further_flag_replays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut account = Account::preset("work@example.org");
+        account
+            .save(&Store::open(dir.path()).unwrap(), None)
+            .unwrap();
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        let worker = live.workers.get_mut(&account.id).unwrap();
+        worker.passwords = Some("test".into());
+        worker.next_sync = now() + 300;
+        let (tx, rx) = mpsc::channel();
+        worker.replaying = Some(rx);
+        tx.send(Err(Error::Auth)).unwrap();
+        let waker = cpui::Waker::new(|| {});
+        live.poll(waker.clone(), None, false).unwrap();
+        let worker = live.workers.get_mut(&account.id).unwrap();
+        assert_eq!(worker.next_sync, i64::MAX);
+        worker.request_replay();
+        worker.start_replay(dir.path(), &account, &waker);
+        assert!(worker.replaying.is_none());
     }
 
     #[test]

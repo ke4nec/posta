@@ -160,6 +160,36 @@ pub(crate) fn select_folder(session: &mut Session, folder: &str) -> Result<Selec
     })
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReplaySummary {
+    pub touched: Vec<i64>,
+    pub reload: bool,
+}
+
+fn ensure_selected(
+    session: &mut Session,
+    job: &Job,
+    selected: &mut Option<(String, SelectedFolder)>,
+) -> Result<()> {
+    if !selected
+        .as_ref()
+        .is_some_and(|(name, _)| name == &job.folder)
+    {
+        // SELECT can switch mailboxes even if its response lacks required metadata.
+        *selected = None;
+        let info = select_folder(session, &job.folder)?;
+        *selected = Some((job.folder.clone(), info));
+    }
+    let info = &selected.as_ref().expect("folder just selected").1;
+    if info.validity != job.validity {
+        return Err(Error::Conflict);
+    }
+    if !info.allows(&job.kind) {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
 fn select_source(session: &mut Session, job: &Job) -> Result<()> {
     let selected = select_folder(session, &job.folder)?;
     if selected.validity != job.validity {
@@ -554,6 +584,50 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn action_accounts(&self, keys: &[i64]) -> Result<Vec<(String, bool)>> {
+        let mut seen = std::collections::HashSet::new();
+        let mut accounts = Vec::new();
+        let mut owner = self
+            .0
+            .prepare_cached("SELECT account FROM messages WHERE key=?1")?;
+        let mut pending = self.0.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM actions
+              WHERE account=?1 AND phase IN ('ready','copied')
+                AND kind NOT IN ('read','star') AND due<=?2)",
+        )?;
+        let stamp = now();
+        for key in keys {
+            let Some(account) = owner
+                .query_row([key], |row| row.get::<_, String>(0))
+                .optional()?
+            else {
+                continue;
+            };
+            if seen.insert(account.clone()) {
+                let needs_sync: bool =
+                    pending.query_row(params![account, stamp], |row| row.get(0))?;
+                accounts.push((account, needs_sync));
+            }
+        }
+        Ok(accounts)
+    }
+
+    fn flag_job_list(&self, account: &str) -> Result<Vec<Job>> {
+        let mut q = self.0.prepare(
+            "SELECT id,message,folder,validity,uid,kind,target,phase,dest_validity,dest_uid FROM actions a
+             WHERE account=?1 AND kind IN ('read','star') AND phase='ready' AND due<=?2
+               AND NOT EXISTS(SELECT 1 FROM actions p
+                   WHERE p.message=a.message AND p.id<a.id
+                     AND p.phase IN ('ready','copied')
+                     AND p.kind NOT IN ('read','star'))
+               AND NOT EXISTS(SELECT 1 FROM rights r
+                   WHERE r.account=a.account AND r.kind='noselect' AND r.folder=a.folder)
+             ORDER BY id",
+        )?;
+        Ok(q.query_map(params![account, now()], Job::from_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     fn job_list(&self, account: &str) -> Result<Vec<Job>> {
         let mut q = self.0.prepare(
             "SELECT id,message,folder,validity,uid,kind,target,phase,dest_validity,dest_uid FROM actions a
@@ -593,23 +667,56 @@ impl Store {
         if jobs.len() as i64 != task.count || self.special(&task.account, &task.folder)? {
             return Err(Error::Conflict);
         }
+        let mut selected = None;
         for mut job in jobs {
-            self.apply(session, &mut job, caps)?;
+            self.apply(session, &mut job, caps, &mut selected)?;
         }
         Ok(())
     }
 
+    pub(crate) fn replay_flags(
+        &mut self,
+        account: &Account,
+        password: &str,
+    ) -> Result<ReplaySummary> {
+        self.replay_jobs(account, password, true)
+    }
+
     pub fn replay(&mut self, account: &Account, password: &str) -> Result<()> {
-        let jobs = self.job_list(&account.id)?;
+        self.replay_jobs(account, password, false).map(|_| ())
+    }
+
+    fn replay_jobs(
+        &mut self,
+        account: &Account,
+        password: &str,
+        flags_only: bool,
+    ) -> Result<ReplaySummary> {
+        let mut summary = ReplaySummary::default();
+        let jobs = if flags_only {
+            self.flag_job_list(&account.id)?
+        } else {
+            self.job_list(&account.id)?
+        };
         if jobs.is_empty() {
-            return Ok(());
+            return Ok(summary);
         }
         if account.pop {
-            self.local_trash()?;
-            return Ok(());
+            if !flags_only {
+                self.local_trash()?;
+            }
+            return Ok(summary);
         }
         let mut session = account.incoming.imap(&account.id, password)?;
-        let caps = capabilities(&mut session)?;
+        let caps = if jobs
+            .iter()
+            .any(|job| !matches!(job.kind.as_str(), "read" | "star"))
+        {
+            capabilities(&mut session)?
+        } else {
+            Capabilities::default()
+        };
+        let mut selected = None;
         for mut job in jobs {
             let current:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM messages m JOIN actions a ON a.message=m.key
                 WHERE a.id=?1 AND m.account=?2 AND m.folder=?3 AND m.validity=?4 AND m.uid=?5 AND a.phase=?6)",
@@ -617,22 +724,36 @@ impl Store {
             if !current && !(job.key == 0 && job.kind == "delete") {
                 continue;
             }
-            let result = self.apply(&mut session, &mut job, caps);
-            if let Err(e) = result {
-                if matches!(e, Error::Rejected) {
-                    self.0.execute(
-                        "INSERT OR IGNORE INTO rights VALUES(?1,?2,?3,?4)",
-                        params![account.id, job.folder, job.validity, job.kind],
-                    )?;
+            let is_flag = matches!(job.kind.as_str(), "read" | "star");
+            let result = self.apply(&mut session, &mut job, caps, &mut selected);
+            if !is_flag {
+                selected = None;
+            }
+            match result {
+                Ok(()) => {
+                    if is_flag && job.key != 0 {
+                        summary.touched.push(job.key);
+                    } else {
+                        summary.reload = true;
+                    }
                 }
-                if matches!(e, Error::Conflict | Error::Rejected) {
-                    self.phase(&job, "conflict")?;
-                } else {
-                    return Err(e);
+                Err(e) => {
+                    if matches!(e, Error::Rejected) {
+                        self.0.execute(
+                            "INSERT OR IGNORE INTO rights VALUES(?1,?2,?3,?4)",
+                            params![account.id, job.folder, job.validity, job.kind],
+                        )?;
+                    }
+                    if matches!(e, Error::Conflict | Error::Rejected) {
+                        self.phase(&job, "conflict")?;
+                        summary.reload = true;
+                    } else {
+                        return Err(e);
+                    }
                 }
             }
         }
-        Ok(())
+        Ok(summary)
     }
 
     fn phase(&self, job: &Job, phase: &str) -> Result<()> {
@@ -643,21 +764,15 @@ impl Store {
         Ok(())
     }
 
-    fn apply(&mut self, session: &mut Session, job: &mut Job, caps: Capabilities) -> Result<()> {
-        select_source(session, job)?;
+    fn apply(
+        &mut self,
+        session: &mut Session,
+        job: &mut Job,
+        caps: Capabilities,
+        selected: &mut Option<(String, SelectedFolder)>,
+    ) -> Result<()> {
+        ensure_selected(session, job, selected)?;
         let uid = job.uid.to_string();
-        let exists = |session: &mut Session| {
-            session
-                .uid_search(format!("UID {uid}"))
-                .map(|s| s.contains(&job.uid))
-                .map_err(|_| Error::Network)
-        };
-        if !exists(session)? {
-            if job.phase == "copied" || job.kind == "delete" {
-                return self.complete(job, job.destination);
-            }
-            return Err(Error::Conflict);
-        }
         if matches!(job.kind.as_str(), "read" | "star") {
             let flag = if job.kind == "read" {
                 "\\Seen"
@@ -673,12 +788,25 @@ impl Store {
             } else {
                 imap::types::Flag::Flagged
             };
+            // UID STORE omits FETCH when the UID no longer exists, matching the conflict check.
             if !responses.iter().any(|f| {
                 f.uid == Some(job.uid) && f.flags().contains(&expected) == (job.target == "true")
             }) {
                 return Err(Error::Conflict);
             }
             return self.complete(job, None);
+        }
+        let exists = |session: &mut Session| {
+            session
+                .uid_search(format!("UID {uid}"))
+                .map(|s| s.contains(&job.uid))
+                .map_err(|_| Error::Network)
+        };
+        if !exists(session)? {
+            if job.phase == "copied" || job.kind == "delete" {
+                return self.complete(job, job.destination);
+            }
+            return Err(Error::Conflict);
         }
         if job.kind != "delete" && job.phase != "copied" {
             let Some(verb) = transfer(&job.kind, caps) else {
@@ -734,6 +862,7 @@ impl Store {
             {
                 return Err(Error::Conflict);
             }
+            *selected = None;
             select_source(session, job)?;
         }
         if !caps.precise {
