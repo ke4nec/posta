@@ -129,7 +129,7 @@ impl Store {
                 f.name IS NULL OR EXISTS(SELECT 1 FROM missing WHERE message=m.key)
                 OR EXISTS(SELECT 1 FROM actions WHERE message=m.key AND phase='unmapped'),r.notified,m.unread
              FROM reminders r JOIN messages m ON m.key=r.message
-             LEFT JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
+             LEFT JOIN selectable_folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
              UNION ALL SELECT -t.id,l.account,coalesce(json_extract(l.content,'$.subject'),''),s.due,s.done,0,0,s.notified,0
              FROM sent_reminders s JOIN sent_targets t ON t.id=s.target JOIN letters l ON l.id=t.letter
              ORDER BY 5,4,1",

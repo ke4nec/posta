@@ -132,7 +132,7 @@ impl Store {
             return Err(Error::Invalid);
         }
         if tx.execute(
-            "INSERT INTO roles SELECT account,?3,name FROM folders WHERE account=?1 AND name=?2
+            "INSERT INTO roles SELECT account,?3,name FROM selectable_folders WHERE account=?1 AND name=?2
             ON CONFLICT(account,role) DO NOTHING",
             params![account, name, role],
         )? != 1
@@ -189,7 +189,7 @@ impl Store {
             0
         } else {
             tx.query_row(
-                "SELECT validity FROM folders WHERE account=?1 AND name=?2",
+                "SELECT validity FROM selectable_folders WHERE account=?1 AND name=?2",
                 params![account, folder],
                 |r| r.get(0),
             )
@@ -286,12 +286,11 @@ impl Store {
         if accept && task.state != "preview" {
             return Err(Error::Conflict);
         }
-        let expired = accept
-            && (!tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM folders WHERE account=?1 AND name=?2 AND validity=?3)",
-                scope,
-                |row| row.get::<_, bool>(0),
-            )? || (task.operation == "remove" && special(&tx, &task.account, &task.folder)?));
+        let expired = accept && (!tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM selectable_folders WHERE account=?1 AND name=?2 AND validity=?3)",
+            scope,
+            |row| row.get::<_, bool>(0),
+        )? || (task.operation == "remove" && special(&tx, &task.account, &task.folder)?));
         // A stale preview still owns its frozen UIDs. Discard it just like a cancellation.
         let confirmed = accept && !expired;
         if confirmed {
@@ -463,6 +462,51 @@ impl Store {
             )?;
         }
         result
+    }
+
+    /// Only a completed IMAP sync can retire a missing folder. Keep cached messages
+    /// keyed by their UIDVALIDITY and let an outstanding folder task finish first.
+    pub(crate) fn reconcile_folders(
+        &mut self,
+        account: &str,
+        listed: &std::collections::HashSet<&str>,
+        noselect: &[&str],
+    ) -> Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // LIST can leave a parent as a non-selectable placeholder. Keep its local
+        // identity and settings until the name actually disappears.
+        tx.execute(
+            "DELETE FROM rights WHERE account=?1 AND kind='noselect'",
+            [account],
+        )?;
+        for name in noselect {
+            tx.execute(
+                "INSERT OR IGNORE INTO rights SELECT account,name,validity,'noselect'
+                 FROM folders WHERE account=?1 AND name=?2",
+                params![account, name],
+            )?;
+        }
+        let known = tx.prepare(
+            "SELECT name,validity FROM folders f WHERE account=?1 AND validity>0 AND name!='INBOX'
+             AND NOT EXISTS(SELECT 1 FROM folder_ops o WHERE o.account=f.account AND o.folder=f.name)",
+        )?.query_map([account], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (name, validity) in known {
+            if listed.contains(name.as_str()) {
+                continue;
+            }
+            tx.execute(
+                "UPDATE actions SET phase='conflict' WHERE account=?1
+                 AND (folder=?2 OR (kind IN ('move','copy') AND target=?2))
+                 AND phase IN ('ready','transferring','copied','copy_only')",
+                params![account, name],
+            )?;
+            remove_folder(&tx, account, &name, validity)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 }
 

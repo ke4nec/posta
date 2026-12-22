@@ -142,7 +142,7 @@ const INDEX: &str = "WITH folder_state AS MATERIALIZED (
             NOT EXISTS(SELECT 1 FROM rights WHERE account=f.account AND folder=f.name AND validity=f.validity AND kind IN ('all','star'))
             AND NOT EXISTS(SELECT 1 FROM roles WHERE account=f.account AND name=f.name AND role='drafts')
             AND NOT EXISTS(SELECT 1 FROM folder_ops WHERE account=f.account AND folder=f.name AND state!='failed') AS star_writable
-        FROM folders f
+        FROM selectable_folders f
     )
     SELECT m.key,m.account,m.folder,m.sender,m.address,m.subject,m.preview,m.stamp,
     m.unread,m.starred,m.attachment,
@@ -282,9 +282,9 @@ impl Store {
     }
 
     pub fn folders(&self) -> Result<Vec<(String, String)>> {
-        let mut query = self
-            .0
-            .prepare("SELECT account,name FROM folders WHERE name!='INBOX' ORDER BY name")?;
+        let mut query = self.0.prepare(
+            "SELECT account,name FROM selectable_folders WHERE name!='INBOX' ORDER BY name",
+        )?;
         Ok(query
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?)
@@ -403,17 +403,24 @@ impl Store {
                 caps.has_str("UIDPLUS") || caps.has_str("IMAP4REV2")
             ],
         )?;
+        let mut listed = std::collections::HashSet::new();
+        let mut noselect = Vec::new();
         for entry in list.iter() {
-            if entry.name().eq_ignore_ascii_case("INBOX")
-                || entry
-                    .attributes()
-                    .contains(&imap_proto::NameAttribute::NoSelect)
+            if entry.name().eq_ignore_ascii_case("INBOX") {
+                continue;
+            }
+            listed.insert(entry.name());
+            if entry
+                .attributes()
+                .contains(&imap_proto::NameAttribute::NoSelect)
             {
+                noselect.push(entry.name());
                 continue;
             }
             self.classify(&profile.id, entry.name(), entry.attributes())?;
             self.sync_folder(&mut session, profile, entry.name(), &mut changed)?;
         }
+        self.reconcile_folders(&profile.id, &listed, &noselect)?;
         let _ = session.logout();
         Ok(caps.has_str("IDLE"))
     }

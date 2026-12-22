@@ -373,12 +373,12 @@ impl Store {
                 ("delete", String::new(), 0)
             }
         };
-        if tx.query_row("SELECT EXISTS(SELECT 1 FROM rights WHERE account=?1 AND folder=?2 AND validity=?3 AND kind IN ('all',?4))
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM rights WHERE account=?1 AND folder=?2 AND validity=?3 AND kind IN ('all','noselect',?4))
             OR EXISTS(SELECT 1 FROM roles WHERE account=?1 AND name=?2 AND role='drafts')
             OR EXISTS(SELECT 1 FROM folder_ops WHERE account=?1 AND folder=?2 AND state!='failed')",params![account,folder,validity,kind],|r|r.get::<_,bool>(0))?{return Err(Error::Rejected);}
         if kind == "move" {
             let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM folders WHERE account=?1 AND name=?2)",
+                "SELECT EXISTS(SELECT 1 FROM selectable_folders WHERE account=?1 AND name=?2)",
                 params![account, target],
                 |r| r.get(0),
             )?;
@@ -517,7 +517,7 @@ impl Store {
             .query_row(
                 "SELECT a.kind,a.target FROM actions a
                  JOIN messages m ON m.account=a.account
-                 JOIN folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
+                 JOIN selectable_folders f ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
                  WHERE a.id=?1 AND a.phase='conflict' AND m.key=?2
                    AND NOT EXISTS(SELECT 1 FROM missing WHERE message=m.key)
                    AND NOT EXISTS(SELECT 1 FROM actions WHERE message=m.key AND phase='unmapped')",
@@ -556,8 +556,10 @@ impl Store {
 
     fn job_list(&self, account: &str) -> Result<Vec<Job>> {
         let mut q = self.0.prepare(
-            "SELECT id,message,folder,validity,uid,kind,target,phase,dest_validity,dest_uid FROM actions
+            "SELECT id,message,folder,validity,uid,kind,target,phase,dest_validity,dest_uid FROM actions a
              WHERE account=?1 AND phase IN ('ready','copied') AND due<=?2
+               AND NOT EXISTS(SELECT 1 FROM rights r WHERE r.account=a.account AND r.kind='noselect'
+                   AND (r.folder=a.folder OR (a.kind IN ('move','copy') AND r.folder=a.target)))
              ORDER BY id",
         )?;
         Ok(q.query_map(params![account, now()], Job::from_row)?

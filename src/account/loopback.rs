@@ -601,6 +601,159 @@ fn imap_id_before_login_and_chinese_folder_sync() {
     );
 }
 
+#[test]
+fn noselect_parent_keeps_its_settings_until_it_is_selectable_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("work@example.org");
+    account.id = "work".into();
+    db.0.execute_batch(
+        "INSERT INTO folders VALUES('work','Trips',9);
+         INSERT INTO roles VALUES('work','archive','Trips');
+         INSERT INTO sorts VALUES('folder:work:Trips',2);
+         INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+         VALUES('work','Trips',9,12,100,'A','','Saved trip','',0,0,0);",
+    ).unwrap();
+    db.pin("work", "Trips", true).unwrap();
+    db.change(1, crate::organize::Change::Star(true)).unwrap();
+    let (endpoint, login) = folder_peer();
+    account.incoming = endpoint;
+    let peer = thread::spawn(move || {
+        for attributes in ["\\Noselect", ""] {
+            let mut stream = login();
+            imap_reply(
+                &mut stream,
+                "SELECT \"INBOX\"",
+                "* 0 EXISTS\r\n* OK [UIDVALIDITY 12] valid\r\n",
+            );
+            imap_reply(
+                &mut stream,
+                "LIST ",
+                &format!(
+                    "* LIST ({attributes}) \"/\" \"Trips\"\r\n* LIST () \"/\" \"Trips/2026\"\r\n"
+                ),
+            );
+            imap_reply(
+                &mut stream,
+                "CAPABILITY",
+                "* CAPABILITY IMAP4rev1 UIDPLUS\r\n",
+            );
+            if attributes.is_empty() {
+                imap_reply(
+                    &mut stream,
+                    "SELECT \"Trips\"",
+                    "* 0 EXISTS\r\n* OK [UIDVALIDITY 15] valid\r\n",
+                );
+            }
+            imap_reply(
+                &mut stream,
+                "SELECT \"Trips/2026\"",
+                "* 0 EXISTS\r\n* OK [UIDVALIDITY 14] valid\r\n",
+            );
+            imap_reply(&mut stream, "LOGOUT", "* BYE bye\r\n");
+        }
+    });
+    db.sync(&account, "test", |_| true).unwrap();
+    let parent = ("work".to_owned(), "Trips".to_owned());
+    assert_eq!(
+        db.folders().unwrap(),
+        [("work".to_owned(), "Trips/2026".to_owned())]
+    );
+    assert!(db.index().unwrap().is_empty());
+    assert!(db.issues().unwrap().is_empty());
+    assert!(db.change(1, crate::organize::Change::Read(true)).is_err());
+    assert_eq!(
+        db.request_folder("work", "Trips", "rename", "Tours"),
+        Err(crate::outbox::Error::Rejected)
+    );
+    db.replay(&account, "test").unwrap();
+    db.sync(&account, "test", |_| true).unwrap();
+    peer.join().unwrap();
+    assert!(db.folders().unwrap().contains(&parent));
+    assert_eq!(db.catalog().unwrap().pins, [parent]);
+    assert_eq!(db.role("work", "archive").unwrap(), "Trips");
+    assert_eq!(db.view_sort("folder:work:Trips").unwrap(), 2);
+    assert!(db.index().unwrap().is_empty());
+    assert_eq!(db.issues().unwrap().len(), 1);
+}
+
+#[test]
+fn a_server_removed_folder_name_is_available_after_sync_reconciles_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Store::open(dir.path()).unwrap();
+    let mut account = Account::preset("work@example.org");
+    account.id = "work".into();
+    db.0.execute_batch(
+        "INSERT INTO folders VALUES('work','Trips',9),('home','Trips',9);
+         INSERT INTO roles VALUES('work','archive','Trips');
+         INSERT INTO messages(account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+         VALUES('work','Trips',9,12,100,'A','','Saved trip','',0,0,0);",
+    ).unwrap();
+    db.pin("work", "Trips", true).unwrap();
+    let (endpoint, login) = folder_peer();
+    account.incoming = endpoint;
+    let peer = thread::spawn(move || {
+        let mut stream = login();
+        imap_reply(
+            &mut stream,
+            "SELECT \"INBOX\"",
+            "* 0 EXISTS\r\n* OK [UIDVALIDITY 12] valid\r\n",
+        );
+        imap_reply(
+            &mut stream,
+            "LIST ",
+            "* LIST () \"/\" \"INBOX\"\r\n* LIST () \"/\" \"Receipts\"\r\n",
+        );
+        imap_reply(
+            &mut stream,
+            "CAPABILITY",
+            "* CAPABILITY IMAP4rev1 UIDPLUS\r\n",
+        );
+        imap_reply(
+            &mut stream,
+            "SELECT \"Receipts\"",
+            "* 0 EXISTS\r\n* OK [UIDVALIDITY 14] valid\r\n",
+        );
+        imap_reply(&mut stream, "LOGOUT", "* BYE bye\r\n");
+        let mut create = login();
+        imap_reply(&mut create, "CREATE \"Trips\"", "");
+        imap_reply(
+            &mut create,
+            "STATUS \"Trips\"",
+            "* STATUS \"Trips\" (UIDVALIDITY 15)\r\n",
+        );
+        imap_reply(&mut create, "LOGOUT", "* BYE bye\r\n");
+    });
+    db.sync(&account, "test", |_| true).unwrap();
+    let folders = db.folders().unwrap();
+    assert!(!folders.contains(&("work".into(), "Trips".into())));
+    assert!(folders.contains(&("home".into(), "Trips".into())));
+    assert!(folders.contains(&("work".into(), "Receipts".into())));
+    assert!(db.catalog().unwrap().pins.is_empty());
+    assert!(!db.special("work", "Trips").unwrap());
+    db.request_folder("work", "", "create", "Trips").unwrap();
+    assert_eq!(
+        db.process_folders(&account, "test"),
+        Ok(crate::folders::FolderRun::Changed)
+    );
+    peer.join().unwrap();
+    assert!(
+        db.folders()
+            .unwrap()
+            .contains(&("work".into(), "Trips".into()))
+    );
+    assert!(db.index().unwrap().is_empty());
+    assert_eq!(
+        db.0.query_row(
+            "SELECT count(*) FROM messages WHERE folder='Trips'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+}
+
 fn imap_request<S: Read + Write>(stream: &mut BufReader<S>, expected: &str) -> (String, String) {
     let mut request = String::new();
     stream.read_line(&mut request).unwrap();

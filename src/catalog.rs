@@ -45,12 +45,16 @@ pub(crate) const TABLES: &str = "
 pub(crate) fn views(db: &Connection) -> Result<()> {
     db.execute_batch(
         "
+    CREATE TEMP VIEW IF NOT EXISTS selectable_folders AS
+        SELECT f.account, f.name, f.validity FROM folders f
+        WHERE NOT EXISTS(SELECT 1 FROM rights r WHERE r.account=f.account AND r.folder=f.name
+            AND r.validity=f.validity AND r.kind='noselect');
     CREATE TEMP VIEW IF NOT EXISTS local_sent AS
         SELECT l.id,l.account FROM letters l JOIN profiles p ON p.id=l.account
         WHERE l.copy!='none' AND (l.copy!='saved' OR json_extract(p.config,'$.pop'));
     CREATE TEMP VIEW IF NOT EXISTS recoverable_imap AS
         SELECT m.key, m.account, coalesce(length(m.body),length(p.mime)) AS bytes
-        FROM messages m JOIN folders f
+        FROM messages m JOIN selectable_folders f
             ON f.account=m.account AND f.name=m.folder AND f.validity=m.validity
         LEFT JOIN partial_cache p ON p.message=m.key
         WHERE (m.body IS NOT NULL OR p.message IS NOT NULL) AND m.validity>0 AND m.uid>0
