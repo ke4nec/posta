@@ -1055,7 +1055,7 @@ fn undo_trash_only_cancels_the_last_accepted_batch() {
     .unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
@@ -1899,7 +1899,7 @@ fn batch_move_uses_the_checked_mailbox_even_with_another_preview() {
     .unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
@@ -1962,7 +1962,7 @@ fn batch_restore_routes_each_copy_to_its_own_inbox() {
     inbox.refresh();
     assert_eq!(inbox.visible.len(), 2);
     let mut h = window(1280);
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     h.app.inbox = Some(inbox);
     h.app.live = Some(live);
     h.settle();
@@ -1996,7 +1996,7 @@ fn keyboard_ranges_restart_at_the_new_selection_after_exiting_multiselect() {
     ").unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
@@ -2050,7 +2050,7 @@ fn star_controls_respect_read_only_mail_and_local_copies() {
     .unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
@@ -2482,7 +2482,7 @@ fn pinned_folders_keep_account_identity_and_unread_navigation_stays_in_scope() {
     let tasks = "Tasks · 工作";
     let inbox = live.inbox().unwrap();
     let mut h = window(1280);
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     h.app.inbox = Some(inbox);
     h.app.live = Some(live);
     h.settle();
@@ -3112,7 +3112,7 @@ fn folder_mailbox() -> (tempfile::TempDir, Store) {
 fn folder_window(dir: &tempfile::TempDir) -> Harness<Posta> {
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
@@ -3366,7 +3366,7 @@ fn folder_menu_lives_under_its_account_and_explains_disabled_items() {
     let (dir, db) = folder_mailbox();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
@@ -3977,7 +3977,7 @@ fn a_stopped_folder_operation_is_reported_until_acknowledged() {
     .unwrap();
     let live = live::Live::open(dir.path().to_owned()).unwrap();
     let mut h = window(1280);
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     h.app.inbox = Some(live.inbox().unwrap());
     h.app.live = Some(live);
     h.settle();
@@ -4332,4 +4332,83 @@ fn an_external_mail_hides_a_folder_decision_until_the_mailbox_returns() {
     h.click(Role::Button, "取消");
     h.settle();
     assert!(db.folder_task("work").unwrap().is_none());
+}
+
+#[test]
+fn organizer_auto_read_matches_preferences_and_keeps_disabled_mail_unread() {
+    use crate::settings::Settings;
+
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute(
+        "UPDATE messages SET body=?1",
+        [include_bytes!("../../../assets/mail/invoice.eml").as_slice()],
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    h.click(Role::Button, "列表操作");
+    h.settle();
+    h.click(Role::MenuItem, "移动与批量操作");
+    h.settle();
+    h.click(Role::RadioButton, "关闭");
+    h.settle();
+    assert_eq!(h.app.settings.auto_read, Settings::AUTO_READ_OFF);
+
+    h.click_at(h.all(Role::ListBoxOption)[1].center());
+    wait_until(&mut h, |app| {
+        let live = app.live.as_ref().unwrap();
+        live.loaded == Some(2) && live.body.is_some()
+    });
+    h.settle();
+    thread::sleep(Duration::from_millis(360));
+    h.settle();
+    assert!(db.record(2).unwrap().unwrap().unread);
+
+    h.click(Role::Button, "设置");
+    h.settle();
+    h.click(Role::Link, zh::READING_PRIVACY);
+    h.settle();
+    assert_eq!(
+        h.get(Role::ComboBox, crate::i18n::label!("auto-read"))
+            .node
+            .value(),
+        Some("关闭")
+    );
+    h.click(Role::Button, "返回邮箱");
+    h.settle();
+    h.click(Role::RadioButton, crate::i18n::label!("after-300-ms"));
+    h.settle();
+    assert_eq!(h.app.settings.auto_read, Settings::AUTO_READ_DEFAULT_MS);
+}
+
+#[test]
+fn default_auto_read_marks_rendered_mail_read_after_300ms() {
+    let (dir, db) = mixed_mailbox_copies();
+    db.0.execute(
+        "UPDATE messages SET body=?1",
+        [include_bytes!("../../../assets/mail/invoice.eml").as_slice()],
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let mut h = window(1280);
+    assert_eq!(
+        h.app.settings.auto_read,
+        crate::settings::Settings::AUTO_READ_DEFAULT_MS
+    );
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    wait_until(&mut h, |app| app.live.as_ref().unwrap().body.is_some());
+    h.settle();
+    assert!(db.index().unwrap()[0].unread);
+
+    h.app.settings.auto_read = crate::settings::Settings::default().auto_read;
+    h.frame();
+    assert!(db.index().unwrap()[0].unread);
+    std::thread::sleep(Duration::from_millis(360));
+    h.settle();
+    assert!(!db.index().unwrap()[0].unread);
 }

@@ -206,7 +206,7 @@ pub struct Settings {
     pub zoom: i32,
     pub prefer_plain: bool,
     pub block_remote: bool,
-    pub auto_read: u8,
+    pub auto_read: u16,
     pub to_tray: bool,
     pub notify: bool,
     pub due_notify: bool,
@@ -234,7 +234,7 @@ impl Default for Settings {
             zoom: 0,
             prefer_plain: false,
             block_remote: true,
-            auto_read: 2,
+            auto_read: Self::AUTO_READ_DEFAULT_MS,
             to_tray: false,
             notify: true,
             due_notify: true,
@@ -272,6 +272,14 @@ impl Settings {
         };
     }
 
+    pub const AUTO_READ_IMMEDIATE: u16 = 0;
+    pub const AUTO_READ_DEFAULT_MS: u16 = 300;
+    pub const AUTO_READ_OFF: u16 = u16::MAX;
+
+    pub(crate) fn auto_read_delay(value: u16) -> Option<std::time::Duration> {
+        (value != Self::AUTO_READ_OFF).then(|| std::time::Duration::from_millis(u64::from(value)))
+    }
+
     #[cfg(test)]
     pub(crate) fn load_from(root: &Path) -> io::Result<Self> {
         Self::load_from_with(root, Language::Chinese)
@@ -283,9 +291,13 @@ impl Settings {
                 let mut s: Self = serde_json::from_slice(&bytes)?;
                 s.font = s.font.sanitized();
                 s.zoom = s.zoom.clamp(-2, 6);
-                if !matches!(s.auto_read, 0 | 2 | 255) {
-                    s.auto_read = Self::default().auto_read;
-                }
+                // Migrate legacy second/sentinel encodings (2s -> 300ms, 255 -> off).
+                s.auto_read = match s.auto_read {
+                    Self::AUTO_READ_IMMEDIATE => Self::AUTO_READ_IMMEDIATE,
+                    2 | Self::AUTO_READ_DEFAULT_MS => Self::AUTO_READ_DEFAULT_MS,
+                    255 | Self::AUTO_READ_OFF => Self::AUTO_READ_OFF,
+                    _ => Self::default().auto_read,
+                };
                 s.nav = s.nav.clamp(180.0, 290.0);
                 s.list = s.list.map(|w| w.clamp(290.0, 510.0));
                 s.size.0 = s.size.0.clamp(480.0, 16384.0);
@@ -549,7 +561,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let defaults = Settings::load_from(dir.path()).unwrap();
         assert!(defaults.block_remote && defaults.notify && defaults.due_notify);
-        assert_eq!(defaults.auto_read, 2);
+        assert_eq!(defaults.auto_read, Settings::AUTO_READ_DEFAULT_MS);
         assert_eq!(defaults.mode, Mode::System);
         assert!(
             !defaults.compact && !defaults.prefer_plain && !defaults.autostart && !defaults.to_tray
@@ -560,7 +572,7 @@ mod tests {
             zoom: 4,
             prefer_plain: true,
             block_remote: false,
-            auto_read: 255,
+            auto_read: Settings::AUTO_READ_OFF,
             notify: false,
             due_notify: false,
             to_tray: true,
@@ -581,7 +593,20 @@ mod tests {
         assert_eq!(previous.zoom, -2);
         assert_eq!(previous.size, (480., 600.));
         assert_eq!((previous.nav, previous.list), (290., Some(290.)));
-        assert_eq!(previous.auto_read, 2);
+        assert_eq!(previous.auto_read, Settings::AUTO_READ_DEFAULT_MS);
+        for (raw, expected) in [
+            (0, Settings::AUTO_READ_IMMEDIATE),
+            (2, Settings::AUTO_READ_DEFAULT_MS),
+            (255, Settings::AUTO_READ_OFF),
+            (300, Settings::AUTO_READ_DEFAULT_MS),
+        ] {
+            std::fs::write(
+                dir.path().join("config/window.json"),
+                format!(r#"{{"auto_read":{raw}}}"#),
+            )
+            .unwrap();
+            assert_eq!(Settings::load_from(dir.path()).unwrap().auto_read, expected);
+        }
     }
 
     #[test]

@@ -2529,7 +2529,7 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.settle();
     assert!(h.app.live.as_ref().unwrap().body.is_some());
     capture(&h, "offline");
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     let original = h.app.live.as_ref().unwrap().store.index().unwrap()[0].unread;
     h.click(Role::TextInput, zh::SEARCH);
     h.shortcut(Shortcut::command(if original { 'q' } else { 'u' }));
@@ -2541,7 +2541,7 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.shortcut(Shortcut::command('r'));
     h.settle();
     assert!(h.app.editor.is_none());
-    h.app.settings.auto_read = 2;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_DEFAULT_MS;
     assert!(h.find(Role::Button, "立即同步 · F5").is_some());
     let settings = h.get(Role::Button, "设置").rect();
     let create = h.get(Role::Button, "新建").rect();
@@ -2717,7 +2717,7 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     h.click(Role::Button, "取消");
     h.settle();
     assert_eq!(h.app.live.as_ref().unwrap().store.index().unwrap().len(), 1);
-    h.app.settings.auto_read = 255;
+    h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     h.click(Role::Button, "未读");
     h.settle();
     assert!(h.app.live.as_ref().unwrap().store.index().unwrap()[0].unread);

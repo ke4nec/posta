@@ -1601,7 +1601,7 @@ function settingPanel(id) {
     case 'identity':return tabs(accountNav)+box(group(field('账户短名',accounts[accountIndex])+colorField(getComputedStyle(app).getPropertyValue(['--life','--work','--digest'][accountIndex]).trim())+field('发件显示名','沐言')+field('邮箱地址',addr))+`<label class="field">纯文本签名<textarea rows="3">沐言&#10;${addr}</textarea></label>`+check('新建邮件时附加',true)+check('回复与转发时附加',true))+box(prefs('同步范围','近 30 天|近 90 天|近 1 年|全部',1)+prefs('不支持即时收取时','每 1 分钟|每 5 分钟|每 15 分钟|每 30 分钟|仅手动',1)+formRow('接收新邮件通知'))+section('账户操作')+link('移除账户','remove','trash');
     case 'servers':return tabs(accountNav)+box(serverForm())+row('发信待配置','更新后重新测试连接。',link('修改凭据','password')+primary('测试连接','test'));
     case 'mapping':return tabs(accountNav)+box(['已发送','归档','垃圾邮件','回收站'].map((name,i)=>prefs(name,'自动识别 · '+['Sent','Archive','Junk','Trash'][i]+'|Sent|Archive|Junk|Trash|项目资料')).join(''))+banner('优先读取服务器的特殊用途标记，再匹配标准文件夹名。');
-    case 'privacy':return box(prefs('自动标为已读','关闭|立即|完整显示 2 秒后',2)+prefs('邮件查看模式','HTML 优先|纯文本优先')+formRow('拦截远程内容','可在阅读时单次放行图片。垃圾邮件始终拦截。')+row('已读回执','忽略对方的自动回执请求。',icon('shield')))+section('本地隐私')+box(row('凭据保管','由当前用户的 Windows 凭据管理器保存。',icon('lock'))+row('邮件与索引','依赖 Windows 用户隔离与系统磁盘加密。')+row('本地诊断日志','默认关闭使用统计与遥测。',link('导出诊断包','diagnostic')));
+    case 'privacy':return box(prefs('自动标为已读','关闭|立即|完整显示 300 毫秒后',2)+prefs('邮件查看模式','HTML 优先|纯文本优先')+formRow('拦截远程内容','可在阅读时单次放行图片。垃圾邮件始终拦截。')+row('已读回执','忽略对方的自动回执请求。',icon('shield')))+section('本地隐私')+box(row('凭据保管','由当前用户的 Windows 凭据管理器保存。',icon('lock'))+row('邮件与索引','依赖 Windows 用户隔离与系统磁盘加密。')+row('本地诊断日志','默认关闭使用统计与遥测。',link('导出诊断包','diagnostic')));
     case 'sorting':
       if(zeroAccount) return box(prefs('默认处理优先级','高|普通|低',1)+prefs('当前视图排序','时间倒序|星标优先|优先级从高到低'));
       return box(prefs('默认处理优先级','高|普通|低',1)+prefs('当前视图排序','时间倒序|星标优先|优先级从高到低')+row('标签与分组','4 个标签 · 1 个分组',link('管理','tags'))+row('常用文件夹','固定并调整顺序',link('管理','pinned'))+row('智能文件夹','本月待报销',link('编辑条件','editSearch'))+row('全文索引','近 90 天 · 已完成',link('重建索引','index')));
@@ -2632,7 +2632,7 @@ const english={
   // 偏好设置
   "自动标为已读": "Mark as read",
   "立即": "Immediately",
-  "完整显示 2 秒后": "After 2 seconds",
+  "完整显示 300 毫秒后": "After 300 ms",
   "邮件查看模式": "Message view",
   "HTML 优先": "Prefer HTML",
   "纯文本优先": "Prefer plain text",

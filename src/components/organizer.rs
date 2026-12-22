@@ -3,6 +3,7 @@ use crate::{
     folders::FolderTask,
     organize::{Change, Location, TrashBatch},
     outbox::{Error, Result, Store, millis},
+    settings::Settings,
     sync::{Record, decode_folder},
     zh,
 };
@@ -11,6 +12,20 @@ use std::{
     collections::HashSet,
     time::{Duration, Instant},
 };
+
+pub(super) fn auto_read_options() -> [(u16, &'static str); 3] {
+    [
+        (Settings::AUTO_READ_OFF, crate::i18n::label!("close")),
+        (
+            Settings::AUTO_READ_IMMEDIATE,
+            crate::i18n::label!("immediately"),
+        ),
+        (
+            Settings::AUTO_READ_DEFAULT_MS,
+            crate::i18n::label!("after-300-ms"),
+        ),
+    ]
+}
 
 pub struct Selection<'a> {
     pub messages: Vec<&'a Record>,
@@ -1289,7 +1304,7 @@ impl Organizer {
         record: Option<&Record>,
         selection: Selection<'_>,
         rendered: bool,
-        auto: &mut u8,
+        auto: &mut u16,
         touched: &mut Vec<i64>,
     ) -> Result<bool> {
         let mut changed = false;
@@ -1312,10 +1327,9 @@ impl Organizer {
         if request.is_none()
             && self.confirm.is_empty()
             && let Some(since) = self.since
-            && *auto != 255
+            && let Some(delay) = Settings::auto_read_delay(*auto)
             && record.is_some_and(|r| r.unread)
         {
-            let delay = Duration::from_secs(u64::from(*auto));
             if since.elapsed() >= delay {
                 change = Some(Change::Read(true));
                 self.since = None;
@@ -1419,9 +1433,9 @@ impl Organizer {
                     ui.text(crate::i18n::label!("mark-as-read-automatically"))
                         .text_sm();
                     ui.segmented(auto).small().children(|s| {
-                        s.item(255, crate::i18n::label!("close"));
-                        s.item(0, crate::i18n::label!("immediately"));
-                        s.item(2, crate::i18n::label!("label-2-seconds"));
+                        for (value, label) in auto_read_options() {
+                            s.item(value, label);
+                        }
                     });
                 });
                 Ok::<_, Error>(tool)

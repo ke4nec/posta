@@ -2,6 +2,7 @@ use super::{
     cache::CacheDialog,
     diagnostic::DiagnosticExport,
     font_picker::FontPicker,
+    organizer::auto_read_options,
     proxy::ProxyEditor,
     removal::{self, LocalMail},
     rule,
@@ -166,15 +167,8 @@ fn privacy(
     group(ui, |ui| {
         ui.row().w_fill().items_center().children(|ui| {
             ui.text(crate::i18n::label!("auto-read")).w_fill();
-            ui.select(
-                &mut settings.auto_read,
-                &[
-                    (255, crate::i18n::label!("close")),
-                    (0, crate::i18n::label!("immediately")),
-                    (2, crate::i18n::label!("after-2-seconds")),
-                ],
-            )
-            .aria_label(crate::i18n::label!("auto-read"));
+            ui.select(&mut settings.auto_read, &auto_read_options())
+                .aria_label(crate::i18n::label!("auto-read"));
         });
         rule(ui);
         ui.text(crate::i18n::label!("view-mode")).text_sm().muted();
