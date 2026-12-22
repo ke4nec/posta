@@ -775,10 +775,13 @@ fn header_details_close_before_leaving_the_message() {
     h.settle();
     h.click(Role::Button, zh::DETAILS);
     h.settle();
-    assert!(h.find(Role::Label, zh::CC).is_some());
+    let cc = h.get(Role::Label, zh::CC).rect();
     let recipient = &h.app.local.as_ref().unwrap().letter.recipient;
     let field = h.find(Role::Label, recipient).unwrap().rect();
-    assert!(field.h >= 38., "long recipients must wrap");
+    assert!(
+        field.h >= cc.h * 2. - 0.5,
+        "long recipients must wrap onto at least two lines: {field:?} vs {cc:?}"
+    );
     assert!(
         field.right() <= 480. - 18.,
         "recipient extends into the margin"
@@ -1668,6 +1671,11 @@ fn render_samples() {
 
 fn capture(h: &Harness<Posta>, name: &str) {
     let snap = h.snapshot();
+    // Keep rendering checks active in debug runs, while writing sample PNGs only in Release
+    // or when explicitly requested via POSTA_CAPTURE.
+    if cfg!(debug_assertions) && std::env::var_os("POSTA_CAPTURE").is_none() {
+        return;
+    }
     let path = format!("target/{name}.png");
     let mut encoder = png::Encoder::new(
         std::fs::File::create(path).unwrap(),

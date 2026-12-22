@@ -728,6 +728,7 @@ fn crowded_draft_keeps_body_and_footer_accessible() {
         let body = h.get(Role::MultilineTextInput, zh::BODY).rect();
         let discard = h.get(Role::Button, zh::DISCARD).rect();
         assert!(discard.y >= 52.);
+        // Keep ~6 lines of body visible inside the 552px compose panel even when crowded with To/Cc/Bcc and attachments (editor min_h 132).
         assert!(body.h >= 132.);
         assert!(send.bottom() <= height as f32);
         assert!(h.get(Role::Button, zh::ATTACH).rect().bottom() <= height as f32);
