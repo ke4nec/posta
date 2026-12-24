@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.89"
 name = "cpui-render"
-version = "0.3.0"
+version = "0.4.3"
 authors = [
     "Chenyme",
     "DEEIX AI",
@@ -121,6 +121,11 @@ features = ["client_system"]
 
 [target.'cfg(target_os = "linux")'.dependencies.wayland-client]
 version = "0.31"
+
+[target.'cfg(target_os = "linux")'.dependencies.x11rb]
+version = "0.13"
+features = ["shm"]
+default-features = false
 
 [target.'cfg(target_os = "linux")'.dependencies.yeslogic-fontconfig-sys]
 version = "6.0"
