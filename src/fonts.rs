@@ -97,7 +97,7 @@ pub fn installed_families() -> &'static [String] {
     })
 }
 
-/// Matches a family name against `installed` using exact normalized equality (preventing CPUI 0.3's
+/// Matches a family name against `installed` using exact normalized equality (preventing CPUI's
 /// Windows filename-prefix collisions such as `InterTight` matching `Inter`).
 pub fn find_exact(installed: &[String], target: &str) -> Option<String> {
     let key = normalize(target);
@@ -294,6 +294,157 @@ mod tests {
         }
         assert!(render(FontChoice::System, false) != render(custom.clone(), false));
         assert!(render(FontChoice::System, true) == render(custom, true));
+    }
+
+    #[test]
+    fn source_color_emoji_is_independent_of_the_ui_font() {
+        use cpui::{App, Ui};
+        use cpui_test::{Harness, Setup};
+
+        // Minimal TrueType font with an empty COLR table mapping U+1F469 (👩), U+1F4BB (💻),
+        // and U+1F600 (😀) to a blank glyph, enough for CPUI to classify it as a color emoji font
+        // ahead of the platform emoji font for both single-code-point and ZWJ emoji.
+        fn color_emoji_stub() -> &'static [u8] {
+            static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+            BYTES
+                .get_or_init(|| {
+                    let mut head = [0u8; 54];
+                    head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+                    head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+                    head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+                    head[44..46].copy_from_slice(&8u16.to_be_bytes());
+                    head[48..50].copy_from_slice(&2i16.to_be_bytes());
+
+                    let mut hhea = [0u8; 36];
+                    hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+                    hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+                    hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+                    hhea[10..12].copy_from_slice(&500u16.to_be_bytes());
+                    hhea[34..36].copy_from_slice(&2u16.to_be_bytes());
+
+                    let mut maxp = [0u8; 32];
+                    maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+                    maxp[4..6].copy_from_slice(&2u16.to_be_bytes());
+
+                    let hmtx = [500u16, 0, 500, 0]
+                        .into_iter()
+                        .flat_map(u16::to_be_bytes)
+                        .collect::<Vec<_>>();
+                    let mut cmap = Vec::with_capacity(64);
+                    for v in [0u16, 1, 3, 10] {
+                        cmap.extend_from_slice(&v.to_be_bytes());
+                    }
+                    cmap.extend_from_slice(&12u32.to_be_bytes());
+                    for v in [12u16, 0] {
+                        cmap.extend_from_slice(&v.to_be_bytes());
+                    }
+                    for v in [
+                        52u32, 0, 3, 0x1F469, 0x1F469, 1, 0x1F4BB, 0x1F4BB, 1, 0x1F600, 0x1F600, 1,
+                    ] {
+                        cmap.extend_from_slice(&v.to_be_bytes());
+                    }
+                    let mut colr = Vec::with_capacity(14);
+                    colr.extend_from_slice(&[0, 0, 0, 0]);
+                    colr.extend_from_slice(&14u32.to_be_bytes());
+                    colr.extend_from_slice(&14u32.to_be_bytes());
+                    colr.extend_from_slice(&0u16.to_be_bytes());
+
+                    let tables: [(&[u8; 4], &[u8]); 8] = [
+                        (b"COLR", &colr),
+                        (b"cmap", &cmap),
+                        (b"glyf", &[0, 0]),
+                        (b"head", &head),
+                        (b"hhea", &hhea),
+                        (b"hmtx", &hmtx),
+                        (b"loca", &[0; 6]),
+                        (b"maxp", &maxp),
+                    ];
+                    let mut out = Vec::new();
+                    out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+                    for v in [tables.len() as u16, 128, 3, 0] {
+                        out.extend_from_slice(&v.to_be_bytes());
+                    }
+                    let mut offset = 12 + tables.len() * 16;
+                    for (tag, data) in tables {
+                        out.extend_from_slice(tag);
+                        out.extend_from_slice(&0u32.to_be_bytes());
+                        out.extend_from_slice(&(offset as u32).to_be_bytes());
+                        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                        offset += (data.len() + 3) & !3;
+                    }
+                    for (_, data) in tables {
+                        out.extend_from_slice(data);
+                        out.resize((out.len() + 3) & !3, 0);
+                    }
+                    out
+                })
+                .as_slice()
+        }
+
+        struct Sample {
+            text: &'static str,
+            mono: bool,
+        }
+        impl App for Sample {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.text(self.text).when(self.mono, |text| text.mono());
+            }
+        }
+        let render = |fonts, text, mono| {
+            let mut h = Harness::with(
+                Setup::new().size(72, 36).fonts(fonts),
+                Sample { text, mono },
+            );
+            h.settle();
+            h.snapshot().pixels.clone()
+        };
+        let base_fonts = resolve_current(&FontChoice::System).font_set();
+        let mut unisolated = base_fonts.clone();
+        unisolated.isolate_mono = false;
+        unisolated.ui.insert(0, FontSpec::Bytes(color_emoji_stub()));
+        let mut isolated = unisolated.clone();
+        isolated.isolate_mono = true;
+
+        for text in ["😀", "👩‍💻"] {
+            let mono_base = render(base_fonts.clone(), text, true);
+            let ui_base = render(base_fonts.clone(), text, false);
+            // Without isolate_mono, the UI color emoji stub overrides the platform emoji in mono.
+            assert!(
+                mono_base != render(unisolated.clone(), text, true),
+                "{text}"
+            );
+            // With isolate_mono, mono ignores the UI color emoji font while UI keeps using it.
+            assert!(mono_base == render(isolated.clone(), text, true), "{text}");
+            assert!(ui_base != render(isolated.clone(), text, false), "{text}");
+        }
+
+        // Drawing UI then mono in the same frame must not leak cached sequence glyphs across kinds.
+        struct Combined;
+        impl App for Combined {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().children(|ui| {
+                    ui.text("👩‍💻");
+                    ui.text("👩‍💻").mono();
+                });
+            }
+        }
+        let combined = |fonts| {
+            let mut h = Harness::with(Setup::new().size(72, 72).fonts(fonts), Combined);
+            h.settle();
+            let frame = h.snapshot();
+            let mid = frame.pixels.len() / 2;
+            (frame.pixels[..mid].to_vec(), frame.pixels[mid..].to_vec())
+        };
+        let (base_top, base_bottom) = combined(base_fonts);
+        let (iso_top, iso_bottom) = combined(isolated);
+        assert!(
+            base_top != iso_top,
+            "UI row should use configured color emoji"
+        );
+        assert!(
+            base_bottom == iso_bottom,
+            "mono row should keep platform color emoji after UI row"
+        );
     }
 
     #[test]
