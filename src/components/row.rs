@@ -147,35 +147,37 @@ fn result_line(ui: &mut Ui<'_>, text: &str, query: &str, subject: Option<&MailSt
         Some(style) => (13.0, 18.0, style.subject, style.weight),
         None => (12.0, 17.0, ui.theme().muted_foreground, FontWeight::NORMAL),
     };
-    let find = |text: &str| {
+    let mut cursor = 0;
+    let hits = std::iter::from_fn(|| {
         if query.is_empty() {
             return None;
         }
         // ASCII case folding preserves byte offsets even for a mixed Chinese/Latin query.
-        text.as_bytes()
+        let offset = text.as_bytes()[cursor..]
             .windows(query.len())
-            .position(|part| part.eq_ignore_ascii_case(query.as_bytes()))
-    };
-    if let Some(start) = find(text) {
+            .position(|part| part.eq_ignore_ascii_case(query.as_bytes()))?;
+        let start = cursor + offset;
+        cursor = start + query.len();
+        Some(start..cursor)
+    });
+    let mut highlights = super::highlight::highlights(text, hits).peekable();
+    if highlights.peek().is_some() {
         let palette = Palette::for_theme(ui.theme());
         ui.rich_text::<()>(|rich| {
-            let mut append = |part: &str, marked: bool| {
-                let run = rich.text(part).font_weight(weight);
-                if marked {
-                    run.bg(palette.mark).text_color(palette.mark_ink);
+            let mut last = 0;
+            for (span, _) in highlights {
+                if last < span.start {
+                    rich.text(&text[last..span.start]).font_weight(weight);
                 }
-            };
-            let mut remaining = text;
-            let mut next = Some(start);
-            while let Some(offset) = next {
-                let (before, rest) = remaining.split_at(offset);
-                let (hit, after) = rest.split_at(query.len());
-                append(before, false);
-                append(hit, true);
-                remaining = after;
-                next = find(remaining);
+                last = span.end;
+                rich.text(&text[span])
+                    .font_weight(weight)
+                    .bg(palette.mark)
+                    .text_color(palette.mark_ink);
             }
-            append(remaining, false);
+            if last < text.len() {
+                rich.text(&text[last..]).font_weight(weight);
+            }
         })
         .w_fill()
         .line_height(line_height)

@@ -440,18 +440,25 @@ impl Reader {
             let response = ui
                 .rich_text::<()>(|rich| {
                     let mut last = 0;
-                    for (offset, part) in line.match_indices(&self.query) {
-                        rich.text(&line[last..offset]);
-                        let (background, ink) = if number == self.hit {
+                    let hits = line
+                        .match_indices(&self.query)
+                        .map(|(start, part)| start..start + part.len());
+                    for (span, count) in super::highlight::highlights(line, hits) {
+                        if last < span.start {
+                            rich.text(&line[last..span.start]);
+                        }
+                        let (background, ink) = if (number..number + count).contains(&self.hit) {
                             (palette.current_mark, palette.current_ink)
                         } else {
                             (palette.mark, palette.mark_ink)
                         };
-                        rich.text(part).bg(background).text_color(ink);
-                        number += 1;
-                        last = offset + part.len();
+                        last = span.end;
+                        rich.text(&line[span]).bg(background).text_color(ink);
+                        number += count;
                     }
-                    rich.text(&line[last..]).text_color(current.foreground);
+                    if last < line.len() || line.is_empty() {
+                        rich.text(&line[last..]).text_color(current.foreground);
+                    }
                 })
                 .w_fill()
                 .text_size(size)

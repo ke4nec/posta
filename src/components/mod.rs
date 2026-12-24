@@ -2,6 +2,7 @@ mod cache;
 mod diagnostic;
 pub mod editor;
 pub mod font_picker;
+mod highlight;
 pub mod library;
 pub mod logo;
 pub mod mail_actions;
@@ -197,7 +198,7 @@ impl FocusSource {
     }
 }
 
-// CPUI 0.3 derives focus visibility from the current frame's input. A virtual
+// CPUI derives focus visibility from the current frame's input. A virtual
 // row or the reader can first appear after the key that requested focus.
 pub(super) fn keyboard_target(
     ui: &mut Ui<'_>,
