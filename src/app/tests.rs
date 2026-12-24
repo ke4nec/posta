@@ -982,6 +982,158 @@ fn reader_find_tracks_keyboard_direction_composition_and_focus() {
     assert!(h.find(Role::MenuItem, zh::FIND).is_some());
 }
 
+fn html_reader(body: &str) -> Harness<Posta> {
+    let raw = format!("Subject: Test\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{body}");
+    let mut h = window(480);
+    h.app.local = Some(LocalMail::file(mail::parse(raw.as_bytes()).unwrap()));
+    h.app.reading = true;
+    h.settle();
+    h
+}
+
+fn label_pixels(h: &Harness<Posta>, text: &str) -> Vec<u32> {
+    // The sample inbox reuses a message across several result rows.
+    let rect = h
+        .all(Role::Label)
+        .into_iter()
+        .find(|label| label.name() == Some(text))
+        .unwrap_or_else(|| panic!("missing label {text:?}"))
+        .rect();
+    let frame = h.snapshot();
+    frame
+        .pixels
+        .chunks_exact(frame.width as usize)
+        .take(rect.bottom() as usize)
+        .skip(rect.y as usize)
+        .flat_map(|row| row[rect.x as usize..rect.right() as usize].iter().copied())
+        .collect()
+}
+
+#[test]
+fn reader_rich_text_preserves_weight_and_color_across_groups() {
+    let render = |first: bool, second: bool, left: &str, right: &str| {
+        let pair = |a: char, b: char, bold: bool, color: &str| {
+            let text = format!("{a}<span style='color:{color}'>{b}</span>");
+            if bold { format!("<b>{text}</b>") } else { text }
+        };
+        let body = format!(
+            "{}{}",
+            pair('甲', '乙', first, left),
+            pair('丙', '丁', second, right)
+        );
+        label_pixels(&html_reader(&body), "甲乙丙丁")
+    };
+    for first in [false, true] {
+        let mixed = render(first, !first, "#247", "#247");
+        assert!(
+            mixed != render(first, first, "#247", "#247"),
+            "second weight lost"
+        );
+        assert!(
+            mixed != render(!first, !first, "#247", "#247"),
+            "first weight lost"
+        );
+        assert!(
+            mixed != render(first, !first, "#724", "#247"),
+            "first color lost"
+        );
+        assert!(
+            mixed != render(first, !first, "#247", "#724"),
+            "second color lost"
+        );
+    }
+}
+
+#[test]
+fn reader_rich_text_highlights_the_whole_emoji_for_a_partial_match() {
+    let find = |text: &str, query: &str, count: usize| {
+        let mut h = html_reader(text);
+        h.shortcut(Shortcut::command('f'));
+        h.settle();
+        h.type_text(query);
+        h.settle();
+        let mut frames = Vec::new();
+        for hit in 1..=count {
+            if hit > 1 {
+                h.key(Key::Enter);
+                h.settle();
+            }
+            h.get(Role::Label, &format!("{hit} / {count}"));
+            let pixels = label_pixels(&h, text);
+            assert!(
+                pixels.iter().any(|p| p & 0xffffff == 0xffc65c),
+                "missing current highlight"
+            );
+            frames.push(pixels);
+        }
+        frames
+    };
+    for (text, count) in [("👩‍💻", 1), ("前👩‍💻👩‍💻后", 2)] {
+        let expected = find(text, "👩‍💻", count);
+        if count == 2 {
+            assert!(expected[0] != expected[1], "current highlight did not move");
+        }
+        assert!(find(text, "💻", count) == expected, "{text}");
+    }
+    let family = find("👩‍👩‍👧 👩", "👩", 3);
+    assert!(
+        family[0] == family[1],
+        "two hits share the same family emoji"
+    );
+    assert!(
+        family[1] != family[2],
+        "the third hit is outside the family"
+    );
+}
+
+#[test]
+fn reader_rich_text_preserves_an_emoji_split_by_html_color() {
+    for (plain, expected, split) in [
+        ("👩‍💻", "👩‍💻", "👩‍<span style='color:#247'>💻</span>"),
+        (
+            "前👩‍💻",
+            "前👩‍💻",
+            "前<span style='color:#247'>👩‍</span><span style='color:#724'>💻</span>",
+        ),
+        ("👩‍💻后", "👩‍💻后", "👩‍<span style='color:#247'>💻</span>后"),
+        (
+            "👩‍💻后",
+            "👩‍💻<span style='color:#247'>后</span>",
+            "👩‍<span style='color:#247'>💻后</span>",
+        ),
+        (
+            "שלום👩‍💻",
+            "שלום👩‍💻",
+            "שלום<span style='color:#247'>👩‍</span><span style='color:#724'>💻</span>",
+        ),
+    ] {
+        let original = label_pixels(&html_reader(expected), plain);
+        assert!(
+            label_pixels(&html_reader(split), plain) == original,
+            "{split}"
+        );
+    }
+}
+
+#[test]
+fn search_results_highlight_the_whole_emoji_for_a_partial_match() {
+    let subject = "前👩‍💻👩‍💻后";
+    let search = |query: &str| {
+        let mut h = window(1080);
+        let inbox = h.app.inbox.as_mut().unwrap();
+        let sample = inbox.headers[inbox.selected.unwrap()].sample;
+        inbox.samples[sample].subject = subject.into();
+        h.settle();
+        h.click(Role::TextInput, zh::SEARCH);
+        h.type_text(query);
+        h.settle();
+        label_pixels(&h, subject)
+    };
+    let expected = search("👩‍💻");
+    assert!(expected.iter().any(|p| p & 0xffffff == 0xfff1a6));
+    assert!(search("💻") == expected);
+}
+
 fn copy_table_value(h: &mut Harness<Posta>, value: &str) {
     let rect = h.get(Role::Label, value).rect();
     let y = rect.y + rect.h / 2.;
