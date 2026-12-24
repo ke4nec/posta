@@ -1,8 +1,10 @@
 //! Text: font loading, font lookup by name, the glyph cache, shaping and glyph outlines.
 
 pub(crate) mod antialias;
+pub(crate) mod bidi;
 pub(crate) mod color;
 pub(crate) mod emoji;
+pub(crate) mod feature;
 pub(crate) mod font;
 pub(crate) mod font_list;
 pub(crate) mod font_path;
@@ -195,6 +197,9 @@ pub struct Font {
     pub italic: bool,
     /// Digits of one width, as the font's tabular figures (OpenType `tnum`).
     pub tabular_nums: bool,
+    /// Extra space between adjacent text units, in logical pixels. Defaults to zero.
+    /// See [`Font::letter_spacing`] for how the spacing is applied.
+    pub letter_spacing: f32,
 }
 
 impl Font {
@@ -215,6 +220,7 @@ impl Font {
             weight: FontWeight::NORMAL,
             italic: false,
             tabular_nums: false,
+            letter_spacing: 0.0,
         }
     }
 
@@ -308,14 +314,44 @@ impl Font {
         self
     }
 
+    /// Sets extra spacing between shaped text units, in logical pixels.
+    ///
+    /// A positive value opens up the text; a negative one tightens it, by at most half the
+    /// narrower unit's advance at each gap. Spacing does not split clusters or connected
+    /// letters, or extend either end of a line. Non-finite values are treated as zero.
+    /// Fixed-width cells ignore this setting.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use cpui_render::Font;
+    ///
+    /// let title = Font::ui(24.0).letter_spacing(-0.5);
+    /// assert_eq!(title.letter_spacing, -0.5);
+    /// ```
+    #[must_use]
+    pub fn letter_spacing(mut self, spacing: f32) -> Font {
+        self.letter_spacing = finite_spacing(spacing);
+        self
+    }
+
     /// Returns the kind, style and size.
     pub(crate) fn parts(self) -> (FontKind, FontStyle, f32) {
         let style = FontStyle {
             step: self.weight.step(),
             italic: self.italic,
             tabular: self.tabular_nums,
+            spacing: finite_spacing(self.letter_spacing).to_bits(),
         };
         (self.kind, style, self.size)
+    }
+}
+
+fn finite_spacing(spacing: f32) -> f32 {
+    if spacing.is_finite() && spacing != 0.0 {
+        spacing
+    } else {
+        0.0
     }
 }
 
@@ -327,6 +363,8 @@ pub(crate) struct FontStyle {
     pub(crate) italic: bool,
     /// Tabular figures.
     pub(crate) tabular: bool,
+    /// Tracking in logical pixels, as bits for the line cache. Does not key glyph bitmaps.
+    pub(crate) spacing: u32,
 }
 
 /// How heavy the strokes of text are, from 100 to 900.

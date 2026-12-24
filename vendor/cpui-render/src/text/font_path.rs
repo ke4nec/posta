@@ -1,4 +1,4 @@
-// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.3.0:
+// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3:
 // 1. `walk` reads each entry's kind from the entry itself, saving a file query per font.
 //
 //! Font file lookup by name: CoreText on Apple platforms, fontconfig on Linux, and file names in

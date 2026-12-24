@@ -141,6 +141,38 @@ pub(crate) fn attaches(c: char) -> bool {
     )
 }
 
+/// Whether adjacent letters can be joined by the script's cursive shaping.
+pub(super) fn connected(a: char, b: char) -> bool {
+    if a.is_ascii() || b.is_ascii() || !a.is_alphabetic() || !b.is_alphabetic() {
+        return false;
+    }
+    // Tatweel has Script=Common but takes part in joined Arabic lettering.
+    let script = |c| {
+        if c == '\u{0640}' {
+            Script::ARABIC
+        } else {
+            self::script(c)
+        }
+    };
+    let a = script(a);
+    matches!(
+        a,
+        Script::ADLAM
+            | Script::ARABIC
+            | Script::CHORASMIAN
+            | Script::HANIFI_ROHINGYA
+            | Script::MANDAIC
+            | Script::MANICHAEAN
+            | Script::MONGOLIAN
+            | Script::NKO
+            | Script::OLD_UYGHUR
+            | Script::PHAGS_PA
+            | Script::PSALTER_PAHLAVI
+            | Script::SOGDIAN
+            | Script::SYRIAC
+    ) && a == script(b)
+}
+
 /// Whether `c` is a letter or a decimal digit.
 pub(crate) fn is_letter_or_digit(c: char) -> bool {
     matches!(

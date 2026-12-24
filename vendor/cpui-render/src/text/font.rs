@@ -1,6 +1,7 @@
-// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.3.0:
-// 1. Added `FontSet::isolate_mono` to keep configured UI fonts out of the monospaced fallback chain.
-// 2. Added the corresponding `isolate_mono` branch in `after()`.
+// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3:
+// 1. Added `FontSet::isolate_mono` to keep configured UI fonts out of the monospaced fallback chain
+//    and monospaced color-emoji resolution without affecting UI color-emoji fonts.
+// 2. Added `Fonts::mono_configured_emoji`, `Fonts::emoji_face_for`, and `isolate_mono` handling.
 //
 //! Fonts: font files are mapped on demand; the system font library is not scanned.
 //!
@@ -11,6 +12,7 @@
 use skrifa::raw::types::NameId;
 
 use crate::cache::FastMap;
+use crate::text::feature::{FontFeature, FontFeatures};
 use crate::text::font_path::FontFile;
 use crate::text::fontconfig;
 use crate::{FontSpec, FontWeight};
@@ -23,9 +25,10 @@ use candidates::Candidates;
 pub(crate) use candidates::{fallback_files, font_for_char, generic_fonts};
 use face::REGULAR;
 pub(crate) use face::actual_style;
+use face::is_color_emoji;
 pub(crate) use face::{Face, built_in, glyph, has_char, load, postscript_name, select};
 #[cfg(any(not(target_vendor = "apple"), test))]
-pub(crate) use face::{family, font_count, fonts, name};
+pub(crate) use face::{family, font_count, fonts, name, names};
 
 /// A kind of font.
 ///
@@ -131,6 +134,8 @@ pub struct FontStack {
     /// has no ligatures in running text, and uses the font's own italic when its cells match.
     /// Otherwise it continues with the interface fonts.
     pub monospaced: bool,
+    /// OpenType features applied to text of this stack, in place of the set's for its kind.
+    pub features: Vec<FontFeature>,
 }
 
 impl FontStack {
@@ -149,6 +154,7 @@ impl FontStack {
             fonts,
             weight: None,
             monospaced: false,
+            features: Vec::new(),
         }
     }
 
@@ -167,6 +173,7 @@ impl FontStack {
             fonts,
             weight: None,
             monospaced: true,
+            features: Vec::new(),
         }
     }
 
@@ -185,6 +192,23 @@ impl FontStack {
         self.weight = Some(weight);
         self
     }
+
+    /// Sets the OpenType features applied to text of this stack, such as stylistic sets
+    /// (`ss01`) and character variants (`cv01`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use cpui_render::{FontFeature, FontStack};
+    ///
+    /// let code = FontStack::monospaced(Vec::new()).features([FontFeature::on(*b"zero")]);
+    /// assert_eq!(code.features.len(), 1);
+    /// ```
+    #[must_use]
+    pub fn features(mut self, features: impl IntoIterator<Item = FontFeature>) -> FontStack {
+        self.features = features.into_iter().collect();
+        self
+    }
 }
 
 /// The fonts of every kind, each list tried in order when a font lacks a character.
@@ -193,14 +217,19 @@ impl FontStack {
 /// without an error. A configured interface or monospaced font stays where it was set: the other
 /// kind turns to it only for a character no other font has.
 ///
+/// A color emoji font is the exception. The first one configured, among the interface fonts, the
+/// monospaced fonts and then the stacks, draws the emoji it has in every kind of text, ahead of
+/// the system's emoji font, which still draws the rest.
+///
 /// # Examples
 ///
 /// ```
-/// use cpui_render::{FontSet, FontSpec, FontWeight, FontWeights};
+/// use cpui_render::{FontFeature, FontSet, FontSpec, FontWeight, FontWeights};
 ///
 /// let mut fonts = FontSet::default();
 /// fonts.mono = vec![FontSpec::Name("JetBrains Mono".into()), FontSpec::Name("Menlo".into())];
 /// fonts.weights = FontWeights::uniform(FontWeight(450));
+/// fonts.features.mono = vec![FontFeature::on(*b"zero")];
 /// fonts.cjk_language = Some("ja".into());
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -210,10 +239,13 @@ pub struct FontSet {
     pub ui: Vec<FontSpec>,
     /// The monospaced fonts.
     pub mono: Vec<FontSpec>,
-    /// Posta patch: keep the configured UI faces out of the monospaced fallback chain.
+    /// Posta patch: keep the configured UI faces out of the monospaced fallback chain and
+    /// monospaced color-emoji resolution.
     pub isolate_mono: bool,
     /// The weights of interface and monospaced text.
     pub weights: FontWeights,
+    /// OpenType features for interface and monospaced text.
+    pub features: FontFeatures,
     /// The stacks of [`FontKind::Custom`], by index; at most [`FontSet::MAX_STACKS`] are used.
     pub stacks: Vec<FontStack>,
     /// The language that picks the glyph forms of Han characters, such as `zh-CN`, `zh-TW`,
@@ -252,6 +284,9 @@ const WEIGHT_MAX: u16 = 900;
 enum Slot {
     /// Not mapped yet: the candidates and the weight shift.
     Pending(Choices, i16),
+    /// Not mapped yet: the configured fonts, of which the first color emoji font is taken, and
+    /// the weight shift.
+    Colored(Vec<FontFile>, i16),
     Ready(Loaded),
     Missing,
 }
@@ -298,8 +333,19 @@ const SYSTEM_FALLBACKS: usize = 32;
 /// Misses in one 256-code-point block after which the system is no longer asked.
 const BLOCK_MISSES: u8 = 4;
 
+/// Font files the system has named that could not be opened, after which a full cache is
+/// cleared.
+const UNOPENABLE_FILES: usize = 16;
+
 /// Maximum entries in each resolution cache; cleared when full.
 const RESOLVED_ENTRIES: usize = 1 << 16;
+
+// Counts how often the system is asked for a font showing a character, for tests of the
+// fallback caches.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SYSTEM_LOOKUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
 /// The fonts of one kind of text.
 struct Family {
@@ -312,6 +358,8 @@ struct Family {
     /// Weight shift (see [`Face::open_at`]).
     shift: i16,
     monospaced: bool,
+    /// The OpenType features of the family, as an index into [`Fonts::feature_sets`].
+    features: u16,
     /// Slot of the primary's own italic, for monospaced families; `None` once it turns out to be
     /// absent or to have other advances.
     italic: Option<u8>,
@@ -329,6 +377,8 @@ pub(crate) struct Fonts {
     placed: Vec<(FontFile, i16, u8)>,
     /// One per kind: [`MONO_FAMILY`], [`UI_FAMILY`], [`MATH_FAMILY`], then the stacks.
     families: Vec<Family>,
+    /// The distinct OpenType feature lists; index 0 is always empty.
+    feature_sets: Vec<Vec<FontFeature>>,
     /// Slots holding a font's own italic, and the slot of the upright font each belongs to.
     italics: Vec<(u8, u8)>,
     /// (variant, char) to (slot, glyph ID); see [`Self::variant`].
@@ -348,8 +398,16 @@ pub(crate) struct Fonts {
     /// Slot of the color emoji font, tried first for characters with emoji presentation. It has
     /// no weight, so every set shares it.
     emoji: u8,
+    /// Slot of the configured color emoji font, tried ahead of `emoji` for the characters it
+    /// has; `None` without configured fonts.
+    configured_emoji: Option<u8>,
+    /// Slot of the configured color emoji font for monospaced families; equals `configured_emoji`
+    /// unless [`FontSet::isolate_mono`] isolates them from UI fonts.
+    mono_configured_emoji: Option<u8>,
     /// System fallback fonts, the weight shift they were opened at and their slots.
     system: Vec<(FontFile, i16, u8)>,
+    /// Files the system named that could not be opened, which it is not asked for again.
+    unopenable: Vec<FontFile>,
     /// Misses per block (code point / 256).
     block_misses: FastMap<u32, u8>,
 }
@@ -370,6 +428,29 @@ impl Fonts {
         let shift = shift_of(set.weights.ui);
         let mono_shift = shift_of(set.weights.mono);
         let mut listed = [&set.mono, &set.ui].map(|specs| resolve_list(specs));
+        let stacks = set.stacks.iter().take(FontSet::MAX_STACKS);
+        let stacks: Vec<_> = stacks.map(|stack| (stack, resolve_list(&stack.fonts))).collect();
+        // Every configured font: the interface's, the monospaced, then those of the stacks.
+        let mut configured: Vec<FontFile> = Vec::new();
+        let own = stacks.iter().flat_map(|(_, own)| own);
+        for file in listed[1].iter().chain(&listed[0]).chain(own) {
+            if !configured.contains(file) {
+                configured.push(file.clone());
+            }
+        }
+        let mono_emoji_files = set.isolate_mono.then(|| {
+            let mut files: Vec<FontFile> = Vec::new();
+            let own = stacks
+                .iter()
+                .filter(|(stack, _)| stack.monospaced)
+                .flat_map(|(_, own)| own);
+            for file in listed[0].iter().chain(own) {
+                if !files.contains(file) {
+                    files.push(file.clone());
+                }
+            }
+            files
+        });
         let language = set.cjk_language.as_deref();
         let mut candidates = Candidates::for_platform(&listed[0], &listed[1], language);
         let mono = first_opened(&candidates.mono, mono_shift);
@@ -403,6 +484,7 @@ impl Fonts {
             slots: vec![Slot::opened(ui, ui_file.clone(), shift)],
             placed: vec![(ui_file, shift, UI)],
             families: Vec::new(),
+            feature_sets: vec![Vec::new()],
             italics: Vec::new(),
             resolved: FastMap::default(),
             resolved_weighted: FastMap::default(),
@@ -412,7 +494,10 @@ impl Fonts {
             fallback_sets: Vec::new(),
             emoji_choice: candidates.emoji,
             emoji: 0,
+            configured_emoji: None,
+            mono_configured_emoji: None,
             system: Vec::new(),
+            unopenable: Vec::new(),
             block_misses: FastMap::default(),
         };
         if let Some((face, file)) = mono {
@@ -420,6 +505,20 @@ impl Fonts {
         }
         // The interface weight first: its set holds the emoji slot the others share.
         fonts.fallback_slots(shift);
+        if !configured.is_empty() && fonts.slots.len() < usize::from(u8::MAX) {
+            fonts.configured_emoji = Some(fonts.slots.len() as u8);
+            fonts.slots.push(Slot::Colored(configured.clone(), shift));
+        }
+        fonts.mono_configured_emoji = match mono_emoji_files {
+            None => fonts.configured_emoji,
+            Some(files) if files == configured => fonts.configured_emoji,
+            Some(files) if !files.is_empty() && fonts.slots.len() < usize::from(u8::MAX) => {
+                let slot = fonts.slots.len() as u8;
+                fonts.slots.push(Slot::Colored(files, mono_shift));
+                Some(slot)
+            }
+            Some(_) => None,
+        };
 
         // What a family continues with after its own fonts: those of the kind it is based on,
         // then the other kind's. Configured, those stay in their own kind and come last, for
@@ -435,17 +534,28 @@ impl Fonts {
                 false => (based.iter().chain(other).cloned().collect(), Vec::new()),
             }
         };
-        fonts.add_family(&[], &after(true), mono_shift, true);
-        fonts.add_family(&[], &after(false), shift, false);
-        fonts.add_family(&candidates.math, &after(false), shift, false);
-        for stack in set.stacks.iter().take(FontSet::MAX_STACKS) {
+        fonts.add_family(&[], &after(true), mono_shift, true, &set.features.mono);
+        fonts.add_family(&[], &after(false), shift, false, &set.features.ui);
+        fonts.add_family(
+            &candidates.math,
+            &after(false),
+            shift,
+            false,
+            &set.features.ui,
+        );
+        for (stack, own) in &stacks {
             let based = match stack.monospaced {
                 true => mono_shift,
                 false => shift,
             };
             let shift = stack.weight.map_or(based, shift_of);
-            let own = resolve_list(&stack.fonts);
-            fonts.add_family(&own, &after(stack.monospaced), shift, stack.monospaced);
+            fonts.add_family(
+                own,
+                &after(stack.monospaced),
+                shift,
+                stack.monospaced,
+                &stack.features,
+            );
         }
         Ok(fonts)
     }
@@ -458,7 +568,21 @@ impl Fonts {
         (after, last): &(Vec<FontFile>, Vec<FontFile>),
         shift: i16,
         monospaced: bool,
+        features: &[FontFeature],
     ) {
+        let features = match features.is_empty() {
+            true => 0,
+            false => {
+                let known = self.feature_sets.iter().position(|list| list == features);
+                match known {
+                    Some(index) => index as u16,
+                    None => {
+                        self.feature_sets.push(features.to_vec());
+                        (self.feature_sets.len() - 1) as u16
+                    }
+                }
+            }
+        };
         let files = own.iter().chain(after);
         // Mapped now (only a mapping): metrics need the primary and cannot load fonts.
         let primary = files.clone().find_map(|file| {
@@ -490,6 +614,7 @@ impl Fonts {
             chain,
             shift,
             monospaced,
+            features,
             italic,
             italic_checked: false,
         });
@@ -593,6 +718,16 @@ impl Fonts {
         self.families[self.family(kind)].monospaced
     }
 
+    /// Returns the OpenType feature list id of `kind`, for shaping settings and cache keys.
+    pub(crate) fn feature_id(&self, kind: FontKind) -> u16 {
+        self.families[self.family(kind)].features
+    }
+
+    /// Returns the OpenType features with `id`.
+    pub(crate) fn feature_list(&self, id: u16) -> &[FontFeature] {
+        self.feature_sets.get(usize::from(id)).map_or(&[], Vec::as_slice)
+    }
+
     /// Fills the ASCII fast path of a variant from its font, if mapped: the italic, else the
     /// primary.
     fn fill_ascii(&mut self, family: usize, italic: bool) {
@@ -669,15 +804,37 @@ impl Fonts {
             )
     }
 
-    pub(crate) fn is_emoji_slot(&self, slot: u8) -> bool {
-        slot == self.emoji
+    fn configured_emoji_for(&self, family: usize) -> Option<u8> {
+        match self.families[family].monospaced {
+            true => self.mono_configured_emoji,
+            false => self.configured_emoji,
+        }
     }
 
-    /// Returns the color emoji slot and face, mapping it if needed; `None` if there is none.
-    pub(crate) fn emoji_face(&mut self) -> Option<(u8, &Face)> {
-        let slot = self.emoji;
+    pub(crate) fn is_emoji_slot(&self, slot: u8) -> bool {
+        slot == self.emoji
+            || Some(slot) == self.configured_emoji
+            || Some(slot) == self.mono_configured_emoji
+    }
+
+    /// Returns the slot and face of the color emoji font that draws the sequence `unit` for
+    /// `kind`, mapping fonts as needed: the configured one when it has every character of `unit`
+    /// that is drawn, else the platform's, which may lack them too; `None` if there is none.
+    pub(crate) fn emoji_face_for(&mut self, kind: FontKind, unit: &str) -> Option<(u8, &Face)> {
+        let family = self.family(kind);
+        let configured = self.configured_emoji_for(family).filter(|&slot| {
+            self.ensure_loaded(slot);
+            let mut drawn = unit.chars().filter(|&c| !crate::text::emoji::ignorable(c));
+            self.face(slot).is_some_and(|face| drawn.all(|c| face.glyph(c) != 0))
+        });
+        let slot = configured.unwrap_or(self.emoji);
         self.ensure_loaded(slot);
         Some((slot, self.face(slot)?))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn emoji_face(&mut self, unit: &str) -> Option<(u8, &Face)> {
+        self.emoji_face_for(FontKind::Ui, unit)
     }
 
     /// Returns the (slot, glyph ID) that shows `c`, mapping fonts as needed.
@@ -687,8 +844,8 @@ impl Fonts {
     ///
     /// Order: the family's chain (see [`Family::chain`]), then system fonts. Every font is at
     /// the family's weight, so a missing character never shows at another weight. Characters
-    /// with default emoji presentation try the color font first. Returns (primary slot, 0), the
-    /// `.notdef` glyph, if none has it.
+    /// with default emoji presentation try the color fonts first, the configured one before the
+    /// platform's. Returns (primary slot, 0), the `.notdef` glyph, if none has it.
     pub(crate) fn resolve(&mut self, kind: FontKind, italic: bool, c: char) -> (u8, u16) {
         let family = self.family(kind);
         let italic = italic && self.load_italic(family);
@@ -708,9 +865,10 @@ impl Fonts {
         let mut result = (entry.primary, 0);
         let own = entry.italic.filter(|_| italic);
         // Earlier fonts often carry a monochrome glyph for the same emoji.
-        let emoji = crate::text::emoji::presentation(c).then_some(self.emoji);
+        let emoji = [self.configured_emoji_for(family), Some(self.emoji)];
+        let emoji = emoji.into_iter().flatten().filter(|_| crate::text::emoji::presentation(c));
         let chain = entry.chain.iter().copied();
-        let order: Vec<u8> = emoji.into_iter().chain(own).chain(chain).collect();
+        let order: Vec<u8> = emoji.chain(own).chain(chain).collect();
         if self.resolved.len() >= RESOLVED_ENTRIES {
             self.resolved = FastMap::default();
         }
@@ -756,7 +914,21 @@ impl Fonts {
     }
 
     fn system_font_for(&mut self, shift: i16, c: char) -> Option<(u8, u16)> {
+        // A face already open may show it: the system is asked only when none does.
+        if let Some(open) =
+            self.system.iter().filter(|(_, at, _)| *at == shift).find_map(|(_, _, slot)| {
+                let glyph = self.face(*slot)?.glyph(c);
+                (glyph != 0).then_some((*slot, glyph))
+            })
+        {
+            return Some(open);
+        }
+        #[cfg(test)]
+        SYSTEM_LOOKUPS.with(|asked| asked.set(asked.get() + 1));
         let file = font_for_char(c)?;
+        if self.unopenable.contains(&file) {
+            return None;
+        }
         let glyph_in = |face: &Face| Some(face.glyph(c)).filter(|&glyph| glyph != 0);
         let known = self.system.iter().find(|(known, at, _)| *known == file && *at == shift);
         if let Some(&(_, _, slot)) = known {
@@ -765,7 +937,13 @@ impl Fonts {
         if self.system.len() >= SYSTEM_FALLBACKS || self.slots.len() >= usize::from(u8::MAX) {
             return None;
         }
-        let face = Face::open_at(&file, shift)?;
+        let Some(face) = Face::open_at(&file, shift) else {
+            if self.unopenable.len() >= UNOPENABLE_FILES {
+                self.unopenable.clear();
+            }
+            self.unopenable.push(file);
+            return None;
+        };
         let glyph = glyph_in(&face)?;
         self.slots.push(Slot::opened(face, file.clone(), shift));
         let slot = self.slots.len() as u8 - 1;
@@ -779,12 +957,15 @@ impl Fonts {
             return;
         };
 
-        if let Slot::Pending(choices, shift) = entry {
-            *entry = match choices.open(*shift) {
-                Some((face, file)) => Slot::opened(face, file, *shift),
-                None => Slot::Missing,
-            };
-        }
+        let (opened, shift) = match entry {
+            Slot::Pending(choices, shift) => (choices.open(*shift), *shift),
+            Slot::Colored(files, shift) => (first_color_emoji(files, *shift), *shift),
+            Slot::Ready(_) | Slot::Missing => return,
+        };
+        *entry = match opened {
+            Some((face, file)) => Slot::opened(face, file, shift),
+            None => Slot::Missing,
+        };
     }
 }
 
@@ -803,6 +984,12 @@ fn first_opened(files: &[FontFile], shift: i16) -> Option<(Face, FontFile)> {
     files
         .iter()
         .find_map(|file| Face::open_at(file, shift).map(|face| (face, file.clone())))
+}
+
+/// Opens, at weight `shift`, the first of `files` that is a color emoji font.
+fn first_color_emoji(files: &[FontFile], shift: i16) -> Option<(Face, FontFile)> {
+    let mut colored = files.iter().filter(|file| is_color_emoji(file));
+    colored.find_map(|file| Face::open_at(file, shift).map(|face| (face, file.clone())))
 }
 
 /// Returns the italic candidates of `file`, opened as `face`, by priority.
