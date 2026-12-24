@@ -11,7 +11,7 @@ Posta 本身采用 [MIT 许可证](LICENSE)。本文件列出 Windows x64 发布
 
 Posta 使用 CPUI 0.4.3 的本地补丁，各改动文件的头部都注明了相对上游的修改。
 
-- [`cpui/src/rich.rs`](vendor/cpui/src/rich.rs) 在绘制时保留每组富文本的排版范围，并按实际字簇边界记录分组片段范围，使相邻组各自使用对应的字体且保留跨样式的完整字形。[`cpui/Cargo.toml`](vendor/cpui/Cargo.toml) 省略了本地副本未收录的示例和集成测试目标。
+- [`cpui/src/rich.rs`](vendor/cpui/src/rich.rs) 在绘制时保留每组富文本的排版范围，并按实际字簇边界记录分组片段范围，使相邻组各自使用对应的字体且保留跨样式的完整字形。[`cpui/src/ui/indicator.rs`](vendor/cpui/src/ui/indicator.rs) 使菜单与下拉列表的活动行高亮即时跟随焦点与指针，取消 `REVEAL` 滑移滞后。[`cpui/Cargo.toml`](vendor/cpui/Cargo.toml) 省略了本地副本未收录的示例和集成测试目标。
 
 - [`font.rs`](vendor/cpui-render/src/text/font.rs)、[`glyphs.rs`](vendor/cpui-render/src/text/glyphs.rs)、[`line.rs`](vendor/cpui-render/src/text/line.rs)、[`frame.rs`](vendor/cpui-render/src/draw/frame.rs) 与 [`cells.rs`](vendor/cpui-render/src/draw/frame/cells.rs) 为等宽文字增加独立回退选项，并按字体族隔离等宽与界面文字的彩色 Emoji 槽。
 - [`font_list.rs`](vendor/cpui-render/src/text/font_list.rs) 在字体文件较多时用多个线程读取名称表，结果与逐个读取相同。

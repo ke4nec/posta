@@ -294,7 +294,7 @@ posta/
 │   ├── storage.rs          # 空间统计、缓存清理、导出与账户移除
 │   ├── sync.rs             # IMAP 同步、文件夹名编码与新信统计
 │   └── zh.rs               # 主题、附件名、文件夹名等辅助文案
-├── vendor/cpui/            # cpui 本地补丁（富文本排版与绘制）
+├── vendor/cpui/            # cpui 本地补丁（富文本排版绘制与菜单高亮）
 ├── vendor/cpui-render/     # cpui-render 本地补丁（字体与性能）
 ├── AGENTS.md               # 开发命令、代码规范与提交约定
 ├── Cargo.toml

@@ -5492,6 +5492,65 @@ fn mail_row_account_badge_passes_clicks_and_context_menu_through() {
 }
 
 #[test]
+fn inbox_context_menu_hover_highlight_tracks_pointer_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut account = crate::account::Account::preset("work@example.org");
+    account.id = "work".into();
+    account.paused = true;
+    account.primary = true;
+    account.save(&db, None).unwrap();
+    db.0.execute_batch(
+        "INSERT INTO folders VALUES('work','INBOX',1);
+         INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+         VALUES (1,'work','INBOX',1,1,200,'林','lin@example.org','第一封','',1,0,0);",
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let setup = Setup::new()
+        .size(1280, 800)
+        .motion(true)
+        .fonts(options().fonts)
+        .theme(Palette::theme(false));
+    let mut h = Harness::with(
+        setup,
+        Posta {
+            inbox: Some(live.inbox().unwrap()),
+            live: Some(live),
+            ..Posta::default()
+        },
+    );
+    h.ctx.set_locale(cpui::Locale::zh_cn());
+    h.ctx
+        .set_themes(Palette::theme(false), Palette::theme(true));
+    h.settle();
+
+    let row = h.get(Role::Label, "第一封").rect();
+    h.secondary_click_at((row.x + 20.0, row.y + row.h / 2.0));
+    h.settle();
+
+    let first = h.get(Role::MenuItem, crate::i18n::label!("reply")).rect();
+    let lower = h.get(Role::MenuItem, crate::i18n::label!("archive")).rect();
+    h.move_to((first.x + 20.0, first.y + first.h / 2.0));
+    let at_first = h.snapshot().pixels.clone();
+    let out = h.move_to((lower.x + 20.0, lower.y + lower.h / 2.0));
+    let immediate = h.snapshot().pixels.clone();
+    assert!(
+        immediate != at_first,
+        "hovering another menu item should move the highlight"
+    );
+    assert!(
+        !out.repaint,
+        "menu hover highlight should settle immediately without sliding"
+    );
+    h.settle();
+    assert!(
+        immediate == h.snapshot().pixels,
+        "menu highlight should match settled pixels on the first frame"
+    );
+}
+
+#[test]
 #[ignore = "AC-29 changes process-wide CPUI language. Run in an isolated test process."]
 fn ac29_switch_language_theme_and_preserve_mail() {
     use crate::settings::Language;
