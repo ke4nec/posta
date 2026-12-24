@@ -5,9 +5,9 @@ use super::{
 use crate::mail::attachment::Attachment;
 use crate::mail::{
     Letter,
-    document::{Block, Image},
+    document::{Block, Image, ImageSize, TextAlign},
 };
-use cpui::{IconName, Key, Rect, Response, Theme, Ui};
+use cpui::{Align, IconName, Key, Rect, Response, Theme, Ui};
 use std::collections::HashSet;
 use url::Url;
 
@@ -166,25 +166,78 @@ pub enum Command {
     Open(Attachment),
 }
 
-fn readable(rgb: u32, theme: cpui::Theme) -> cpui::Color {
-    let luminance = |color: cpui::Color| {
-        let linear = |v: f32| {
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        linear(color.r) * 0.2126 + linear(color.g) * 0.7152 + linear(color.b) * 0.0722
+fn luminance(color: cpui::Color) -> f32 {
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
     };
+    linear(color.r) * 0.2126 + linear(color.g) * 0.7152 + linear(color.b) * 0.0722
+}
+
+fn contrast(a: cpui::Color, b: cpui::Color) -> f32 {
+    let la = luminance(a);
+    let lb = luminance(b);
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+fn ink_for(bg: cpui::Color, theme: cpui::Theme) -> cpui::Color {
+    if contrast(theme.foreground, bg) >= 4.5 {
+        return theme.foreground;
+    }
+    let dark = cpui::Color::hex(0x1f2328);
+    let light = cpui::Color::hex(0xf8fafc);
+    if contrast(dark, bg) >= contrast(light, bg) {
+        dark
+    } else {
+        light
+    }
+}
+
+fn readable_on(rgb: u32, bg: cpui::Color, fallback: cpui::Color) -> cpui::Color {
     let color = cpui::Color::hex(rgb);
-    let a = luminance(color);
-    let b = luminance(theme.background);
-    if (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5 {
+    if contrast(color, bg) >= 4.5 {
         color
     } else {
-        theme.foreground
+        fallback
     }
+}
+
+fn fit_image((bw, bh): (u32, u32), spec: ImageSize, avail: f32) -> (f32, f32) {
+    if bw == 0 || bh == 0 || avail <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let (bw, bh) = (bw as f32, bh as f32);
+    let (mut w, mut h) = match (spec.width, spec.height) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (w, w * bh / bw),
+        (None, Some(h)) => (h * bw / bh, h),
+        (None, None) => (bw, bh),
+    };
+    if let Some(mw) = spec.max_width
+        && w > mw
+        && w > 0.0
+    {
+        let scale = mw / w;
+        w *= scale;
+        h *= scale;
+    }
+    if let Some(mh) = spec.max_height
+        && h > mh
+        && h > 0.0
+    {
+        let scale = mh / h;
+        w *= scale;
+        h *= scale;
+    }
+    if w > avail && w > 0.0 {
+        let scale = avail / w;
+        w *= scale;
+        h *= scale;
+    }
+    (w.max(0.0), h.max(0.0))
 }
 
 fn recipient_summary(mail: &Letter) -> String {
@@ -967,86 +1020,278 @@ impl Reader {
                             &mut self.body,
                             &mut |ui, paragraph| match &paragraph.block {
                                 Block::Table(table) => super::mail_table::show(ui, table, scale),
-                                Block::Text { heading, runs } => {
-                                    let size = match heading {
-                                        0 => 16,
-                                        1 => 22,
-                                        2 => 20,
-                                        _ => 18,
+                                Block::Rule => {
+                                    ui.column().w_fill().py(4).children(rule);
+                                }
+                                Block::Text {
+                                    heading,
+                                    layout,
+                                    runs,
+                                } => {
+                                    let align = match layout.align {
+                                        TextAlign::Start => Align::Start,
+                                        TextAlign::Center => Align::Center,
+                                        TextAlign::End => Align::End,
                                     };
-                                    ui.column().w_fill().children(|ui| {
-                                        let (clicked, response) = ui
-                                            .rich_text(|rich| {
-                                                for (i, run) in runs.iter().enumerate() {
-                                                    let mut span = if run.style.link.is_some() {
-                                                        rich.link(&run.text, i)
-                                                            .text_color(palette.accent)
-                                                            .underline()
-                                                    } else {
-                                                        rich.text(&run.text)
-                                                    };
-                                                    if run.style.link.is_none()
-                                                        && let Some(rgb) = run.style.color
-                                                    {
-                                                        span =
-                                                            span.text_color(readable(rgb, theme));
+                                    let base_size = layout.font_size.unwrap_or(match heading {
+                                        0 if layout.pre => 13.5,
+                                        0 => 16.0,
+                                        1 => 22.0,
+                                        2 => 20.0,
+                                        _ => 18.0,
+                                    });
+                                    let line_height =
+                                        (base_size * if layout.pre { 1.5 } else { 1.68 }).max(18.0)
+                                            * scale;
+                                    let block_bg = if layout.pre {
+                                        Some(layout.bg.map(cpui::Color::hex).unwrap_or(theme.muted))
+                                    } else {
+                                        layout.bg.map(cpui::Color::hex)
+                                    };
+                                    let block_border = if layout.pre {
+                                        Some(
+                                            layout
+                                                .border
+                                                .map(cpui::Color::hex)
+                                                .unwrap_or(palette.line),
+                                        )
+                                    } else {
+                                        layout.border.map(cpui::Color::hex)
+                                    };
+                                    let has_box = layout.has_box() || layout.pre;
+                                    let is_cta = runs.len() == 1
+                                        && runs[0].style.link.is_some()
+                                        && runs[0].style.bg.is_some()
+                                        && !layout.pre;
+                                    let mut render_runs =
+                                        |ui: &mut Ui<'_>, base_bg: cpui::Color, is_pill: bool| {
+                                            let base_ink = ink_for(base_bg, theme);
+                                            let (clicked, response) = ui
+                                                .rich_text(|rich| {
+                                                    for (i, run) in runs.iter().enumerate() {
+                                                        let mut span = if run.style.link.is_some() {
+                                                            let link = rich.link(&run.text, i);
+                                                            if is_pill {
+                                                                let fg = run.style.color.map_or(
+                                                                    base_ink,
+                                                                    |rgb| {
+                                                                        readable_on(
+                                                                            rgb, base_bg, base_ink,
+                                                                        )
+                                                                    },
+                                                                );
+                                                                link.text_color(fg)
+                                                            } else if let Some(bg_rgb) =
+                                                                run.style.bg
+                                                            {
+                                                                let bg = cpui::Color::hex(bg_rgb);
+                                                                let ink = ink_for(bg, theme);
+                                                                let fg = run
+                                                                    .style
+                                                                    .color
+                                                                    .map_or(ink, |rgb| {
+                                                                        readable_on(rgb, bg, ink)
+                                                                    });
+                                                                link.bg(bg).text_color(fg)
+                                                            } else {
+                                                                let accent = if contrast(
+                                                                    palette.accent,
+                                                                    base_bg,
+                                                                ) >= 4.5
+                                                                {
+                                                                    palette.accent
+                                                                } else {
+                                                                    base_ink
+                                                                };
+                                                                link.text_color(accent).underline()
+                                                            }
+                                                        } else if run.style.code
+                                                            && run.style.bg.is_none()
+                                                        {
+                                                            let mut code = rich.code(&run.text);
+                                                            if let Some(rgb) = run.style.color {
+                                                                code =
+                                                                    code.text_color(readable_on(
+                                                                        rgb,
+                                                                        theme.muted,
+                                                                        ink_for(theme.muted, theme),
+                                                                    ));
+                                                            }
+                                                            code
+                                                        } else {
+                                                            let mut text = rich.text(&run.text);
+                                                            if let Some(bg_rgb) = run.style.bg {
+                                                                let bg = cpui::Color::hex(bg_rgb);
+                                                                let ink = ink_for(bg, theme);
+                                                                let fg = run
+                                                                    .style
+                                                                    .color
+                                                                    .map_or(ink, |rgb| {
+                                                                        readable_on(rgb, bg, ink)
+                                                                    });
+                                                                text = text.bg(bg).text_color(fg);
+                                                            } else if let Some(rgb) =
+                                                                run.style.color
+                                                            {
+                                                                text =
+                                                                    text.text_color(readable_on(
+                                                                        rgb, base_bg, base_ink,
+                                                                    ));
+                                                            } else if block_bg.is_some() {
+                                                                text = text.text_color(base_ink);
+                                                            }
+                                                            text
+                                                        };
+                                                        if run.style.bold {
+                                                            span = span.font_bold();
+                                                        }
+                                                        if run.style.italic {
+                                                            span = span.italic();
+                                                        }
+                                                        if run.style.underline {
+                                                            span = span.underline();
+                                                        }
+                                                        if run.style.strikethrough {
+                                                            span = span.line_through();
+                                                        }
+                                                        if run.style.mono && !run.style.code {
+                                                            span = span.mono();
+                                                        }
+                                                        if !paragraph.quotes.is_empty()
+                                                            && block_bg.is_none()
+                                                            && run.style.bg.is_none()
+                                                        {
+                                                            span.muted();
+                                                        }
                                                     }
-                                                    if run.style.bold {
-                                                        span = span.font_bold();
-                                                    }
-                                                    if run.style.italic {
-                                                        span = span.italic();
-                                                    }
-                                                    if !paragraph.quotes.is_empty() {
-                                                        span.muted();
-                                                    }
-                                                }
-                                            })
-                                            .text_size(size as f32 * scale)
-                                            .line_height(26.88 * scale)
-                                            .w_fill()
-                                            .selectable()
-                                            .key_with_response();
-                                        if let Some(i) = clicked {
-                                            self.destination = runs[i].style.link.clone();
-                                        }
-                                        if response.hovered() {
-                                            let urls: Vec<_> = runs
-                                                .iter()
-                                                .filter_map(|r| {
-                                                    r.style.link.as_ref().map(Url::as_str)
                                                 })
-                                                .collect();
-                                            if !urls.is_empty() {
-                                                ui.tooltip(&response, urls.join("\n"));
+                                                .text_size(base_size * scale)
+                                                .line_height(line_height)
+                                                .when(!is_pill, |text| {
+                                                    text.w_fill().text_align(align)
+                                                })
+                                                .selectable()
+                                                .key_with_response();
+                                            if let Some(i) = clicked {
+                                                self.destination = runs[i].style.link.clone();
+                                            }
+                                            if response.hovered() {
+                                                let urls: Vec<_> = runs
+                                                    .iter()
+                                                    .filter_map(|r| {
+                                                        r.style.link.as_ref().map(Url::as_str)
+                                                    })
+                                                    .collect();
+                                                if !urls.is_empty() {
+                                                    ui.tooltip(&response, urls.join("\n"));
+                                                }
+                                            }
+                                        };
+                                    if has_box {
+                                        let [pt, pr, pb, pl] =
+                                            layout.padding.unwrap_or(if layout.pre {
+                                                [10.0, 12.0, 10.0, 12.0]
+                                            } else {
+                                                [8.0, 12.0, 8.0, 12.0]
+                                            });
+                                        let radius = layout.radius.unwrap_or(6.0);
+                                        let base_bg = block_bg.unwrap_or(theme.background);
+                                        let mut box_ui = ui
+                                            .column()
+                                            .w_fill()
+                                            .pt(pt)
+                                            .pr(pr)
+                                            .pb(pb)
+                                            .pl(pl)
+                                            .rounded(radius);
+                                        if let Some(bg) = block_bg {
+                                            box_ui = box_ui.bg(bg);
+                                        }
+                                        if let Some(border) = block_border {
+                                            box_ui = box_ui.border(1, border);
+                                        }
+                                        if is_cta && let Some(bg_rgb) = runs[0].style.bg {
+                                            let pill_bg = cpui::Color::hex(bg_rgb);
+                                            box_ui.children(|ui| {
+                                                let mut row = ui.row().w_fill();
+                                                row = match layout.align {
+                                                    TextAlign::Center => row.justify_center(),
+                                                    TextAlign::End => row.justify_end(),
+                                                    TextAlign::Start => row,
+                                                };
+                                                row.children(|ui| {
+                                                    ui.column()
+                                                        .px(16)
+                                                        .py(8)
+                                                        .rounded(6)
+                                                        .bg(pill_bg)
+                                                        .children(|ui| {
+                                                            render_runs(ui, pill_bg, true)
+                                                        });
+                                                });
+                                            });
+                                        } else {
+                                            box_ui.children(|ui| render_runs(ui, base_bg, false));
+                                        }
+                                    } else if is_cta && let Some(bg_rgb) = runs[0].style.bg {
+                                        let bg = cpui::Color::hex(bg_rgb);
+                                        let radius = layout.radius.unwrap_or(6.0);
+                                        let mut row = ui.row().w_fill();
+                                        row = match layout.align {
+                                            TextAlign::Center => row.justify_center(),
+                                            TextAlign::End => row.justify_end(),
+                                            TextAlign::Start => row,
+                                        };
+                                        row.children(|ui| {
+                                            ui.column()
+                                                .px(16)
+                                                .py(8)
+                                                .rounded(radius)
+                                                .bg(bg)
+                                                .children(|ui| render_runs(ui, bg, true));
+                                        });
+                                    } else {
+                                        ui.column().w_fill().children(|ui| {
+                                            render_runs(ui, theme.background, false);
+                                        });
+                                    }
+                                }
+                                Block::Picture {
+                                    source,
+                                    alt,
+                                    size,
+                                    align,
+                                } => {
+                                    let show_image = |ui: &mut Ui<'_>, bitmap: &cpui::Bitmap| {
+                                        let (w, h) =
+                                            fit_image(bitmap.size(), *size, ui.available_width());
+                                        let mut row = ui.row().w_fill();
+                                        row = match align {
+                                            TextAlign::Center => row.justify_center(),
+                                            TextAlign::End => row.justify_end(),
+                                            TextAlign::Start => row,
+                                        };
+                                        row.children(|ui| {
+                                            ui.image(bitmap).size(w, h).alt(alt);
+                                        });
+                                    };
+                                    match source {
+                                        Image::Embedded(id) => {
+                                            if let Some(bitmap) = mail.images.get(id) {
+                                                show_image(ui, bitmap);
+                                            } else {
+                                                ui.text(alt).muted();
                                             }
                                         }
-                                    });
+                                        Image::Remote(url) => {
+                                            if let Some(bitmap) = self.remote.loaded.get(url) {
+                                                show_image(ui, bitmap);
+                                            } else if !alt.is_empty() {
+                                                ui.text(alt).muted().w_fill().tooltip(url.as_str());
+                                            }
+                                        }
+                                    }
                                 }
-                                Block::Picture { source, alt } => match source {
-                                    Image::Embedded(id) => {
-                                        if let Some(bitmap) = mail.images.get(id) {
-                                            let (w, h) = bitmap.size();
-                                            let display = ui.available_width().min(w as f32);
-                                            ui.image(bitmap)
-                                                .size(display, display * h as f32 / w as f32)
-                                                .alt(alt);
-                                        } else {
-                                            ui.text(alt).muted();
-                                        }
-                                    }
-                                    Image::Remote(url) => {
-                                        if let Some(bitmap) = self.remote.loaded.get(url) {
-                                            let (w, h) = bitmap.size();
-                                            let display = ui.available_width().min(w as f32);
-                                            ui.image(bitmap)
-                                                .size(display, display * h as f32 / w as f32)
-                                                .alt(alt);
-                                        } else if !alt.is_empty() {
-                                            ui.text(alt).muted().w_fill().tooltip(url.as_str());
-                                        }
-                                    }
-                                },
                             },
                         );
                     });
@@ -1120,5 +1365,63 @@ impl Reader {
             });
         self.body.area = Some(area);
         (command, area)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_image_respects_html_and_css_constraints_without_distorting_aspect() {
+        // Retina 2x icon constrained by HTML width="40".
+        assert_eq!(
+            fit_image(
+                (160, 160),
+                ImageSize {
+                    width: Some(40.0),
+                    ..Default::default()
+                },
+                620.0
+            ),
+            (40.0, 40.0)
+        );
+        // Large promo banner constrained by enclosing container max-width: 360px.
+        assert_eq!(
+            fit_image(
+                (1080, 720),
+                ImageSize {
+                    max_width: Some(360.0),
+                    ..Default::default()
+                },
+                620.0
+            ),
+            (360.0, 240.0)
+        );
+        // Explicit dimensions scaled down proportionally when wider than available area.
+        assert_eq!(
+            fit_image(
+                (1200, 600),
+                ImageSize {
+                    width: Some(800.0),
+                    height: Some(400.0),
+                    ..Default::default()
+                },
+                400.0
+            ),
+            (400.0, 200.0)
+        );
+        // Height-only constraint preserves aspect ratio.
+        assert_eq!(
+            fit_image(
+                (200, 100),
+                ImageSize {
+                    height: Some(32.0),
+                    ..Default::default()
+                },
+                620.0
+            ),
+            (64.0, 32.0)
+        );
     }
 }

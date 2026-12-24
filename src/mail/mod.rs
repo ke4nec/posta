@@ -1,4 +1,5 @@
 pub mod attachment;
+mod css;
 pub mod document;
 use attachment::Attachment;
 use std::sync::Arc;
@@ -255,5 +256,327 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn applies_restricted_css_subset_and_cascade() {
+        let doc = Document::html(
+            r#"<html><head><style>
+                /* comment */
+                @media (prefers-color-scheme: dark) { p { color: #123456; } }
+                @import url("https://example.org/a.css");
+                body { background-color: #ffffff; padding: 20px; }
+                .preheader { display: none; }
+                p { color: red; font-size: 14px; }
+                p.card { color: rgb(16, 32, 48); background-color: #f5f5f5; border: 1px solid #d0d7de; border-radius: 8px; padding: 12px 16px; }
+                .card a:hover { color: #ff0000; }
+                .muted::before { content: "x"; }
+                .force { color: navy !important; }
+                .mono { font-family: Consolas, monospace; text-decoration: underline line-through; }
+            </style></head>
+            <body>
+                <span class="preheader">hidden preview</span>
+                <p style="visibility:hidden">also hidden</p>
+                <p class="card" style="color: green">hello</p>
+                <p class="force" style="color: orange">important</p>
+                <p><span class="mono">code</span></p>
+                <p style="background: url(https://example.org/bg.png)">plain bg</p>
+                <p style="font-size: 0px">clamped</p>
+                /* unterminated comment safety check
+            </body></html>"#,
+        );
+        assert_eq!(
+            doc.text(|_| true),
+            "hello\nimportant\ncode\nplain bg\nclamped\n/* unterminated comment safety check"
+        );
+        let Block::Text { layout, runs, .. } = &doc.0[0].block else {
+            panic!("expected card paragraph");
+        };
+        assert_eq!(runs[0].style.color, Some(0x008000));
+        assert_eq!(layout.bg, Some(0xf5f5f5));
+        assert_eq!(layout.border, Some(0xd0d7de));
+        assert_eq!(layout.radius, Some(8.0));
+        assert_eq!(layout.padding, Some([12.0, 16.0, 12.0, 16.0]));
+        assert_eq!(layout.font_size, Some(14.0));
+
+        let Block::Text { runs, .. } = &doc.0[1].block else {
+            panic!("expected important paragraph");
+        };
+        assert_eq!(runs[0].style.color, Some(0x000080));
+
+        let Block::Text { runs, .. } = &doc.0[2].block else {
+            panic!("expected mono paragraph");
+        };
+        assert!(runs[0].style.mono);
+        assert!(runs[0].style.underline);
+        assert!(runs[0].style.strikethrough);
+
+        let Block::Text { layout, .. } = &doc.0[3].block else {
+            panic!("expected plain bg paragraph");
+        };
+        assert_eq!(layout.bg, None);
+
+        let Block::Text { layout, .. } = &doc.0[4].block else {
+            panic!("expected font-size paragraph");
+        };
+        assert_eq!(layout.font_size, Some(14.0));
+    }
+
+    #[test]
+    fn preserves_styled_elements_pre_lists_rules_and_breaks() {
+        let doc = Document::html(
+            r#"<div style="background:#eef4ff;border:1px solid #c6dafc;border-radius:6px;padding:10px">
+                <p><b><u>粗下划线</u></b> <del>删除</del> <code>x=1</code> <mark>高亮</mark></p>
+            </div>
+            <pre>line 1
+  indented</pre>
+            <hr>
+            <center>居中标题</center>
+            <ol start="3"><li>第一项</li><li>第二项</li></ol>
+            <p>第一行<br>第二行<br><br>新段落</p>"#,
+        );
+        assert!(doc.0.iter().any(|p| matches!(p.block, Block::Rule)));
+        assert!(!doc.text(|_| true).contains("\n\n"));
+
+        let Block::Text { layout, runs, .. } = &doc.0[0].block else {
+            panic!("expected callout paragraph");
+        };
+        assert_eq!(layout.bg, Some(0xeef4ff));
+        assert_eq!(layout.border, Some(0xc6dafc));
+        assert_eq!(layout.padding, Some([10.0, 10.0, 10.0, 10.0]));
+        assert!(runs.iter().any(|r| r.style.bold && r.style.underline));
+        assert!(runs.iter().any(|r| r.style.strikethrough));
+        assert!(runs.iter().any(|r| r.style.code && r.style.mono));
+        assert!(runs.iter().any(|r| r.style.bg == Some(0xfff3a3)));
+
+        let Block::Text { layout, runs, .. } = &doc.0[1].block else {
+            panic!("expected pre block");
+        };
+        assert!(layout.pre);
+        assert!(runs[0].style.mono);
+        assert_eq!(runs[0].text, "line 1\n  indented");
+
+        let Block::Text { layout, .. } = &doc.0[3].block else {
+            panic!("expected centered block");
+        };
+        assert_eq!(layout.align, document::TextAlign::Center);
+
+        let text = doc.text(|_| true);
+        assert!(text.contains("3.  第一项"));
+        assert!(text.contains("4.  第二项"));
+        assert!(text.contains("第一行\n第二行"));
+        assert!(text.contains("新段落"));
+    }
+
+    #[test]
+    fn malformed_hex_colors_leave_the_email_readable() {
+        let raw = concat!(
+            "Content-Type: text/html; charset=utf-8\r\n\r\n",
+            r##"<p style="color:#12345红">甲</p><p><font color="#12345红">乙</font></p>"##,
+            r##"<p style="color:#123456d8">丙</p><p style="color:#123456d9">丁</p>"##,
+        );
+        let mail = parse(raw.as_bytes()).unwrap();
+        assert_eq!(mail.html_text, "甲\n乙\n丙\n丁");
+        let colors: Vec<_> = mail
+            .document
+            .0
+            .iter()
+            .map(|paragraph| match &paragraph.block {
+                Block::Text { runs, .. } => runs[0].style.color,
+                _ => panic!("expected text"),
+            })
+            .collect();
+        assert_eq!(colors, [None, None, None, Some(0x123456)]);
+    }
+
+    #[test]
+    fn visibility_can_be_restored_only_inside_displayed_subtrees() {
+        let doc = Document::html(
+            r#"<style>
+                .removed { display:none !important }
+                .hidden { visibility:hidden }
+                .visible { visibility:visible }
+            </style>
+            <div class="removed" style="display:block; visibility:visible">
+                <span class="visible">removed</span>
+            </div>
+            <div class="hidden" style="display:block">before
+                <span>inherited</span><span class="visible">shown</span>after
+                <img src="cid:photo" alt="hidden image"><hr>still hidden
+            </div>
+            <div style="visibility:hidden; visibility:visible">restored</div>
+            <div style="display:none; display:block">included</div>"#,
+        );
+        assert_eq!(doc.text(|_| true), "shown\nrestored\nincluded");
+    }
+
+    #[test]
+    fn grid_and_fallback_respect_both_visibility_properties() {
+        let doc = Document::html(
+            r#"<style>.hidden { visibility:collapse } .gone { display:none }</style>
+            <table>
+                <tr><td>A</td><td>B</td></tr>
+                <tr><td class="gone" style="visibility:visible">removed</td>
+                    <td class="hidden" style="display:table-cell">hidden</td></tr>
+            </table>
+            <table style="visibility:hidden">
+                <tr><td>hidden</td><td style="visibility:visible">C</td></tr>
+                <tr><td>hidden</td><td>hidden</td></tr>
+                <tr><td style="visibility:visible">D</td>
+                    <td>hidden<span style="visibility:visible">E</span></td><td>hidden</td></tr>
+            </table>"#,
+        );
+        assert_eq!(doc.text(|_| true), "A    B\nC\nD    E");
+    }
+
+    #[test]
+    fn breaks_respect_visibility_and_preserve_the_parent_style() {
+        let doc = Document::html(
+            r#"<div style="color:navy">A<br style="display:none">B<hr>C<hr style="visibility:hidden">D</div>"#,
+        );
+        assert_eq!(doc.text(|_| true), "AB\nCD");
+        assert_eq!(doc.0.len(), 3);
+        assert!(matches!(doc.0[1].block, Block::Rule));
+        let Block::Text { runs, .. } = &doc.0[2].block else {
+            panic!("expected text after the rule");
+        };
+        assert_eq!(runs[0].style.color, Some(0x000080));
+    }
+
+    #[test]
+    fn hides_css_hidden_cells_from_grid_tables() {
+        let doc = Document::html(
+            r#"<style>.secret { display: none; } table.gone { display: none; }</style>
+            <table class="gone"><tr><th>X</th><th>Y</th></tr><tr><td>1</td><td>2</td></tr></table>
+            <table>
+                <tr><th>A</th><th>B</th></tr>
+                <tr><td>1</td><td class="secret">hidden-by-class</td></tr>
+            </table>
+            <table>
+                <tr><th>C</th><th>D</th></tr>
+                <tr><td>1</td><td style="display:none">hidden-inline</td></tr>
+            </table>"#,
+        );
+        assert!(!doc.0.iter().any(|p| matches!(p.block, Block::Table(_))));
+        let text = doc.text(|_| true);
+        assert!(!text.contains("hidden-by-class"));
+        assert!(!text.contains("hidden-inline"));
+        assert!(!text.contains('X'));
+    }
+
+    #[test]
+    fn css_overrides_tag_defaults_handles_alpha_border_and_wrappers() {
+        let doc = Document::html(
+            r#"<style>
+                .plain { font-weight: normal; font-style: normal; text-decoration: none; }
+                .solid { border-style: solid; }
+                .tint { background-color: rgba(0, 0, 0, 0.06); }
+                .hex-alpha { background-color: #00000010; }
+                .wrap { background-color: #f4f4f4; padding: 20px; }
+            </style>
+            <p><b class="plain">b</b> <i class="plain">i</i> <u class="plain">u</u> <del class="plain">d</del></p>
+            <p class="tint">no-black</p>
+            <p class="hex-alpha">no-hex-black</p>
+            <p style="border-color: #ff0000">no-border</p>
+            <p class="solid" style="border-color: #ff0000">with-border</p>
+            <p>line<br></p>
+            <div class="wrap"><p>1</p><p>2</p><p>3</p></div>"#,
+        );
+        let Block::Text { runs, .. } = &doc.0[0].block else {
+            panic!("expected overrides paragraph");
+        };
+        assert!(runs.iter().all(|r| !r.style.bold
+            && !r.style.italic
+            && !r.style.underline
+            && !r.style.strikethrough));
+
+        let Block::Text { layout, .. } = &doc.0[1].block else {
+            panic!("expected rgba tint paragraph");
+        };
+        assert_eq!(layout.bg, None);
+
+        let Block::Text { layout, .. } = &doc.0[2].block else {
+            panic!("expected hex alpha paragraph");
+        };
+        assert_eq!(layout.bg, None);
+
+        let Block::Text { layout, .. } = &doc.0[3].block else {
+            panic!("expected border-color only paragraph");
+        };
+        assert_eq!(layout.border, None);
+
+        let Block::Text { layout, .. } = &doc.0[4].block else {
+            panic!("expected solid border paragraph");
+        };
+        assert_eq!(layout.border, Some(0xff0000));
+
+        assert!(!doc.text(|_| true).contains("\n\n"));
+
+        let Block::Text { layout, .. } = &doc.0[6].block else {
+            panic!("expected wrapped paragraph");
+        };
+        assert_eq!(layout.bg, None);
+        assert_eq!(layout.padding, None);
+    }
+
+    #[test]
+    fn parses_image_dimensions_container_max_width_and_relative_font_sizes() {
+        let doc = Document::html(
+            r#"<style>
+                .icon { width: 28px; max-height: 28px; }
+                .hero { max-width: 360px; }
+                .small-body { font-size: 12px; }
+            </style>
+            <center><img src="https://example.org/banner.png" width="420" height="210" alt="banner"></center>
+            <div class="hero"><img src="https://example.org/card.png" style="width: 100%" alt="card"></div>
+            <table width="320"><tr><td><img src="https://example.org/btn.png" width="100%" alt="btn"></td></tr></table>
+            <img class="icon" src="https://example.org/icon.png" width="96" alt="icon">
+            <div class="small-body">
+                <p style="font-size: 1.5em">relative em</p>
+                <p style="font-size: 100%">relative pct</p>
+            </div>"#,
+        );
+        let Block::Picture { size, align, .. } = &doc.0[0].block else {
+            panic!("expected centered banner image");
+        };
+        assert_eq!(size.width, Some(420.0));
+        assert_eq!(size.height, Some(210.0));
+        assert_eq!(*align, document::TextAlign::Center);
+
+        let Block::Picture { size, .. } = &doc.0[1].block else {
+            panic!("expected hero-constrained image");
+        };
+        assert_eq!(size.width, None);
+        assert_eq!(size.max_width, Some(360.0));
+
+        let Block::Picture { size, .. } = &doc.0[2].block else {
+            panic!("expected table-constrained image");
+        };
+        assert_eq!(size.max_width, Some(320.0));
+
+        let Block::Picture { size, .. } = &doc.0[3].block else {
+            panic!("expected css-overridden icon image");
+        };
+        assert_eq!(size.width, Some(28.0));
+        assert_eq!(size.max_height, Some(28.0));
+
+        let Block::Text { layout, .. } = &doc.0[4].block else {
+            panic!("expected relative em paragraph");
+        };
+        assert_eq!(layout.font_size, Some(18.0));
+
+        let Block::Text { layout, .. } = &doc.0[5].block else {
+            panic!("expected relative pct paragraph");
+        };
+        assert_eq!(layout.font_size, Some(12.0));
+    }
+
+    #[test]
+    fn rejects_unterminated_css_comment_without_leaking_rules() {
+        let doc = Document::html(r#"<style>/* unclosed p { color: red; }</style><p>safe</p>"#);
+        let Block::Text { runs, .. } = &doc.0[0].block else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(runs[0].style.color, None);
     }
 }

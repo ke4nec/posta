@@ -7907,3 +7907,64 @@ fn compose_footer_uses_single_inset_and_collapsed_bar_matches_header() {
         "collapsed draft controls should sit centered in the 46px bar: top={top_gap}, bottom={bottom_gap}"
     );
 }
+
+#[test]
+fn hidden_html_is_excluded_from_copy_and_quoted_plain_text() {
+    let mut h = html_reader(
+        r#"<p style="display:none; visibility:visible">preview</p>
+        <p style="visibility:hidden; display:block">hidden</p>
+        <p>正文</p>"#,
+    );
+    h.click(Role::Button, zh::MORE);
+    h.settle();
+    let copied = h.click(Role::MenuItem, zh::COPY);
+    assert_eq!(copied.clipboard.as_deref(), Some("正文"));
+    let mail = &h.app.local.as_ref().unwrap().letter;
+    assert_eq!(mail.html_text, "正文");
+    for reply in [true, false] {
+        let editor = crate::components::editor::Editor::reply(mail, None, reply, false);
+        assert_eq!(editor.draft.content.body, "\n\n> 正文");
+    }
+}
+
+#[test]
+fn styled_html_email_renders_cards_pre_and_clickable_cta_in_both_themes() {
+    let raw = concat!(
+        "Subject: Styled Notice\r\n",
+        "Content-Type: text/html; charset=utf-8\r\n\r\n",
+        "<style>",
+        ".card{background-color:#eef4ff;border:1px solid #c6dafc;border-radius:8px;padding:12px}",
+        ".btn{background-color:#0066cc;color:#ffffff}",
+        "</style>",
+        "<p class=\"card\">部署已完成，分支 <code>main</code> 已更新。</p>",
+        "<pre>cargo test\n  ok</pre>",
+        "<hr>",
+        "<p class=\"card\"><a class=\"btn\" href=\"https://example.org/release\">查看详情</a></p>"
+    );
+    for dark in [false, true] {
+        let mut h = Harness::with(
+            Setup::new()
+                .size(640, 720)
+                .fonts(options().fonts)
+                .theme(Palette::theme(dark)),
+            Posta {
+                inbox: Some(Inbox::sample()),
+                local: Some(LocalMail::file(mail::parse(raw.as_bytes()).unwrap())),
+                reading: true,
+                ..Posta::default()
+            },
+        );
+        h.settle();
+        capture(
+            &h,
+            if dark {
+                "mail-styled-dark"
+            } else {
+                "mail-styled-light"
+            },
+        );
+        h.click(Role::Link, "查看详情");
+        h.settle();
+        assert!(h.find(Role::Label, "https://example.org/release").is_some());
+    }
+}
