@@ -9,13 +9,15 @@ Posta 本身采用 [MIT 许可证](LICENSE)。本文件列出 Windows x64 发布
 
 ## CPUI
 
-Posta 使用 [cpui-render 0.3.0 本地补丁](vendor/cpui-render/src/text/)，各改动文件的头部都注明了相对上游的修改：
+Posta 使用 CPUI 0.4.3 的本地补丁，各改动文件的头部都注明了相对上游的修改。
 
-- [`font.rs`](vendor/cpui-render/src/text/font.rs) 为等宽文字增加独立回退选项。
+- [`cpui/src/rich.rs`](vendor/cpui/src/rich.rs) 在绘制时保留每组富文本的排版范围，并按实际字簇边界记录分组片段范围，使相邻组各自使用对应的字体且保留跨样式的完整字形。[`cpui/Cargo.toml`](vendor/cpui/Cargo.toml) 省略了本地副本未收录的示例和集成测试目标。
+
+- [`font.rs`](vendor/cpui-render/src/text/font.rs)、[`glyphs.rs`](vendor/cpui-render/src/text/glyphs.rs)、[`line.rs`](vendor/cpui-render/src/text/line.rs)、[`frame.rs`](vendor/cpui-render/src/draw/frame.rs) 与 [`cells.rs`](vendor/cpui-render/src/draw/frame/cells.rs) 为等宽文字增加独立回退选项，并按字体族隔离等宽与界面文字的彩色 Emoji 槽。
 - [`font_list.rs`](vendor/cpui-render/src/text/font_list.rs) 在字体文件较多时用多个线程读取名称表，结果与逐个读取相同。
 - [`font_path.rs`](vendor/cpui-render/src/text/font_path.rs) 按名称查找字体文件时直接使用目录项自带的类型，省去对每个条目的一次文件查询。
 
-原始许可证和声明见 [LICENSE](vendor/cpui-render/LICENSE) 和 [NOTICE](vendor/cpui-render/NOTICE)。
+原始许可证和声明见 cpui 的 [LICENSE](vendor/cpui/LICENSE) 和 [NOTICE](vendor/cpui/NOTICE)，以及 cpui-render 的 [LICENSE](vendor/cpui-render/LICENSE) 和 [NOTICE](vendor/cpui-render/NOTICE)。
 
 Posta 基于 CPUI 构建。以下内容照录自 CPUI 各组件的 NOTICE 文件，许可全文见文末的 Apache License 2.0。
 
@@ -34,7 +36,7 @@ The license does not grant permission to use the CPUI name or logo; see
 https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 ```
 
-依赖共 212 个。
+依赖共 225 个。
 
 ## 依赖清单
 
@@ -59,11 +61,12 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 |
 | `chrono` | 0.4.46 | MIT OR Apache-2.0 |
 | `core_detect` | 1.0.0 | MIT/Apache-2.0 |
-| `cpui` | 0.3.0 | Apache-2.0 |
-| `cpui-desktop` | 0.3.0 | Apache-2.0 |
-| `cpui-icons` | 0.3.0 | Apache-2.0 |
-| `cpui-notify` | 0.3.0 | Apache-2.0 |
-| `cpui-render` | 0.3.0 | Apache-2.0 |
+| `cpui` | 0.4.3 | Apache-2.0 |
+| `cpui-desktop` | 0.4.3 | Apache-2.0 |
+| `cpui-icons` | 0.4.3 | Apache-2.0 |
+| `cpui-notify` | 0.4.3 | Apache-2.0 |
+| `cpui-render` | 0.4.3 | Apache-2.0 |
+| `crc32fast` | 1.5.6 | MIT OR Apache-2.0 |
 | `cssparser` | 0.38.0 | MPL-2.0 |
 | `cssparser-macros` | 0.7.1 | MPL-2.0 |
 | `cursor-icon` | 1.2.0 | MIT OR Apache-2.0 OR Zlib |
@@ -81,6 +84,9 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 | `fallible-iterator` | 0.3.0 | MIT/Apache-2.0 |
 | `fallible-streaming-iterator` | 0.1.9 | MIT/Apache-2.0 |
 | `fastrand` | 2.5.0 | Apache-2.0 OR MIT |
+| `fluent-bundle` | 0.16.0 | Apache-2.0 OR MIT |
+| `fluent-langneg` | 0.13.1 | Apache-2.0 OR MIT |
+| `fluent-syntax` | 0.12.0 | Apache-2.0 OR MIT |
 | `foldhash` | 0.2.0 | Zlib |
 | `font-types` | 0.12.7 | MIT OR Apache-2.0 |
 | `form_urlencoded` | 1.2.3 | MIT OR Apache-2.0 |
@@ -122,6 +128,8 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 | `imap` | 3.0.0-alpha.15 | Apache-2.0 OR MIT |
 | `imap-proto` | 0.16.7 | MIT OR Apache-2.0 |
 | `indexmap` | 2.15.0 | Apache-2.0 OR MIT |
+| `intl-memoizer` | 0.5.3 | Apache-2.0 OR MIT |
+| `intl_pluralrules` | 7.0.2 | Apache-2.0/MIT |
 | `ipnet` | 2.12.3 | MIT OR Apache-2.0 |
 | `itoa` | 1.0.19 | MIT OR Apache-2.0 |
 | `lazy_static` | 1.5.1 | MIT OR Apache-2.0 |
@@ -177,6 +185,7 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 | `scopeguard` | 1.2.0 | MIT OR Apache-2.0 |
 | `scraper` | 0.29.0 | ISC |
 | `selectors` | 0.41.0 | MPL-2.0 |
+| `self_cell` | 1.3.0 | Apache-2.0 OR GPL-2.0-only |
 | `serde` | 1.0.230 | MIT OR Apache-2.0 |
 | `serde_core` | 1.0.230 | MIT OR Apache-2.0 |
 | `serde_derive` | 1.0.230 | MIT OR Apache-2.0 |
@@ -201,6 +210,8 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 | `sys-locale` | 0.3.2 | MIT OR Apache-2.0 |
 | `tempfile` | 3.27.0 | MIT OR Apache-2.0 |
 | `tendril` | 0.5.1 | MIT OR Apache-2.0 |
+| `thiserror` | 2.0.21 | MIT OR Apache-2.0 |
+| `thiserror-impl` | 2.0.21 | MIT OR Apache-2.0 |
 | `tinystr` | 0.8.5 | Unicode-3.0 |
 | `tokio` | 1.54.2 | MIT |
 | `tokio-native-tls` | 0.3.1 | MIT |
@@ -211,6 +222,9 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 | `tracing` | 0.1.45 | MIT |
 | `tracing-core` | 0.1.37 | MIT |
 | `try-lock` | 0.2.5 | MIT |
+| `type-map` | 0.5.1 | MIT/Apache-2.0 |
+| `unic-langid` | 0.9.6 | MIT OR Apache-2.0 |
+| `unic-langid-impl` | 0.9.6 | MIT OR Apache-2.0 |
 | `unicode-bidi` | 0.3.18 | MIT OR Apache-2.0 |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | `unicode-properties` | 0.1.5 | (MIT OR Apache-2.0) AND Unicode-3.0 |
@@ -249,6 +263,7 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 | `zerotrie` | 0.2.5 | Unicode-3.0 |
 | `zerovec` | 0.11.9 | Unicode-3.0 |
 | `zerovec-derive` | 0.11.7 | Unicode-3.0 |
+| `zip` | 6.0.0 | MIT |
 | `zmij` | 1.0.23 | MIT |
 | `zune-core` | 0.5.5 | MIT OR Apache-2.0 OR Zlib |
 | `zune-jpeg` | 0.5.17 | MIT OR Apache-2.0 OR Zlib |
@@ -287,6 +302,8 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
   - Copyright (c) 2014--2026, Kang Seonghoon and contributors
 - `core_detect` 1.0.0
   - Copyright (c) 2017-2020 The Rust Project Developers
+- `crc32fast` 1.5.6
+  - Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors
 - `cursor-icon` 1.2.0
   - Copyright (c) 2023 Kirill Chibisov
 - `derive_more` 2.1.1
@@ -364,6 +381,10 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
   - Copyright (c) 2015 The rust-openssl-verify Developers
 - `fallible-streaming-iterator` 0.1.9
   - Copyright (c) 2016 The fallible-streaming-iterator Developers
+- `fluent-bundle` 0.16.0
+  - Copyright 2017 Mozilla
+- `fluent-syntax` 0.12.0
+  - Copyright 2017 Mozilla
 - `foldhash` 0.2.0
   - Copyright (c) 2024 Orson Peters
 - `font-types` 0.12.7
@@ -447,6 +468,8 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
   - Copyright (c) 2016 Matt McCoy
 - `indexmap` 2.15.0
   - Copyright (c) 2016--2017
+- `intl-memoizer` 0.5.3
+  - Copyright 2017 Mozilla
 - `ipnet` 2.12.3
   - Copyright 2017 Juniper Networks, Inc.
 - `lettre` 0.11.26
@@ -597,6 +620,9 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 - `try-lock` 0.2.5
   - Copyright (c) 2018-2023 Sean McArthur
   - Copyright (c) 2016 Alex Crichton
+- `type-map` 0.5.1
+  - Copyright (c) 2022 Jacob Brown
+  - Copyright (c) 2017-NOW Actix Team
 - `unicode-bidi` 0.3.18
   - Copyright (c) 2015 The Rust Project Developers
 - `unicode-ident` 1.0.27
@@ -673,6 +699,8 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
   - Copyright © 2020-2024 Unicode, Inc.
 - `zerovec-derive` 0.11.7
   - Copyright © 2020-2024 Unicode, Inc.
+- `zip` 6.0.0
+  - Copyright (c) 2014 Mathijs van de Nes
 - `zune-core` 0.5.5
   - Copyright (c) zune-image developers
 - `zune-jpeg` 0.5.17
@@ -680,7 +708,7 @@ https://github.com/DEEIX-AI/cpui/blob/main/TRADEMARKS.md.
 
 ## 许可证全文
 
-以下全文照录自对应组件的发布包，适用于许可证一栏含有该许可证的组件。
+以下全文照录自对应组件的发布包，适用于许可证一栏含有该许可证的组件。`self_cell` 采用其双许可中的 `Apache-2.0` 条款。
 
 ### Apache License 2.0
 
