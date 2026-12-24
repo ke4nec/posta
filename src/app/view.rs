@@ -22,7 +22,7 @@ use crate::{
 };
 use cpui::{Color, FileDialog, FontWeight, IconName as I, Key, Response, Side, Style, Theme, Ui};
 
-// CPUI 0.3 includes a five-pixel handle in each horizontal split.
+// CPUI includes a five-pixel handle in each horizontal split.
 const DIVIDER: f32 = 5.0;
 const MIN_READER: f32 = 348.0;
 const SYNC_DIALOG: &str = "sync-status";

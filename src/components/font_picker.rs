@@ -315,7 +315,7 @@ impl FontPicker {
                 .text_sm()
                 .muted();
 
-            // Preview card renders using the startup active font set (CPUI 0.3.0 baseline)
+            // Preview card renders using the startup active font set
             // and clearly separates the currently active font from any pending next-launch choice.
             let theme = ui.theme();
             let card_bg = if theme.foreground == theme.muted_foreground {

@@ -9,10 +9,10 @@ publish = false
 [dependencies]
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-cpui = { version = "0.3.0", features = ["jpeg", "webp", "i18n"] }
-cpui-desktop = "0.3.0"
-cpui-notify = "0.3.0"
-cpui-render = "0.3.0"
+cpui = { version = "0.4.3", features = ["jpeg", "webp", "i18n"] }
+cpui-desktop = "0.4.3"
+cpui-notify = "0.4.3"
+cpui-render = "0.4.3"
 ego-tree = "0.11"
 imap = { version = "=3.0.0-alpha.15", default-features = false, features = ["native-tls"] }
 imap-proto = "0.16"
@@ -25,6 +25,7 @@ scraper = { version = "0.29", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+unicode-segmentation = "1"
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
@@ -37,13 +38,14 @@ windows-sys = { version = "0.59", features = ["Win32_Globalization", "Win32_Grap
 chrono-tz = "0.10"
 rcgen = "0.14"
 rustls = {version="0.23",default-features=false,features=["ring","std","tls12"]}
-cpui-test = "0.3.0"
+cpui-test = "0.4.3"
 png = "0.18"
 
 [profile.dev.package.cpui-render]
 opt-level = 2
 
 [patch.crates-io]
+cpui = { path = "vendor/cpui" }
 cpui-render = { path = "vendor/cpui-render" }
 
 # 本地开发用，编译速度优先：cargo run --release、cargo test --release
