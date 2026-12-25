@@ -43,6 +43,23 @@ use url::Url;
 
 const ID: &str = "Posta.Desktop";
 
+#[cfg(not(feature = "e2e-test"))]
+pub(crate) fn app_id() -> &'static str {
+    ID
+}
+
+#[cfg(feature = "e2e-test")]
+pub(crate) fn app_id() -> &'static str {
+    static APP_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    APP_ID.get_or_init(|| {
+        std::env::var("POSTA_E2E_APP_ID")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| ID.to_owned())
+    })
+}
+
 /// Detects the active Windows display language for first-launch defaults:
 /// Simplified Chinese maps to Chinese, all other display languages map to English.
 pub fn system_language() -> Language {
@@ -288,13 +305,14 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn acquire() -> Result<Option<Self>, cpui_desktop::Error> {
+        let id = app_id();
         let Some(session) =
-            reserve_session(ID).map_err(|e| cpui_desktop::Error::Unavailable(e.to_string()))?
+            reserve_session(id).map_err(|e| cpui_desktop::Error::Unavailable(e.to_string()))?
         else {
             show_setup_notice();
             return Ok(None);
         };
-        let instance = match SingleInstance::acquire(ID)? {
+        let instance = match SingleInstance::acquire(id)? {
             Acquired::Held(instance) => instance,
             Acquired::Forwarded => return Ok(None),
         };
@@ -311,7 +329,7 @@ impl Desktop {
 
     pub fn start_tray(&mut self) {
         self.tray_tried = true;
-        self.tray = Tray::new(ID, &logo()).ok();
+        self.tray = Tray::new(app_id(), &logo()).ok();
         self.refresh_tray_text();
     }
 
@@ -341,8 +359,9 @@ impl Desktop {
         body: &str,
     ) -> Result<(), &'static str> {
         if self.notifications.is_none() {
+            let notify_id = if app_id() == ID { zh::APP } else { app_id() };
             self.notifications = Some(
-                Notifications::new(zh::APP, waker)
+                Notifications::new(notify_id, waker)
                     .map_err(|_| crate::i18n::label!("notify-failed"))?,
             );
         }
@@ -490,6 +509,10 @@ impl ExportFolder {
 }
 
 pub fn data_root() -> Option<PathBuf> {
+    #[cfg(feature = "e2e-test")]
+    if let Some(dir) = std::env::var_os("POSTA_E2E_DATA_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
     std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Posta"))
 }
 

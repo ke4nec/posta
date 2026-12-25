@@ -64,7 +64,7 @@ pub(crate) fn base_options() -> Options {
         // system sizing frame, shadow, rounded corners, and Snap Layouts.
         .decorations(false)
         .icon(platform::logo())
-        .app_id("Posta.Desktop")
+        .app_id(platform::app_id())
         .themes(Palette::theme(false), Palette::theme(true))
 }
 

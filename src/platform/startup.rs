@@ -65,6 +65,10 @@ fn read(exe: &Path) -> io::Result<Startup> {
 }
 
 pub fn current() -> io::Result<Startup> {
+    #[cfg(feature = "e2e-test")]
+    if std::env::var_os("POSTA_E2E_ISOLATE_STARTUP").is_some_and(|v| v == "1") {
+        return Ok(Startup::Off);
+    }
     read(&std::env::current_exe()?)
 }
 

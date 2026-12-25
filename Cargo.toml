@@ -6,6 +6,10 @@ rust-version = "1.97"
 license = "MIT"
 publish = false
 
+[features]
+# 仅供进程级 E2E 自动化测试启用环境变量隔离钩子；默认构建与正式发布包不开启
+e2e-test = []
+
 [dependencies]
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

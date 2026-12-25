@@ -66,8 +66,33 @@ impl From<&str> for Passwords {
     }
 }
 
+#[cfg(feature = "e2e-test")]
+fn custom_prefix() -> Option<&'static str> {
+    static PREFIX: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    PREFIX
+        .get_or_init(|| {
+            std::env::var("POSTA_E2E_VAULT_PREFIX")
+                .ok()
+                .map(|value| value.trim().trim_end_matches('/').to_owned())
+                .filter(|value| !value.is_empty())
+        })
+        .as_deref()
+}
+
 fn target(key: &str) -> Vec<u16> {
+    #[cfg(feature = "e2e-test")]
+    if let Some(prefix) = custom_prefix() {
+        return format!("{prefix}/{key}\0").encode_utf16().collect();
+    }
     format!("Posta/{key}\0").encode_utf16().collect()
+}
+
+fn persist_scope() -> CRED_PERSIST {
+    #[cfg(feature = "e2e-test")]
+    if custom_prefix().is_some() {
+        return CRED_PERSIST_SESSION;
+    }
+    CRED_PERSIST_LOCAL_MACHINE
 }
 
 pub fn save(key: &str, passwords: &Passwords) -> bool {
@@ -80,7 +105,7 @@ pub fn save(key: &str, passwords: &Passwords) -> bool {
     unsafe {
         let mut value: CREDENTIALW = std::mem::zeroed();
         value.Type = CRED_TYPE_GENERIC;
-        value.Persist = CRED_PERSIST_LOCAL_MACHINE;
+        value.Persist = persist_scope();
         value.TargetName = name.as_mut_ptr();
         value.CredentialBlob = data.as_mut_ptr();
         value.CredentialBlobSize = data.len() as u32;

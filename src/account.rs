@@ -318,6 +318,13 @@ impl Endpoint {
                 native_tls::Certificate::from_der(root).map_err(|_| Error::Tls)?,
             );
         }
+        #[cfg(feature = "e2e-test")]
+        if let Some(path) = std::env::var_os("POSTA_E2E_TLS_ROOT_DER").filter(|v| !v.is_empty()) {
+            let der = std::fs::read(path).map_err(|_| Error::Tls)?;
+            builder.add_root_certificate(
+                native_tls::Certificate::from_der(&der).map_err(|_| Error::Tls)?,
+            );
+        }
         builder
             .build()
             .map_err(|_| Error::Tls)?

@@ -1,4 +1,4 @@
-use super::{Acquired, ID, SingleInstance};
+use super::{Acquired, SingleInstance};
 use crate::{
     account::Account,
     outbox::{Error, Result, Store},
@@ -13,7 +13,8 @@ use windows_sys::Win32::{
 };
 
 pub fn remove() -> Result<()> {
-    let Acquired::Held(_instance) = SingleInstance::acquire(ID).map_err(|_| Error::Conflict)?
+    let Acquired::Held(_instance) =
+        SingleInstance::acquire(super::app_id()).map_err(|_| Error::Conflict)?
     else {
         return Err(Error::Conflict);
     };
