@@ -74,6 +74,7 @@ server-port = Port
 server-security = Encryption
 server-login = Username
 implicit-tls = Implicit TLS
+require-starttls = Require STARTTLS
 manual-setup = Manual setup
 setup-hint = Enable IMAP and SMTP in webmail, then generate an app password or authorization code.
 preset-security = Use the provider’s recommended encryption
@@ -716,7 +717,6 @@ due-reminder-count = { $count ->
    *[other] { $count } message reminders due
     }
 move-address-to = Move to { $label }
-starttls-port = Require STARTTLS · { $port }
 connect-provider = Connect to { $name }
 pop-pending-count = { $count } pending · Keep copies on server
 connection-tls-target = { $account } · { $name } · { $host }:{ $port }. Connection stopped before authentication.

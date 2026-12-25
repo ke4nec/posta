@@ -744,8 +744,8 @@ impl PostaApp<'_> {
         self.wait_for_text("手动配置");
     }
 
-    /// 填写手动配置表单。加密方式下拉的选项名固定带 587，选中后会改写端口，
-    /// 所以先选加密方式再填端口。
+    /// 填写手动配置表单。自定义端口在切换加密方式时不会被覆盖，
+    /// 这里先选加密方式再填测试端口。
     pub fn fill_manual_setup(
         &self,
         email: &str,
@@ -780,7 +780,7 @@ impl PostaApp<'_> {
         self.set_input("发信 · SMTP · 服务器", "localhost");
         if smtp.starttls {
             self.click_kind(ControlKind::ComboBox, "发信 · SMTP · 加密方式");
-            self.click("强制 STARTTLS · 587");
+            self.click("强制 STARTTLS");
         }
         self.set_input("发信 · SMTP · 端口", &smtp.port.to_string());
         self.set_input("发信 · SMTP · 登录用户名", email);

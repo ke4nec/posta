@@ -81,7 +81,7 @@ cargo test --features e2e-test --test e2e
 - 每个用例创建独立 `E2eSandbox`，不共享数据目录、端口或凭据。
 - 用 `wait_for_text`、`wait_until` 轮询，不用固定 sleep。
 - 控件按无障碍名称定位。名称来自 `locales/zh-CN.ftl`，沙盒默认写入 `zh-CN`。改文案时同步改用例。
-- CPUI 的下拉框只响应键盘激活，驱动已处理；点选项前先 `click_kind(ComboBox, …)` 展开。加密方式下拉的选项名固定带 587，选中后会改写端口，所以先选加密方式再填端口。
+- CPUI 的下拉框只响应键盘激活，驱动已处理；点选项前先 `click_kind(ComboBox, …)` 展开。加密方式下拉为“隐式 TLS”与“强制 STARTTLS”，仅在端口为空或标准端口时自动更新端口，不覆盖自定义端口。
 - 向导分四步：`open_manual_setup`、`fill_manual_setup`、`run_connection_test`、`save_tested_account`。需要在结果页断言的用例自行组合，不在结果页停留的用例用 `complete_manual_wizard` 或 `add_account`。
 - 快捷菜单用 `choose`，需要确认效果的关键点击用 `click_until`。两者只按确切名称重新查找仍启用的同名控件，动作未生效时才重试。不要对“发送”“保存”这类动作重试。
 - 断开现有会话后，应用可能先记为网络错误并退避 10 秒，重试登录后才得到认证失败，等待要留够余量。

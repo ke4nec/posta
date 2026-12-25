@@ -178,6 +178,13 @@ fn address_hint(email: &str) -> Option<Error> {
         .then_some(Error::OAuth)
 }
 
+fn sync_security_port(port: &mut String, starttls: bool, (tls, upgrade): (u16, u16)) {
+    let trimmed = port.trim();
+    if trimmed.is_empty() || trimmed == tls.to_string() || trimmed == upgrade.to_string() {
+        *port = if starttls { upgrade } else { tls }.to_string();
+    }
+}
+
 fn server(
     ui: &mut Ui<'_>,
     title: &str,
@@ -210,13 +217,12 @@ fn server(
             ui.text(crate::i18n::label!("server-security"))
                 .muted()
                 .text_sm();
-            let label = zh::starttls(upgrade);
             if ui
                 .select(
                     &mut endpoint.starttls,
                     &[
                         (false, crate::i18n::label!("implicit-tls")),
-                        (true, label.as_str()),
+                        (true, crate::i18n::label!("require-starttls")),
                     ],
                 )
                 .aria_label(format!(
@@ -226,7 +232,7 @@ fn server(
                 .w_fill()
                 .changed()
             {
-                *port = if endpoint.starttls { upgrade } else { tls }.to_string();
+                sync_security_port(port, endpoint.starttls, (tls, upgrade));
             }
         });
         ui.column().w_fill().gap(4).children(|ui| {
@@ -1460,5 +1466,24 @@ mod tests {
         first.profile.incoming.host = "private.pop.example.org".into();
         first.set_protocol(true);
         assert!(first.profile.incoming.host.is_empty());
+    }
+
+    #[test]
+    fn security_toggle_preserves_custom_ports_and_updates_standard_ports() {
+        let mut port = String::from("465");
+        sync_security_port(&mut port, true, (465, 587));
+        assert_eq!(port, "587");
+        sync_security_port(&mut port, false, (465, 587));
+        assert_eq!(port, "465");
+
+        let mut empty = String::from("  ");
+        sync_security_port(&mut empty, true, (993, 143));
+        assert_eq!(empty, "143");
+
+        let mut custom = String::from("2525");
+        sync_security_port(&mut custom, true, (465, 587));
+        assert_eq!(custom, "2525");
+        sync_security_port(&mut custom, false, (465, 587));
+        assert_eq!(custom, "2525");
     }
 }

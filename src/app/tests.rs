@@ -2640,7 +2640,7 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     );
     h.click(Role::ComboBox, "收信 · POP3 · 加密方式");
     h.settle();
-    h.click(Role::ListBoxOption, "强制 STARTTLS · 110");
+    h.click(Role::ListBoxOption, "强制 STARTTLS");
     h.settle();
     assert_eq!(
         h.get(Role::TextInput, "收信 · POP3 · 端口").node.value(),
@@ -8046,5 +8046,29 @@ fn auth_failure_offers_credential_update_entry_in_sidebar_and_sync_dialog() {
             .wizard
             .as_ref()
             .is_some_and(|w| w.edits_account(&profile.id))
+    );
+}
+
+#[test]
+fn manual_wizard_security_toggle_keeps_custom_port() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = window(1280);
+    h.app.setup(Some(dir.path().to_owned()));
+    h.settle();
+    h.click(Role::Button, zh::MANUAL_PROTOCOLS);
+    h.settle();
+
+    // Enter a custom SMTP port before choosing STARTTLS.
+    h.click(Role::TextInput, "发信 · SMTP · 端口");
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("2525");
+    h.settle();
+    h.click(Role::ComboBox, "发信 · SMTP · 加密方式");
+    h.settle();
+    h.click(Role::ListBoxOption, "强制 STARTTLS");
+    h.settle();
+    assert_eq!(
+        h.get(Role::TextInput, "发信 · SMTP · 端口").node.value(),
+        Some("2525")
     );
 }

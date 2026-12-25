@@ -55,11 +55,6 @@ pub fn move_address_to(label: &str) -> String {
         .to_string()
 }
 pub const MANUAL_PROTOCOLS: &str = "IMAP / POP3";
-pub fn starttls(port: u16) -> String {
-    crate::i18n::message("starttls-port")
-        .arg("port", port.to_string())
-        .to_string()
-}
 pub fn connect_provider(name: &str) -> String {
     crate::i18n::message("connect-provider")
         .arg("name", name)

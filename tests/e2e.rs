@@ -1021,7 +1021,6 @@ fn e2e_09_starttls_submission_and_abort_before_credentials_on_downgrade() {
     };
 
     let app = sandbox.launch();
-    // 加密方式下拉的选项名固定带 587，选中后会改写端口，所以驱动先选加密方式再填端口
     app.complete_manual_wizard_with(secure, "tls-secret", false, cluster.imap_port, starttls);
 
     // 经升级后的连接提交；凭据只出现在 STARTTLS 通道上
