@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-Posta targets Windows x64 with Rust and CPUI. `src/app/` owns the desktop application, `src/components/` the reusable UI, `src/mail/` message parsing and `src/platform.rs` Windows integration. Localized strings live in `src/zh.rs` and `locales/`. Bundled resources and prototype EMLs live in `assets/`, and local dependency patches declared via `[patch.crates-io]` live in `vendor/`. Keep unit tests beside the code and integration tests in `tests/`. Write local review reports to `docs/reviews/` (ignored by Git).
+Posta targets Windows x64 with Rust and CPUI. `src/app/` owns the desktop application, `src/components/` the reusable UI, `src/mail/` message parsing and `src/platform.rs` Windows integration. Localized strings live in `src/zh.rs` and `locales/`. Bundled resources and prototype EMLs live in `assets/`, and local dependency patches declared via `[patch.crates-io]` live in `vendor/`. Keep unit tests beside the code and integration tests in `tests/`. Process-level E2E tests live in `tests/e2e.rs` with helpers in `tests/support/`; see `docs/e2e.md`. Write local review reports to `docs/reviews/` (ignored by Git).
 
 ## Development Commands
 
@@ -22,7 +22,8 @@ Use Windows 10/11 x64, Rust 1.97.1 (stable MSVC, rustfmt and clippy), Visual Stu
 - `.\scripts\watch.ps1` (PowerShell 7+) or double-clicking `scripts\watch.bat` watches `src/`, `locales/`, `assets/`, `vendor/`, `Cargo.toml`, and `Cargo.lock` and automatically rebuilds and restarts Posta (supports `-Release`, `-DebounceMs`, and trailing app arguments such as `assets/mail/trip.eml`).
 - `cargo test --locked mail::tests` runs the parser subset (0.35 s warm).
 - `cargo test --locked` runs the quick regression suite (5.21 s build and 0.66 s tests after edits).
-- `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` check source quality.
+- `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` check source quality; add `--features e2e-test` to lint the E2E harness as well.
+- `.\scripts\e2e.ps1` runs the out-of-process Windows UI Automation E2E suite (`cargo test --locked --features e2e-test --test e2e -- --test-threads=1`). It needs an interactive desktop, uses a temporary data directory, session-only credentials and loopback TLS mail servers, and writes screenshots to `target/e2e/`. The `e2e-test` feature is never enabled in release builds. Use `-Filter <name>` for a single case and `-IncludeIgnored` for the slow cases that wait on real backoff. See `docs/e2e.md`.
 - `cargo test --locked --release -- --include-ignored --nocapture --test-threads=1` runs the full Release suite including the two 60-second scrolling runs and 30-sample mailbox timings, renders UI samples in target and exercises a session-only synthetic Windows credential that the test deletes.
 
 ## Coding Style and Naming
