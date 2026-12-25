@@ -1389,123 +1389,16 @@ impl Posta {
                         ui.spacer();
                     }
                     if let Some(live) = &mut self.live {
-                        let raw_sort = inbox.library.criteria.sort;
-                        let sort = match raw_sort {
-                            1 => 1,
-                            2 => 2,
-                            _ => 0,
+                        let (icon, tip, next) = match inbox.library.criteria.sort {
+                            1 => (I::Star, crate::i18n::label!("sort-starred-tip"), 2),
+                            2 => (I::ArrowUp, crate::i18n::label!("sort-priority-tip"), 0),
+                            _ => (I::Clock, crate::i18n::label!("sort-newest-tip"), 1),
                         };
-                        let options = [
-                            (
-                                0,
-                                I::Clock,
-                                crate::i18n::label!("newest-first"),
-                                crate::i18n::label!("sort-newest-desc"),
-                            ),
-                            (
-                                1,
-                                I::Star,
-                                crate::i18n::label!("starred-first"),
-                                crate::i18n::label!("sort-starred-desc"),
-                            ),
-                            (
-                                2,
-                                I::ArrowUp,
-                                crate::i18n::label!("highest-priority-first"),
-                                crate::i18n::label!("sort-priority-desc"),
-                            ),
-                        ];
-                        let current_name = options[sort as usize].2;
-                        let sort_label =
-                            format!("{} · {current_name}", crate::i18n::label!("sort-by"));
-                        let was_open = self.sort_menu.was_open;
-                        let closing = std::mem::take(&mut self.sort_menu.closing);
-                        let state_key = if was_open && !closing {
-                            "menu-expanded"
-                        } else {
-                            "menu-closed"
-                        };
-                        let description =
-                            crate::i18n::message(state_key).arg("current", current_name);
-                        let theme = ui.theme();
-                        let palette = Palette::for_theme(theme);
-                        let trigger_theme = Theme {
-                            spacing: 0.0,
-                            foreground: if sort != 0 {
-                                palette.accent
-                            } else {
-                                theme.foreground
-                            },
-                            ..theme
-                        };
-                        let trigger = ui.with_theme(trigger_theme, |ui| {
-                            ui.button("")
-                                .ghost()
-                                .icon(I::Sort)
-                                .w(theme.control_height)
-                                .aria_label(&sort_label)
-                                .aria_description(description)
-                                .response()
-                        });
-                        crate::components::text_tooltip(ui, &trigger, &sort_label);
-                        if closing {
-                            ui.focus(&trigger);
-                        } else if was_open
-                            && ui.input().preedit.is_empty()
-                            && ui.key_pressed(Key::Tab)
+                        if action(ui, icon, tip)
+                            && let Err(error) = inbox.change_sort(live, next)
                         {
-                            ui.focus(&trigger);
-                            ui.request_repaint();
-                        } else {
-                            let opened = ui
-                                .dropdown_menu(&trigger)
-                                .align(cpui::Align::End)
-                                .children(|ui| {
-                                    ui.menu_label(crate::i18n::label!("sort-by"));
-                                    let mut chosen = None;
-                                    let mut focus = None;
-                                    let first = ui.take_key(Key::Home);
-                                    let last = ui.take_key(Key::End);
-                                    for (index, &(mode, icon, label, desc)) in
-                                        options.iter().enumerate()
-                                    {
-                                        let current = mode == sort;
-                                        let item = ui
-                                            .menu_item(label)
-                                            .icon(icon)
-                                            .description(desc)
-                                            .checked(current)
-                                            .response();
-                                        if item.clicked() {
-                                            chosen = Some(mode);
-                                        }
-                                        if (!was_open && current)
-                                            || (first && index == 0)
-                                            || (last && index + 1 == options.len())
-                                        {
-                                            focus = Some(item);
-                                        }
-                                    }
-                                    (chosen, focus)
-                                });
-                            if let Some((Some(mode), _)) = opened {
-                                if mode != raw_sort
-                                    && let Err(error) = inbox.change_sort(live, mode)
-                                {
-                                    self.message = Some(crate::i18n::Notice::Error(error));
-                                }
-                                self.sort_menu.closing = true;
-                                ui.focus(&trigger);
-                                ui.request_repaint();
-                            } else if let Some((None, focus)) = opened {
-                                self.sort_menu.open = true;
-                                if let Some(item) = focus {
-                                    ui.focus(&item);
-                                }
-                            }
+                            self.message = Some(crate::i18n::Notice::Error(error));
                         }
-                    }
-                    if let Some(live) = &mut self.live {
                         let (target, listed) = folder_target(inbox, &live.accounts);
                         let trigger = ui
                             .button(crate::i18n::label!("folder-actions"))
