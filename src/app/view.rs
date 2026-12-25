@@ -935,16 +935,20 @@ impl Posta {
                 .w_fill()
                 .items_center()
                 .pl(if narrow {
-                    8.0
+                    MailLayout::NARROW_LEFT_PADDING
                 } else {
                     MailLayout::LEFT_PADDING
                 })
                 .pr(if narrow {
-                    6.0
+                    MailLayout::NARROW_RIGHT_PADDING
                 } else {
                     MailLayout::RIGHT_PADDING
                 })
-                .gap(if narrow { 2.0 } else { MailLayout::GAP })
+                .gap(if narrow {
+                    MailLayout::NARROW_GAP
+                } else {
+                    MailLayout::GAP
+                })
                 .drag_window()
                 .children(|ui| {
                     if !bar.sidebar {
@@ -981,6 +985,22 @@ impl Posta {
                         }
                     }
                     let inbox = self.inbox.as_mut().unwrap();
+                    let theme = ui.theme();
+                    let palette = Palette::for_theme(theme);
+                    let contrast = theme.muted_foreground == theme.foreground;
+                    let show_advanced = !empty && self.live.is_some();
+                    let search_bg = if contrast {
+                        theme.surface
+                    } else if empty {
+                        theme.muted.alpha(0.55)
+                    } else {
+                        theme.muted
+                    };
+                    let search_border = if contrast {
+                        theme.border
+                    } else {
+                        palette.accent.alpha(0.0)
+                    };
                     ui.row()
                         .w_fill()
                         .items_center()
@@ -988,24 +1008,55 @@ impl Posta {
                             row.pr(MailLayout::DRAG_WIDTH)
                         })
                         .children(|ui| {
-                            ui.row()
+                            let ((input, advanced_hovered, advanced_left), search_box) = ui
+                                .row()
                                 .w_fill()
                                 .max_w(bar.search_width)
+                                .h(theme.control_height)
+                                .pl(if narrow { 7 } else { 10 })
+                                .pr(if show_advanced {
+                                    if narrow { 3 } else { 5 }
+                                } else if narrow {
+                                    7
+                                } else {
+                                    10
+                                })
+                                .gap(if narrow { 4 } else { 6 })
                                 .items_center()
-                                .gap(MailLayout::GAP)
-                                .children(|ui| {
+                                .rounded(10)
+                                .bg(search_bg)
+                                .border(1, search_border)
+                                .when(!empty, |row| {
+                                    row.hover(|s| {
+                                        if contrast {
+                                            s.border(1, theme.ring)
+                                        } else {
+                                            s.bg(theme.muted.mix(theme.foreground, 0.03))
+                                        }
+                                    })
+                                    .focus_within(|s| {
+                                        if contrast {
+                                            s.bg(theme.surface)
+                                                .border(1, theme.ring)
+                                                .ring(2, theme.ring)
+                                        } else {
+                                            s.bg(theme.surface)
+                                                .border(1, palette.accent)
+                                                .ring(2, palette.accent.alpha(0.14))
+                                        }
+                                    })
+                                })
+                                .children_with_response(|ui| {
                                     let input = ui
                                         .text_input(&mut inbox.query)
                                         .placeholder(crate::i18n::label!("search"))
                                         .aria_label(crate::i18n::label!("search"))
                                         .icon(I::Search)
                                         .clearable()
+                                        .unframed()
                                         .disabled(empty)
                                         .w_fill()
                                         .response();
-                                    if empty {
-                                        ui.tooltip(&input, crate::i18n::label!("add-to-search"));
-                                    }
                                     self.search_editing = input.focused();
                                     if self.focus_search {
                                         ui.focus(&input);
@@ -1039,19 +1090,74 @@ impl Posta {
                                         && width >= MailLayout::SIDEBAR_WIDTH
                                         && inbox.query.is_empty()
                                     {
-                                        ui.text("Ctrl K").text_sm().muted();
+                                        let color = if contrast {
+                                            theme.muted_foreground
+                                        } else {
+                                            theme.muted_foreground.alpha(0.75)
+                                        };
+                                        ui.text("Ctrl K").text_sm().truncate().text_color(color);
                                     }
-                                    if !empty
-                                        && self.live.is_some()
-                                        && action(
-                                            ui,
-                                            I::List,
-                                            crate::i18n::label!("advanced-search"),
-                                        )
-                                    {
-                                        inbox.library.advanced = true;
+                                    let mut advanced_hovered = false;
+                                    let mut advanced_left = None;
+                                    if show_advanced {
+                                        let sep = if contrast {
+                                            theme.border
+                                        } else {
+                                            theme.muted_foreground.alpha(0.18)
+                                        };
+                                        let sep_h = (theme.control_height * 0.44).round().max(12.0);
+                                        ui.column().w(1).h(sep_h).mx(1).bg(sep);
+                                        let button_size = (theme.control_height - 8.0)
+                                            .max(theme.font_size_sm + 6.0);
+                                        let compact = Theme {
+                                            control_height_sm: button_size,
+                                            radius: theme.radius_sm,
+                                            foreground: theme.muted_foreground,
+                                            muted: if contrast {
+                                                theme.secondary
+                                            } else {
+                                                theme.muted.mix(theme.foreground, 0.07)
+                                            },
+                                            ..theme
+                                        };
+                                        let label = crate::i18n::label!("advanced-search");
+                                        let advanced = ui.with_theme(compact, |ui| {
+                                            ui.button(label)
+                                                .ghost()
+                                                .small()
+                                                .icon(I::Filter)
+                                                .icon_only()
+                                                .tooltip(label)
+                                                .response()
+                                        });
+                                        if advanced.clicked() {
+                                            inbox.library.advanced = true;
+                                        }
+                                        advanced_hovered = advanced.hovered();
+                                        advanced_left = Some(advanced.rect().x);
                                     }
+                                    (input, advanced_hovered, advanced_left)
                                 });
+                            if empty {
+                                ui.tooltip_with(&search_box, crate::i18n::label!("add-to-search"))
+                                    .focus_trigger(&input);
+                            } else {
+                                let over_text_area = !advanced_hovered
+                                    && ui.pointer().is_some_and(|(x, _)| {
+                                        if inbox.query.is_empty() {
+                                            advanced_left.is_none_or(|edge| x < edge)
+                                        } else {
+                                            x < input.rect().right()
+                                        }
+                                    });
+                                if search_box.hovered() && over_text_area {
+                                    ui.set_cursor(cpui::CursorIcon::Text);
+                                }
+                                if search_box.clicked() {
+                                    ui.focus(&input);
+                                    self.search_editing = true;
+                                }
+                            }
                         });
                     if empty {
                         if !narrow {

@@ -5853,12 +5853,8 @@ fn ac29_title_bar_at_all_breakpoints_and_scales() {
                     assert!(search.w > 0. && search.right() < sync.x && sync.right() <= a.x);
                     assert!(a.w >= 28. && a.right() <= b.x && b.right() < max.x);
                     assert!(max.right() <= close.x && close.right() <= width as f32 + 1.);
-                    assert!(
-                        crate::components::MailLayout::new(width as f32, false).drag_start()
-                            + crate::components::MailLayout::RIGHT_CONTROLS
-                            + 30.
-                            <= width as f32
-                    );
+                    let bar = crate::components::MailLayout::new(width as f32, false);
+                    assert!(bar.drag_start() + bar.right_controls() + 30. <= width as f32);
                 }
                 h.click(Role::Button, theme);
                 h.settle();
@@ -8071,4 +8067,122 @@ fn manual_wizard_security_toggle_keeps_custom_port() {
         h.get(Role::TextInput, "发信 · SMTP · 端口").node.value(),
         Some("2525")
     );
+}
+
+#[test]
+fn search_bar_embeds_shortcut_hint_and_advanced_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("work@example.org");
+    profile.id = "work".into();
+    profile.label = "工作".into();
+    profile.paused = true;
+    profile.save(&db, None).unwrap();
+    db.0.execute_batch(
+        "
+        INSERT INTO folders VALUES('work','INBOX',1);
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES (1,'work','INBOX',1,1,130,'甲','a@example.org','测试邮件','正文预览',1,0,0);
+        ",
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let inbox = live.inbox().unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(inbox);
+    h.app.live = Some(live);
+    h.settle();
+
+    let input = h.get(Role::TextInput, zh::SEARCH).rect();
+    let hint = h.get(Role::Label, "Ctrl K").rect();
+    let advanced = h.get(Role::Button, "高级搜索").rect();
+    // Shortcut hint and compact 24px advanced-search button sit inline inside the 32px search bar.
+    assert!(input.right() <= hint.x && hint.right() < advanced.x);
+    assert!((advanced.w - 24.).abs() <= 0.5 && (advanced.h - 24.).abs() <= 0.5);
+    let bar_center = advanced.y + advanced.h / 2.;
+    assert!((input.y + input.h / 2. - bar_center).abs() <= 1.5);
+    assert!((hint.y + hint.h / 2. - bar_center).abs() <= 1.5);
+    capture(&h, "search-bar-light");
+
+    // Clicking the embedded Ctrl K hint focuses the search input and lights up the outer frame.
+    h.click_at((hint.x + hint.w / 2., hint.y + hint.h / 2.));
+    h.settle();
+    assert!(h.app.search_editing);
+    assert_eq!(h.focused().unwrap().name(), Some(zh::SEARCH));
+    capture(&h, "search-bar-light-focused");
+
+    // Typing hides Ctrl K while keeping the embedded advanced search button functional.
+    h.type_text("测试");
+    h.settle();
+    assert!(h.find(Role::Label, "Ctrl K").is_none());
+    capture(&h, "search-bar-light-query");
+    h.click(Role::Button, "高级搜索");
+    h.settle();
+    assert!(h.find(Role::Dialog, "高级搜索").is_some());
+
+    // Dark theme preview: clear search, move focus & pointer away for an unfocused dark baseline.
+    h.key(Key::Escape);
+    h.settle();
+    h.click(Role::Button, "退出搜索");
+    h.settle();
+    let row = h.all(Role::ListBoxOption).into_iter().next().unwrap();
+    h.click_at(row.center());
+    h.move_to((10., 10.));
+    h.ctx.set_system_dark(true);
+    h.settle();
+    assert!(!h.app.search_editing);
+    capture(&h, "search-bar-dark");
+    h.shortcut(Shortcut::command('k'));
+    h.settle();
+    assert!(h.app.search_editing);
+    capture(&h, "search-bar-dark-focused");
+
+    // Narrow viewports hide Ctrl K while keeping usable text width (even with clearable text)
+    // and keeping the embedded advanced-search button aligned before the drag strip.
+    h.type_text("测试邮件");
+    h.settle();
+    for width in [760, 480] {
+        h.resize(width, 600);
+        h.settle();
+        assert!(h.find(Role::Label, "Ctrl K").is_none());
+        let narrow_input = h.get(Role::TextInput, zh::SEARCH).rect();
+        let narrow_advanced = h.get(Role::Button, "高级搜索").rect();
+        let narrow_refresh = h.get(Role::Button, crate::i18n::label!("refresh")).rect();
+        assert!(
+            narrow_input.w >= 50. && narrow_input.right() < narrow_advanced.x,
+            "width={width}: input={narrow_input:?}, adv={narrow_advanced:?}"
+        );
+        assert!(
+            narrow_advanced.right() + 24. <= narrow_refresh.x,
+            "width={width}: adv={narrow_advanced:?}, refresh={narrow_refresh:?}"
+        );
+        assert!(
+            (narrow_input.y + narrow_input.h / 2. - (narrow_advanced.y + narrow_advanced.h / 2.))
+                .abs()
+                <= 1.5
+        );
+    }
+
+    // Empty no-account workspace hides Ctrl K and advanced search, blocks search focus,
+    // and still reveals the disabled tooltip when hovering the outer search capsule margin.
+    let empty_dir = tempfile::tempdir().unwrap();
+    let mut empty_h = window(1280);
+    empty_h.app.setup(Some(empty_dir.path().to_owned()));
+    empty_h.settle();
+    empty_h.click(Role::Button, "跳过");
+    empty_h.settle();
+    let disabled_input = empty_h.get(Role::TextInput, zh::SEARCH);
+    assert!(disabled_input.node.is_disabled());
+    assert_eq!(disabled_input.node.description(), Some("添加邮箱后可搜索"));
+    let disabled_rect = disabled_input.rect();
+    assert!(empty_h.find(Role::Label, "Ctrl K").is_none());
+    assert!(empty_h.find(Role::Button, "高级搜索").is_none());
+    empty_h.move_to((disabled_rect.x + 12., disabled_rect.y - 4.));
+    empty_h.advance(Duration::from_secs(1));
+    empty_h.settle();
+    empty_h.only(Role::Tooltip);
+    assert!(empty_h.find(Role::Label, "添加邮箱后可搜索").is_some());
+    empty_h.click_at(disabled_input.center());
+    empty_h.settle();
+    assert!(!empty_h.app.search_editing);
 }

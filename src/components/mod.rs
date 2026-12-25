@@ -347,6 +347,7 @@ impl Banner {
 
 pub(crate) struct MailLayout {
     pub sidebar: bool,
+    pub narrow: bool,
     pub search_width: f32,
 }
 
@@ -357,18 +358,36 @@ impl MailLayout {
     pub const LEFT_PADDING: f32 = 14.0;
     pub const RIGHT_PADDING: f32 = 8.0;
     pub const GAP: f32 = 8.0;
+    pub const NARROW_LEFT_PADDING: f32 = 8.0;
+    pub const NARROW_RIGHT_PADDING: f32 = 6.0;
+    pub const NARROW_GAP: f32 = 2.0;
     const BUTTON: f32 = 32.0;
-    pub const RIGHT_CONTROLS: f32 =
-        Self::RIGHT_PADDING + 6.0 * Self::BUTTON + 6.0 * Self::GAP + 1.0;
+    const RIGHT_CONTROLS: f32 = Self::RIGHT_PADDING + 6.0 * Self::BUTTON + 6.0 * Self::GAP + 1.0;
+    const NARROW_RIGHT_CONTROLS: f32 =
+        Self::NARROW_RIGHT_PADDING + 6.0 * Self::BUTTON + 6.0 * Self::NARROW_GAP + 1.0;
     const LEFT_CONTROLS: f32 = Self::LEFT_PADDING + 2.0 * (Self::BUTTON + Self::GAP);
+    const NARROW_LEFT_CONTROLS: f32 =
+        Self::NARROW_LEFT_PADDING + 2.0 * (Self::BUTTON + Self::NARROW_GAP);
     pub const DRAG_WIDTH: f32 = 32.0;
 
     pub fn new(width: f32, collapsed: bool) -> Self {
+        let narrow = width < Self::TWO_PANE_WIDTH;
+        let left = if narrow {
+            Self::NARROW_LEFT_CONTROLS
+        } else {
+            Self::LEFT_CONTROLS
+        };
+        let right = if narrow {
+            Self::NARROW_RIGHT_CONTROLS
+        } else {
+            Self::RIGHT_CONTROLS
+        };
         Self {
             sidebar: width >= Self::SIDEBAR_WIDTH && !collapsed,
+            narrow,
             search_width: (width * 0.38)
                 .clamp(360.0, 620.0)
-                .min(width - Self::RIGHT_CONTROLS - Self::LEFT_CONTROLS - Self::DRAG_WIDTH),
+                .min(width - right - left - Self::DRAG_WIDTH),
         }
     }
 
@@ -380,9 +399,19 @@ impl MailLayout {
         }
     }
 
+    pub fn right_controls(&self) -> f32 {
+        if self.narrow {
+            Self::NARROW_RIGHT_CONTROLS
+        } else {
+            Self::RIGHT_CONTROLS
+        }
+    }
+
     pub fn drag_start(&self) -> f32 {
         if self.sidebar {
             0.0
+        } else if self.narrow {
+            Self::NARROW_LEFT_CONTROLS + self.search_width
         } else {
             Self::LEFT_CONTROLS + self.search_width
         }

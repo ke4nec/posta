@@ -382,7 +382,7 @@ fn visible_bounds(
     // leading edge. Use exactly the same control widths as the rendered bar.
     let bar = MailLayout::new(window.w, collapsed);
     let drag_left = window.x + bar.drag_start();
-    let drag_right = window.right() - MailLayout::RIGHT_CONTROLS;
+    let drag_right = window.right() - bar.right_controls();
     // A title bar straddling two work areas can have its drag strip split in half.
     let required = 64.0_f32.min((drag_right - drag_left) * 0.5);
 
