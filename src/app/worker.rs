@@ -418,7 +418,11 @@ impl Worker {
             && self.replaying.is_none()
             && stamp >= self.next_sync
         {
-            self.status = crate::i18n::Notice::Syncing;
+            // Keep the previous failure visible across retries so summary/sidebar
+            // error notices do not flicker away until a sync succeeds or replaces it.
+            if !matches!(self.status, crate::i18n::Notice::Error(_)) {
+                self.status = crate::i18n::Notice::Syncing;
+            }
             // receive() drains existing actions first. Later changes request a fresh replay.
             self.replay_pending = false;
             let (tx, rx) = mpsc::channel();
@@ -1512,5 +1516,99 @@ mod tests {
                 .iter()
                 .any(|task| task.account == account.id && task.state == "failed")
         );
+    }
+
+    #[test]
+    fn retry_preserves_error_status_until_sync_recovers() {
+        use crate::i18n::Notice;
+        use std::net::TcpListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (hold_tx, hold_rx) = mpsc::channel::<()>();
+        let peer = thread::spawn(move || {
+            let mut sockets = Vec::new();
+            let _ = listener.set_nonblocking(true);
+            while hold_rx.try_recv().is_err() {
+                if let Ok((stream, _)) = listener.accept() {
+                    sockets.push(stream);
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            drop(sockets);
+        });
+
+        let mut account = Account::preset("retry@example.org");
+        account.incoming.host = "127.0.0.1".into();
+        account.incoming.port = port;
+        account.incoming.proxy.clear();
+        account.interval = 5;
+        account.save(&db, None).unwrap();
+
+        let mut live = Live::open(dir.path().to_owned()).unwrap();
+        {
+            let worker = live.workers.get_mut(&account.id).unwrap();
+            worker.passwords = Some("test".into());
+            worker.sync_failure(&account, Error::Network, 100);
+        }
+        assert_eq!(
+            live.workers[&account.id].display_status(),
+            Notice::Error(Error::Network)
+        );
+        assert!(live.sync_summary(true).unwrap().warn);
+        assert_eq!(live.tray_status().failed, 1);
+
+        // Once the backoff elapses, starting the retry must keep the previous error visible.
+        let retry_at = live.workers[&account.id].next_sync;
+        live.workers
+            .get_mut(&account.id)
+            .unwrap()
+            .poll_at(dir.path(), &account, &live.store, false, retry_at)
+            .unwrap();
+        assert!(live.workers[&account.id].sync.is_some());
+        assert_eq!(
+            live.workers[&account.id].display_status(),
+            Notice::Error(Error::Network)
+        );
+        let summary = live.sync_summary(true).unwrap();
+        assert!(summary.warn);
+        assert_eq!(summary.text, "1 个账户异常");
+        assert_eq!(live.tray_status().failed, 1);
+
+        // Pausing then resuming clears the paused state to Syncing instead of getting stuck.
+        live.workers.get_mut(&account.id).unwrap().stop();
+        account.paused = true;
+        live.workers
+            .get_mut(&account.id)
+            .unwrap()
+            .poll_at(dir.path(), &account, &live.store, false, retry_at + 1)
+            .unwrap();
+        assert_eq!(live.workers[&account.id].display_status(), Notice::Paused);
+
+        account.paused = false;
+        let worker = live.workers.get_mut(&account.id).unwrap();
+        worker.refresh();
+        worker
+            .poll_at(dir.path(), &account, &live.store, false, retry_at + 2)
+            .unwrap();
+        assert_eq!(live.workers[&account.id].display_status(), Notice::Syncing);
+        live.workers.get_mut(&account.id).unwrap().stop();
+
+        // A completed sync restores the synced status and clears the failure counter.
+        let (tx, rx) = mpsc::channel();
+        live.workers.get_mut(&account.id).unwrap().sync = Some(rx);
+        tx.send(Event::Complete).unwrap();
+        live.workers
+            .get_mut(&account.id)
+            .unwrap()
+            .poll_at(dir.path(), &account, &live.store, false, retry_at + 3)
+            .unwrap();
+        assert_eq!(live.workers[&account.id].display_status(), Notice::Synced);
+        assert_eq!(live.tray_status().failed, 0);
+
+        let _ = hold_tx.send(());
+        peer.join().unwrap();
     }
 }
