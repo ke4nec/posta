@@ -290,6 +290,90 @@ fn contact_menu(ui: &mut Ui<'_>, address: &str) -> Option<MailAction> {
     action
 }
 
+fn sender_line(
+    ui: &mut Ui<'_>,
+    mail: &Letter,
+    width: f32,
+    with_contact: bool,
+) -> Option<MailAction> {
+    const TIME_GAP: f32 = 8.;
+    const GAP: f32 = 7.;
+    let theme = ui.theme();
+    let time = mail
+        .date
+        .split_whitespace()
+        .nth(4)
+        .map(|t| t.get(..5).unwrap_or(t));
+    let time_width = time.map_or(0., |t| {
+        ui.font_system()
+            .measure(cpui::Font::ui(theme.text_size(11.5)), t)
+            .ceil()
+            + TIME_GAP
+    });
+    let available = width - time_width;
+    let has_name = !mail.name.is_empty() && mail.name != mail.address;
+    let mut action = None;
+    ui.row()
+        .w_fill()
+        .items_start()
+        .gap(TIME_GAP)
+        .children(|ui| {
+            ui.flow()
+                .w_fill()
+                .gap_x(GAP)
+                .gap_y(2)
+                .items_center()
+                .children(|ui| {
+                    // Give unbroken names and addresses an explicit width so CPUI can wrap them.
+                    let title_font =
+                        cpui::Font::ui(theme.text_size(14)).weight(cpui::FontWeight::SEMIBOLD);
+                    if has_name {
+                        let name_width = ui.font_system().measure(title_font, &mail.name).ceil();
+                        ui.text(&mail.name)
+                            .w(name_width.min(available))
+                            .font_semibold()
+                            .text_size(14)
+                            .tooltip(&mail.name);
+                    }
+                    if mail.address.is_empty() {
+                        return;
+                    }
+                    let menu_width = if with_contact {
+                        theme.control_height_sm + GAP
+                    } else {
+                        0.
+                    };
+                    let max_width = available - menu_width;
+                    ui.row().gap(GAP).items_center().children(|ui| {
+                        if has_name {
+                            let address = format!("<{}>", mail.address);
+                            let font = cpui::Font::ui(theme.text_size(12));
+                            let width = ui.font_system().measure(font, &address).ceil();
+                            ui.text(address)
+                                .w(width.min(max_width))
+                                .text_size(12)
+                                .muted()
+                                .selectable();
+                        } else {
+                            let width = ui.font_system().measure(title_font, &mail.address).ceil();
+                            ui.text(&mail.address)
+                                .w(width.min(max_width))
+                                .font_semibold()
+                                .text_size(14)
+                                .selectable();
+                        }
+                        if with_contact {
+                            action = contact_menu(ui, &mail.address);
+                        }
+                    });
+                });
+            if let Some(time) = time {
+                ui.text(time).muted().text_size(11.5).tooltip(&mail.date);
+            }
+        });
+    action
+}
+
 fn header_fields(ui: &mut Ui<'_>, mail: &Letter, width: f32) {
     const LABEL: f32 = 51.;
     const GAP: f32 = 10.;
@@ -323,6 +407,57 @@ fn header_fields(ui: &mut Ui<'_>, mail: &Letter, width: f32) {
 }
 
 impl Reader {
+    fn recipient_line(
+        &mut self,
+        ui: &mut Ui<'_>,
+        mail: &Letter,
+        width: f32,
+        origin: Option<(Option<usize>, usize, &str)>,
+    ) {
+        let theme = ui.theme();
+        ui.flow()
+            .w_fill()
+            .gap_x(14)
+            .gap_y(2)
+            .items_center()
+            .children(|ui| {
+                let summary = super::keyboard_target(
+                    ui,
+                    cpui::Style::row().rounded(theme.radius),
+                    std::mem::take(&mut self.focus_summary).then_some(FocusSource::Keyboard),
+                    |ui| {
+                        ui.button(recipient_summary(mail))
+                            .small()
+                            .ghost()
+                            .icon_end(if self.details {
+                                IconName::ChevronUp
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .aria_label(crate::i18n::label!("details"))
+                            .response()
+                    },
+                );
+                if summary.clicked() {
+                    self.details = !self.details;
+                }
+                if let Some((_, index, label)) = origin {
+                    let caption = crate::i18n::label!("folder-account");
+                    let caption_width = ui
+                        .font_system()
+                        .measure(cpui::Font::ui(theme.text_size(11.0)), caption)
+                        .ceil();
+                    ui.row().items_center().gap(5).children(|ui| {
+                        ui.text(caption).text_size(11.0).muted();
+                        account(ui, index, label, width - caption_width - 5., 11.0, None);
+                    });
+                }
+            });
+        if self.details {
+            header_fields(ui, mail, width);
+        }
+    }
+
     pub fn new(settings: &crate::settings::Settings) -> Self {
         Self {
             zoom: settings.zoom,
@@ -870,59 +1005,12 @@ impl Reader {
                         .children(|ui| {
                             art.portrait(ui, origin.and_then(|o| o.0), &mail.name, 34);
                             ui.column().w_fill().gap(2).children(|ui| {
-                                ui.row().w_fill().items_start().gap(8).children(|ui| {
-                                    ui.flow()
-                                        .w_fill()
-                                        .gap_x(7)
-                                        .gap_y(2)
-                                        .items_center()
-                                        .children(|ui| {
-                                            ui.text(&mail.name)
-                                                .font_semibold()
-                                                .text_size(14)
-                                                .tooltip(&mail.name);
-                                            if let Some((_, index, label)) = origin {
-                                                account(ui, index, label, sender_width, 11.0, None);
-                                            }
-                                            if actions.is_some()
-                                                && let Some(action) =
-                                                    contact_menu(ui, &mail.address)
-                                            {
-                                                command = Some(Command::Mail(action));
-                                            }
-                                            ui.text(&mail.address).text_sm().muted().selectable();
-                                        });
-                                    if let Some(time) = mail.date.split_whitespace().nth(4) {
-                                        ui.text(time.get(..5).unwrap_or(time))
-                                            .muted()
-                                            .text_size(11.5)
-                                            .tooltip(&mail.date);
-                                    }
-                                });
-                                let summary = super::keyboard_target(
-                                    ui,
-                                    cpui::Style::row().rounded(theme.radius),
-                                    std::mem::take(&mut self.focus_summary)
-                                        .then_some(FocusSource::Keyboard),
-                                    |ui| {
-                                        ui.button(recipient_summary(mail))
-                                            .small()
-                                            .ghost()
-                                            .icon_end(if self.details {
-                                                IconName::ChevronUp
-                                            } else {
-                                                IconName::ChevronDown
-                                            })
-                                            .aria_label(crate::i18n::label!("details"))
-                                            .response()
-                                    },
-                                );
-                                if summary.clicked() {
-                                    self.details = !self.details;
+                                if let Some(action) =
+                                    sender_line(ui, mail, sender_width, actions.is_some())
+                                {
+                                    command = Some(Command::Mail(action));
                                 }
-                                if self.details {
-                                    header_fields(ui, mail, sender_width);
-                                }
+                                self.recipient_line(ui, mail, sender_width, origin);
                             });
                         });
                     rule(ui);

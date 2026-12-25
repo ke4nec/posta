@@ -135,7 +135,6 @@ body.focus #studio,body.focus #notes { display:none }
 .headerExamples { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; margin:18px 0 22px }
 .headerExamples figure { margin:0; min-width:0; container:window / inline-size }
 .headerExamples figcaption { color:var(--accent); font-size:13px; font-weight:600; padding:6px 10px; background:var(--field); border-radius:6px }
-.headerExamples .from .sub { overflow-wrap:anywhere }
 .headerExampleBody { font-size:16px; line-height:1.85 }
 .headerExamples .recipientSummary { display:inline-flex; align-items:center; gap:7px }
 .headerExamples .expanded .recipientSummary { color:var(--accent) }
@@ -349,9 +348,16 @@ button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-o
 .headline .ic { width:28px }
 .from { align-items:flex-start; padding:10px 0 9px; gap:9px; border-bottom:1px solid var(--hairline); margin-bottom:12px }
 .from .avatar { width:34px; height:34px; font-size:14px; margin-top:1px }
-.from .flex { flex-wrap:wrap; gap:2px 7px }
-.from .btn { padding:0; font-size:14px; font-weight:600; min-height:20px }
-.from .account { font-size:11px; max-width:100% }
+.senderLine,.recipientLine { flex-wrap:wrap; gap:2px 7px; min-width:0 }
+.senderLine strong { font-size:14px; font-weight:600 }
+.senderIdentity { max-width:100%; gap:7px }
+.senderAddress { min-width:0; overflow-wrap:anywhere; user-select:text }
+span.senderAddress { color:var(--muted); font-size:12px }
+.senderContact { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; min-height:24px }
+.recipientLine { gap:2px 14px; margin-top:2px }
+.mailAccount { gap:5px; max-width:100%; min-width:0; font-size:11px; color:var(--muted) }
+.mailAccount>span:first-child { flex:none }
+.mailAccount .account { font-size:inherit }
 .recipientSummary { color:var(--muted); font-size:11.5px; padding:1px 5px; margin:1px 0 0 -5px; min-height:21px; border-radius:5px; flex-wrap:wrap; justify-content:flex-start }
 .recipientSummary[aria-expanded=true] { color:var(--accent) }
 .recipientSummary[aria-expanded=true] svg { transform:rotate(180deg) }
@@ -407,7 +413,7 @@ blockquote { margin:10px 0 10px 4px; padding-left:14px; border-left:2px solid va
 #app .address>.pill { max-width:100%; white-space:normal; overflow-wrap:anywhere }
 #app .work.single { overflow:auto }
 #app .findbar { margin-top:7px }
-#app .from .sub,.line2 { overflow-wrap:anywhere }
+.line2 { overflow-wrap:anywhere }
 @container window (max-width:759.98px) {
   #app .menu:not(.domainMenu):not([style*="bottom"]) { left:50%!important; right:auto!important; transform:translateX(-50%); max-height:62% }
   #app .toolbar { order:0 }
@@ -671,10 +677,10 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
     </section>
     <section class="wide headerGuide" aria-labelledby="headerGuideTitle">
       <h3 id="headerGuideTitle">阅读区信头 · 原地展开</h3>
-      <p>默认显示发件人姓名、完整地址、收件账户、收件人摘要和发送时间。点击“发给我”一行，详情在摘要下方展开，分隔线与正文一起下移。点击正文保持展开，再点摘要或按 <kbd>Esc</kbd> 收起。</p>
+      <p>第一行依次显示发件人姓名、尖括号内的完整地址和联系人菜单，右侧显示发送时间。下一行显示收件人摘要和带色标的“所属账户”。点击收件人摘要原地展开详情，分隔线与正文一起下移。点击正文保持展开，再点摘要或按 <kbd>Esc</kbd> 收起。</p>
       <div class="headerExamples">
         <figure>
-          <figcaption>收起 · 核对发件人和收件账户</figcaption>
+          <figcaption>收起 · 核对发件人和所属账户</figcaption>
           <div></div>
         </figure>
         <figure class="expanded">
@@ -683,9 +689,9 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
         </figure>
       </div>
       <dl class="rules">
-        <dt>显示规则</dt><dd>保留首行发件人信息。详情依次显示收件人、抄送、回复至和带时区的发送时间。没有抄送时省略该行，回复地址与发件地址相同时省略“回复至”。</dd>
+        <dt>显示规则</dt><dd>缺少发件人姓名时直接显示地址。收件人摘要和所属账户可各占一行，本地邮件省略所属账户。详情依次显示收件人、抄送、回复至和带时区的发送时间。没有抄送时省略该行，回复地址与发件地址相同时省略“回复至”。</dd>
         <dt>回复提醒</dt><dd>回复地址不同，用警告色标出实际地址。回复域名与发件域名不一致时，即使信头收起，也在邮件顶部显示目标地址和“查看信头”入口。</dd>
-        <dt>排版</dt><dd>头像 34 px，发件人 14 px 半粗体，地址 11 px，摘要 11.5 px。详情与摘要间隔 4 px，详情字号 12 px、行高 19 px，标签与内容间距 10 px，行距 1 px。</dd>
+        <dt>排版</dt><dd>头像 34 px，发件人 14 px 半粗体，地址 12 px，所属账户 11 px。详情与摘要间隔 4 px，详情字号 12 px、行高 19 px，标签与内容间距 10 px，行距 1 px。</dd>
         <dt>高度</dt><dd>示例中的三个字段各占一行，展开后增加约 60 px。长地址在内容列内换行，信头随内容增高，正文始终从分隔线下方 12 px 开始。</dd>
       </dl>
     </section>
@@ -1265,21 +1271,36 @@ function letterBody(i,view) {
 }
 const sentTimes={4:'17:36',5:'16:20',6:'14:00',7:'09:30',8:'11:42',9:'18:20',10:'15:38',11:'10:10',12:'16:16',13:'09:16',14:'17:03',15:'14:51'};
 
-function mailHeader(i,local=false) {
+function mailHeader(i,{local=false,contact=!local}={}) {
   const [name,acct,time,,,address]=messages[i];
   const to=i===13?messages[1][5]:emails[acct];
   const cc=i===0?'hao@ride.example':i===5?'team@hike.example':'';
   const replyTo=i===12?'reply@other.example':address;
   const day=time.includes(':')?'12-16':time==='昨天'?'12-15':time;
   const sentAt=`2026-${day} ${sentTimes[i]||time} +08:00`;
-  const summaryTime=time.includes(':')?'12月16日 '+time:time;
+  const hasName=name&&name!==address;
+  const summary=to.length>18||cc
+    ?'<span>收件人 1 人</span>'+(cc?'<span>·</span><span>抄送 1 人</span>':'')
+    :`<span>收件人</span><span>${escape(to)}</span>`;
   return `<div class="from flex">
     ${avatar(i)}
     <div class="grow">
-      <div class="flex">${local?'<strong>'+escape(name)+'</strong>':button(name,'contact')}<span class="sub">${address}</span></div>
-      <button class="recipientSummary" data-act="!headers" aria-expanded="false" aria-controls="mailHeaders" title="完整信头">
-        ${local?escape(to):(i===13?'发给陈晨':'发给我')+' '+account(acct)}${cc?'<span>· 抄送 1 人</span>':''}${icon('down',14)}
-      </button>
+      <div class="flex">
+        <div class="senderLine flex grow">
+          ${hasName?`<strong>${escape(name)}</strong>`:''}
+          <span class="senderIdentity flex">
+            ${hasName?`<span class="senderAddress">&lt;${escape(address)}&gt;</span>`:`<strong class="senderAddress">${escape(address)}</strong>`}
+            ${contact?ic('down','contact','联系人菜单','senderContact',14):''}
+          </span>
+        </div>
+        <time title="${sentAt}">${sentTimes[i]||time}</time>
+      </div>
+      <div class="recipientLine flex">
+        <button class="recipientSummary" data-act="!headers" aria-expanded="false" aria-controls="mailHeaders" title="完整信头">
+          ${summary}${icon('down',14)}
+        </button>
+        ${local?'':`<span class="mailAccount flex"><span>所属账户</span>${account(acct)}</span>`}
+      </div>
       <dl class="headerFields" id="mailHeaders" aria-label="邮件详细信息" hidden>
         <dt>收件人</dt><dd>${to}</dd>
         ${cc?`<dt>抄送</dt><dd>${cc}</dd>`:''}
@@ -1287,7 +1308,6 @@ function mailHeader(i,local=false) {
         <dt>发送时间</dt><dd>${sentAt}</dd>
       </dl>
     </div>
-    <time title="${sentAt}">${summaryTime}</time>
   </div>`;
 }
 
@@ -1322,7 +1342,7 @@ function reader(view) {
   return `<div class="reader stack ${local?'localReader':''}" tabindex="0">${toolbar(view)}
     <div class="readScroll scroll">${banners[local?'eml':view]||''}${reminder}${warning}
       <div class="headline flex"><h1 class="grow">${subject}</h1>${fixed?'':starButton(i,21)}${fixed||spam||view==='trash'||view==='paused'?'':ic('bell',i===2?'later':'remind','稍后提醒','',20)}</div>
-      ${mailHeader(i,local)}${find}<article class="letter">${letterBody(i,view)}</article>
+      ${mailHeader(i,{local:local||view==='eml',contact:!fixed})}${find}<article class="letter">${letterBody(i,view)}</article>
       ${view==='quote'||view==='thread'?'<details open><summary>12月15日 · 沐言 写道</summary><blockquote>周末去湖边如何？<details open><summary>林夏的上一封邮件</summary><blockquote>好呀，我来准备路线。</blockquote></details></blockquote></details>':''}
       ${file&&!['broken','large','missing'].includes(view)?`<section class="attach">${fileCard(file,'1.2 MB · '+(i===12?'仅限另存为':'已缓存'),local?'saveFile':i===12?'risk':'download')}</section>`:''}
     </div></div>`;
@@ -1357,7 +1377,7 @@ function editorLayer(id) {
   const actions=[['回复','reply','reply','Ctrl R'],['全部回复','replyAll','all'],['转发','forward','forward'],'',['标记为未读','!mark','mail'],['星标','!star:'+selected,'star'],['稍后提醒','remind','bell'],'',['标签与优先级','organize','tag'],['移动与批量操作','batch','box'],'',['往来邮件','history','mail'],['往来附件','files','clip'],'',['归档','!archive','archive'],['移至回收站','undoDelete','trash','Del']];
   switch(id) {
     case 'drawer': return `<div class="shade drawer">${sidebar(true)}</div>`;
-    case 'contact': return menu([addr,['写邮件','compose','edit'],['往来邮件','history','mail'],['往来附件','files','clip'],['复制地址','!copy','copy']],'top:34%;right:20%');
+    case 'contact': return menu([addr,['写邮件','compose','edit'],['往来邮件','history','mail'],['往来附件','files','clip'],['复制地址','!copy','copy']]);
     case 'more': return menu([['查找正文','find','search','Ctrl F'],['纯文本查看','plain','file'],['查看邮件源码','source','menu'],['另存为 EML','saveMail','download'],['打开本地邮件','chooseFile','folder'],'',['标记为垃圾邮件','spam','alert'],['永久删除','delete','trash','⇧ Del']]);
     case 'context': return menu(actions,'left:26%;top:24%');
     case 'filter': return menu([['未读','unread','mail'],['有附件','attached','clip'],['星标','starred','star'],['按优先级、标签等筛选','advanced','filter']],'top:115px;left:25%');
@@ -1981,8 +2001,9 @@ const english={
   "回复": "Reply",
   "全部回复": "Reply all",
   "转发": "Forward",
-  "发给我": "To me",
-  "· 抄送 1 人": "· 1 Cc",
+  "收件人 1 人": "To: 1",
+  "抄送 1 人": "Cc: 1",
+  "联系人菜单": "Contact menu",
   "收件人": "To",
   "抄送": "Cc",
   "发送时间": "Sent",
@@ -2302,7 +2323,6 @@ const english={
   "账户文件夹菜单": "Account folder menu",
   "文件夹操作": "Folder actions",
   "我": "Me",
-  "发给陈晨": "To 陈晨",
   "清空垃圾邮件": "Empty Junk",
   "垃圾邮件 · 已强制拦截远程内容": "Junk · Remote content blocked",
   "非垃圾邮件": "Not junk",
@@ -3047,7 +3067,7 @@ function render(keepScroll=false) {
   positionMenu();
 }
 function positionMenu() {
-  if(!['accountMenu','folderMenu','listActions'].includes(current)) return;
+  if(!['accountMenu','folderMenu','listActions','contact'].includes(current)) return;
   const menuEl=app.querySelector(':scope > .menu');
   if(!menuEl) return;
   const appRect=app.getBoundingClientRect();
@@ -3055,6 +3075,7 @@ function positionMenu() {
   const gap=6, pad=8;
   const folderId=Object.hasOwn(folderViews,menuFolder)?menuFolder:Object.hasOwn(folderViews,lastView)?lastView:'custom';
   const selector=menuAnchor?.selector||(
+    current==='contact'?'.senderContact':
     current==='accountMenu'?`[data-act="!accountMenu:${accountIndex}"]`:
     current==='folderMenu'?`[data-folder-menu="${folderId}"]`:
     '[data-act="listActions"]'

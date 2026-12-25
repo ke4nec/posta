@@ -737,7 +737,7 @@ fn windows_visual_preferences_preserve_the_current_message_and_draft() {
 
 #[test]
 fn sender_address_wraps_instead_of_losing_the_domain_beside_a_long_name() {
-    let mut h = window(1280);
+    let mut h = window(1080);
     h.settle();
     h.click_at((355., 266.));
     h.settle();
@@ -751,12 +751,29 @@ fn sender_address_wraps_instead_of_losing_the_domain_beside_a_long_name() {
     );
     inbox.samples[sample] = mail::parse(raw.as_bytes()).unwrap();
     h.settle();
-    let sender = h.get(Role::Label, address).rect();
+    let sender = h.get(Role::Label, &format!("<{address}>")).rect();
     let summary = h.get(Role::Button, zh::DETAILS).rect();
     let body = h.get(Role::Label, "核对地址。").rect();
     assert!((sender.x - summary.x).abs() < 1.);
-    assert!(sender.y + sender.h <= summary.y);
-    assert!(sender.x + sender.w <= body.x + body.w + 1.);
+    assert!(sender.bottom() <= summary.y);
+    assert!(sender.right() <= body.right() + 1.);
+}
+
+#[test]
+fn long_sender_without_a_display_name_wraps_beside_the_time() {
+    let mut h = window(480);
+    let address = "service.north.china.regional.customer.relationship.and.support@notifications.service.example";
+    let raw = format!(
+        "From: {address}\r\nDate: Wed, 16 Dec 2026 10:42:00 +0800\r\nSubject: Delivery\r\n\r\nMessage"
+    );
+    h.app.local = Some(LocalMail::file(mail::parse(raw.as_bytes()).unwrap()));
+    h.app.reading = true;
+    h.settle();
+    let sender = h.get(Role::Label, address).rect();
+    let time = h.get(Role::Label, "10:42").rect();
+    assert!(sender.right() <= time.x && time.right() <= 480. - 18.);
+    assert!(sender.h > time.h * 1.5);
+    assert!(sender.bottom() <= h.get(Role::Button, zh::DETAILS).rect().y);
 }
 
 #[test]
@@ -773,6 +790,7 @@ fn header_details_close_before_leaving_the_message() {
     h.app.local = Some(LocalMail::file(mail::parse(raw.as_bytes()).unwrap()));
     h.app.reading = true;
     h.settle();
+    assert!(h.find(Role::Label, "所属账户").is_none());
     h.click(Role::Button, zh::DETAILS);
     h.settle();
     let cc = h.get(Role::Label, zh::CC).rect();
@@ -2680,6 +2698,10 @@ fn empty_profile_opens_wizard_and_local_cache_reopens_offline() {
     }
     h.settle();
     assert!(h.app.live.as_ref().unwrap().body.is_some());
+    let contact = h.get(Role::Button, "联系人菜单").rect();
+    let sender = h.get(Role::Label, "<linxia@ride.example>").rect();
+    assert!(contact.x >= sender.right() && contact.y < sender.bottom());
+    assert!(contact.bottom() <= h.get(Role::Button, zh::DETAILS).rect().y);
     capture(&h, "offline");
     h.app.settings.auto_read = crate::settings::Settings::AUTO_READ_OFF;
     let original = h.app.live.as_ref().unwrap().store.index().unwrap()[0].unread;
@@ -5261,8 +5283,7 @@ fn long_account_names_show_in_full_and_scroll_on_hover() {
         (hovered_row_account.y - account_label.y).abs() < 1.0,
         "hovering should keep row account vertically aligned: {hovered_row_account:?} vs {account_label:?}"
     );
-    // In the reader header flow, a short account badge stays compact beside the sender address,
-    // and clicking directly on an unselected row's account label selects that message.
+    // Clicking a row's account selects the message. Its badge belongs beside the recipient summary.
     let short_account = "生活";
     h.app.inbox.as_mut().unwrap().labels[1] = short_account.into();
     h.settle();
@@ -5304,11 +5325,11 @@ fn long_account_names_show_in_full_and_scroll_on_hover() {
         })
         .expect("reader header should show the sender address")
         .rect();
-    assert!(
-        reader_address.x - reader_account.right() < 80.0
-            && (reader_address.y - reader_account.y).abs() < 6.0,
-        "reader short account badge should stay compact beside the sender address: account={reader_account:?}, address={reader_address:?}"
-    );
+    let summary = h.get(Role::Button, zh::DETAILS).rect();
+    let caption = h.get(Role::Label, "所属账户").rect();
+    assert!(reader_address.bottom() <= summary.y);
+    assert!(summary.right() <= caption.x && caption.right() <= reader_account.x);
+    assert!(reader_account.y >= summary.y && reader_account.bottom() <= summary.bottom());
     // Click directly on the first row's account dot to verify hit pass-through back to row 0.
     h.click_at((
         account_label.x - 5.0,
