@@ -100,6 +100,13 @@ enum AddEntry {
     Settings,
 }
 
+#[derive(Default)]
+struct SortMenu {
+    open: bool,
+    was_open: bool,
+    closing: bool,
+}
+
 pub struct Posta {
     add_entry: Option<AddEntry>,
     focus_nav: bool,
@@ -146,6 +153,7 @@ pub struct Posta {
     visual_check: Option<std::time::Instant>,
     visuals: platform::VisualPreferences,
     preferences: crate::components::preferences::Preferences,
+    sort_menu: SortMenu,
 }
 
 impl Default for Posta {
@@ -194,6 +202,7 @@ impl Default for Posta {
             visual_check: None,
             visuals: Default::default(),
             preferences: Default::default(),
+            sort_menu: Default::default(),
         }
     }
 }
@@ -585,6 +594,7 @@ impl Posta {
 
     fn mail_shortcuts_enabled(&self, ui: &Ui<'_>) -> bool {
         ui.input().preedit.is_empty()
+            && !self.sort_menu.open
             && self.sender_picker.is_none()
             && !self.search_editing
             && !self.reader.editing_find()
@@ -945,6 +955,7 @@ impl Posta {
             && self.mailto_prompt.is_none()
             && !self.preferences.open
             && !self.preferences.quick.active()
+            && !self.sort_menu.open
             && self
                 .live
                 .as_ref()
@@ -952,6 +963,7 @@ impl Posta {
         {
             self.shortcuts(ui);
         }
+        self.sort_menu.was_open = std::mem::take(&mut self.sort_menu.open);
         if !self.preferences.open
             && self.editor.as_ref().is_none_or(|e| e.collapsed)
             && let Some(path) = ui.dropped_files().first()

@@ -8091,6 +8091,267 @@ fn manual_wizard_security_toggle_keeps_custom_port() {
 }
 
 #[test]
+fn list_header_density_icon_and_sort_menu_reflect_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("work@example.org");
+    profile.id = "work".into();
+    profile.label = "工作".into();
+    profile.paused = true;
+    profile.save(&db, None).unwrap();
+    db.0.execute_batch(
+        "
+        INSERT INTO folders VALUES('work','INBOX',1);
+        INSERT INTO messages(key,account,folder,validity,uid,stamp,sender,address,subject,preview,unread,starred,attachment)
+        VALUES (1,'work','INBOX',1,1,130,'甲','a@example.org','最新普通邮件','正文预览一',1,0,0),
+               (2,'work','INBOX',1,2,120,'乙','b@example.org','已加星标邮件','正文预览二',0,1,0),
+               (3,'work','INBOX',1,3,110,'丙','c@example.org','高优先级邮件','正文预览三',0,0,0);
+        INSERT INTO priorities(message,value) VALUES(3,1);
+        ",
+    )
+    .unwrap();
+    let live = live::Live::open(dir.path().to_owned()).unwrap();
+    let inbox = live.inbox().unwrap();
+    let mut h = window(1280);
+    h.app.inbox = Some(inbox);
+    h.app.live = Some(live);
+    h.settle();
+
+    let rect_pixels = |h: &Harness<Posta>, rect: cpui::Rect| {
+        let frame = h.snapshot();
+        let x0 = rect.x.floor().max(0.) as usize;
+        let y0 = rect.y.floor().max(0.) as usize;
+        let x1 = (rect.right().ceil() as usize).min(frame.width as usize);
+        let y1 = (rect.bottom().ceil() as usize).min(frame.height as usize);
+        let mut pixels = Vec::with_capacity((x1 - x0) * (y1 - y0));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                pixels.push(frame.pixels[y * frame.width as usize + x] & 0xffffff);
+            }
+        }
+        pixels
+    };
+
+    // Header icon buttons share identical height and vertical alignment.
+    let sort_rect = h.get(Role::Button, "排序方式 · 时间倒序").rect();
+    let folder_rect = h.get(Role::Button, "文件夹操作").rect();
+    let more_rect = h.get(Role::Button, "列表操作").rect();
+    let density_rect = h
+        .get(Role::Button, "列表密度：舒适 · 3 行（切换为紧凑）")
+        .rect();
+    for other in [folder_rect, more_rect, density_rect] {
+        assert!(
+            (sort_rect.y - other.y).abs() < 1.0 && (sort_rect.h - other.h).abs() < 1.0,
+            "list header icon buttons should align: {sort_rect:?} vs {other:?}"
+        );
+    }
+
+    // List density icon and label update when toggling between comfortable and compact modes.
+    let comfortable_pixels = rect_pixels(&h, density_rect);
+    assert!(!h.app.settings.compact);
+    h.click(Role::Button, "列表密度：舒适 · 3 行（切换为紧凑）");
+    h.settle();
+    assert!(h.app.settings.compact);
+    assert!(
+        h.find(Role::Button, "列表密度：舒适 · 3 行（切换为紧凑）")
+            .is_none()
+    );
+    let compact_rect = h
+        .get(Role::Button, "列表密度：紧凑 · 2 行（切换为舒适）")
+        .rect();
+    let compact_pixels = rect_pixels(&h, compact_rect);
+    assert_ne!(
+        comfortable_pixels, compact_pixels,
+        "density toggle icon should visually change between comfortable and compact"
+    );
+    h.click(Role::Button, "列表密度：紧凑 · 2 行（切换为舒适）");
+    h.settle();
+    assert!(!h.app.settings.compact);
+    assert!(
+        h.find(Role::Button, "列表密度：舒适 · 3 行（切换为紧凑）")
+            .is_some()
+    );
+
+    // Sort dropdown lists all three modes with descriptions and checked state, exposes aria
+    // expanded/collapsed state, and keeps Esc/Tab/keyboard/out-of-range behavior intact.
+    assert_eq!(
+        h.get(Role::Button, "排序方式 · 时间倒序")
+            .node
+            .description(),
+        Some("已收起，当前选项为时间倒序")
+    );
+    let default_sort_pixels = rect_pixels(&h, sort_rect);
+    h.click(Role::Button, "排序方式 · 时间倒序");
+    h.settle();
+    assert_eq!(
+        h.get(Role::Button, "排序方式 · 时间倒序")
+            .node
+            .description(),
+        Some("已展开，当前选项为时间倒序")
+    );
+    let newest = h.get(Role::MenuItemCheckBox, "时间倒序");
+    let starred = h.get(Role::MenuItemCheckBox, "星标优先");
+    let priority = h.get(Role::MenuItemCheckBox, "优先级从高到低");
+    assert_eq!(newest.node.description(), Some("按收取时间从新到旧排列"));
+    assert_eq!(
+        starred.node.description(),
+        Some("已加星标置顶，组内按时间倒序")
+    );
+    assert_eq!(
+        priority.node.description(),
+        Some("按高、普通、低分组，组内按时间倒序")
+    );
+    assert_eq!(newest.node.toggled(), Some(cpui::accesskit::Toggled::True));
+    assert_eq!(
+        starred.node.toggled(),
+        Some(cpui::accesskit::Toggled::False)
+    );
+    assert_eq!(
+        priority.node.toggled(),
+        Some(cpui::accesskit::Toggled::False)
+    );
+
+    // Esc closes only the sort menu without resetting 3-pane reading or stealing focus to the list.
+    h.app.reading = true;
+    h.app.reader.set_plain(true);
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::MenuItemCheckBox, "时间倒序").is_none());
+    assert!(h.app.reading);
+    assert!(h.app.focus_row.is_none());
+    assert_eq!(h.focused().unwrap().name(), Some("排序方式 · 时间倒序"));
+
+    // A focused sort menu owns the keyboard even with a scrollable message behind it.
+    let raw = format!(
+        "From: Alice <alice@example.org>\r\nSubject: Agenda\r\n\r\n{}",
+        "Meeting notes\r\n".repeat(100)
+    );
+    h.app.local = Some(LocalMail::file(crate::mail::parse(raw.as_bytes()).unwrap()));
+    h.settle();
+    let header = h.get(Role::Button, zh::DETAILS).rect();
+    h.click(Role::Button, "排序方式 · 时间倒序");
+    h.settle();
+    assert!(h.find(Role::MenuItemCheckBox, "时间倒序").is_some());
+    h.key(Key::PageDown);
+    h.settle();
+    assert_eq!(h.get(Role::Button, zh::DETAILS).rect(), header);
+    for shortcut in [
+        Shortcut::command('r'),
+        Shortcut::command('r').shift(),
+        Shortcut::command('l'),
+    ] {
+        h.shortcut(shortcut);
+        h.settle();
+        assert!(h.app.editor.is_none());
+        assert_eq!(h.focused().unwrap().name(), Some("时间倒序"));
+    }
+    h.key(Key::Escape);
+    h.settle();
+    assert!(h.find(Role::MenuItemCheckBox, "时间倒序").is_none());
+    assert!(h.app.local.is_some());
+    assert_eq!(h.focused().unwrap().name(), Some("排序方式 · 时间倒序"));
+    h.key(Key::PageDown);
+    h.settle();
+    assert!(h.get(Role::Button, zh::DETAILS).rect().y < header.y);
+    h.click(Role::Button, "排序方式 · 时间倒序");
+    h.settle();
+    h.key(Key::PageUp);
+    h.settle();
+    assert!(h.get(Role::Button, zh::DETAILS).rect().y < header.y);
+    h.key(Key::Escape);
+    h.settle();
+    h.app.local = None;
+    h.app.reading = false;
+    h.settle();
+
+    // Tab closes the sort menu and moves focus to the next header button.
+    h.click(Role::Button, "排序方式 · 时间倒序");
+    h.settle();
+    h.key(Key::Tab);
+    h.settle();
+    assert!(h.find(Role::MenuItemCheckBox, "星标优先").is_none());
+    assert_eq!(h.focused().unwrap().name(), Some("文件夹操作"));
+
+    // Keyboard open + End + Enter switches sort mode and returns focus to the trigger.
+    h.shortcut(Shortcut::new(Key::Tab).shift());
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("排序方式 · 时间倒序"));
+    h.key(Key::Enter);
+    h.settle();
+    h.key(Key::End);
+    h.settle();
+    assert_eq!(h.focused().unwrap().name(), Some("优先级从高到低"));
+    h.key(Key::Enter);
+    h.settle();
+    assert!(h.find(Role::MenuItemCheckBox, "优先级从高到低").is_none());
+    assert_eq!(h.app.inbox.as_ref().unwrap().library.criteria.sort, 2);
+    assert_eq!(h.app.inbox.as_ref().unwrap().row_key(0), Some(3));
+    assert_eq!(
+        h.focused().unwrap().name(),
+        Some("排序方式 · 优先级从高到低")
+    );
+
+    h.click(Role::Button, "排序方式 · 优先级从高到低");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "星标优先");
+    h.settle();
+    assert!(h.find(Role::MenuItemCheckBox, "星标优先").is_none());
+    assert_eq!(h.app.inbox.as_ref().unwrap().library.criteria.sort, 1);
+    assert_eq!(h.app.inbox.as_ref().unwrap().row_key(0), Some(2));
+    assert_eq!(h.focused().unwrap().name(), Some("排序方式 · 星标优先"));
+    let starred_sort_rect = h.get(Role::Button, "排序方式 · 星标优先").rect();
+    // Move pointer away from the trigger so hover fill does not mask the icon accent check.
+    h.move_to((10., 10.));
+    h.settle();
+    let starred_sort_pixels = rect_pixels(&h, starred_sort_rect);
+    assert_ne!(
+        default_sort_pixels, starred_sort_pixels,
+        "non-default sort should highlight the sort icon"
+    );
+
+    // Selecting highest priority updates ordering, label, and closes cleanly even at narrow width.
+    h.resize(480, 600);
+    h.settle();
+    h.click(Role::Button, "排序方式 · 星标优先");
+    h.settle();
+    let narrow_option = h.get(Role::MenuItemCheckBox, "优先级从高到低").rect();
+    assert!(
+        narrow_option.x >= 0. && narrow_option.right() <= 480. && narrow_option.bottom() <= 600.,
+        "sort dropdown should fit within 480px viewport: {narrow_option:?}"
+    );
+    h.click(Role::MenuItemCheckBox, "优先级从高到低");
+    h.settle();
+    assert!(h.find(Role::MenuItemCheckBox, "优先级从高到低").is_none());
+    assert_eq!(h.app.inbox.as_ref().unwrap().library.criteria.sort, 2);
+    assert_eq!(h.app.inbox.as_ref().unwrap().row_key(0), Some(3));
+    assert!(h.find(Role::Button, "排序方式 · 优先级从高到低").is_some());
+
+    // Re-selecting the active mode still closes the menu and returns focus to the button.
+    h.click(Role::Button, "排序方式 · 优先级从高到低");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "优先级从高到低");
+    h.settle();
+    assert!(h.find(Role::MenuItemCheckBox, "优先级从高到低").is_none());
+    assert_eq!(
+        h.focused().unwrap().name(),
+        Some("排序方式 · 优先级从高到低")
+    );
+
+    // Out-of-range sort values fall back to newest-first like Inbox::refresh and repair on click.
+    h.app.inbox.as_mut().unwrap().library.criteria.sort = 99;
+    h.app.inbox.as_mut().unwrap().refresh();
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().row_key(0), Some(1));
+    assert!(h.find(Role::Button, "排序方式 · 时间倒序").is_some());
+    h.click(Role::Button, "排序方式 · 时间倒序");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "时间倒序");
+    h.settle();
+    assert_eq!(h.app.inbox.as_ref().unwrap().library.criteria.sort, 0);
+    assert_eq!(db.view_sort("inbox").unwrap(), 0);
+}
+
+#[test]
 fn search_bar_embeds_shortcut_hint_and_advanced_button() {
     let dir = tempfile::tempdir().unwrap();
     let db = crate::outbox::Store::open(dir.path()).unwrap();

@@ -437,7 +437,9 @@ fn offline_invoice_search_returns_to_the_same_filtered_result() {
     assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 44);
     assert_eq!(h.app.top.0, 0);
     h.click(Role::RadioButton, zh::UNREAD);
-    h.click(Role::Button, "时间");
+    h.click(Role::Button, "排序方式 · 时间倒序");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "星标优先");
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 43);
     h.click(Role::TextInput, zh::SEARCH);
@@ -449,7 +451,9 @@ fn offline_invoice_search_returns_to_the_same_filtered_result() {
     h.click(Role::Button, "搜索");
     h.settle();
     assert!(h.find(Role::Button, "未读 ×").is_some());
-    h.click(Role::Button, "星标优先");
+    h.click(Role::Button, "排序方式 · 星标优先");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "优先级从高到低");
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().library.criteria.sort, 2);
     assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 42);
@@ -2423,7 +2427,9 @@ fn repairing_a_smart_folder_keeps_valid_scope_and_deleting_it_preserves_mail() {
     h.click(Role::Button, "本月待报销");
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 2);
-    h.click(Role::Button, "时间");
+    h.click(Role::Button, "排序方式 · 时间倒序");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "星标优先");
     h.settle();
     let scope = format!("search:{id}");
     assert_eq!(db.view_sort(&scope).unwrap(), 1);
@@ -2524,7 +2530,9 @@ fn pinned_folders_keep_account_identity_and_unread_navigation_stays_in_scope() {
     h.settle();
     assert_eq!(h.app.inbox.as_ref().unwrap().visible.len(), 4);
     h.click(Role::RadioButton, zh::UNREAD);
-    h.click(Role::Button, "时间");
+    h.click(Role::Button, "排序方式 · 时间倒序");
+    h.settle();
+    h.click(Role::MenuItemCheckBox, "星标优先");
     h.settle();
     let inbox = h.app.inbox.as_ref().unwrap();
     assert_eq!(inbox.visible.len(), 3);

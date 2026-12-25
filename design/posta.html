@@ -286,6 +286,7 @@ button.primary.composeBtn:focus-visible { outline-color:var(--accent); outline-o
 .list { border-right:1px solid var(--line) }
 .listHead { padding:9px 12px 5px 16px; gap:2px }
 .listHead .ic { color:var(--muted); width:26px; height:26px }
+.listHead .ic.active { color:var(--accent) }
 .filters { padding:0 12px 6px 14px; gap:6px }
 .filters>.ic { width:26px; height:26px }
 .filterGroup { flex:1; padding:2px; border-radius:8px }
@@ -404,6 +405,12 @@ blockquote { margin:10px 0 10px 4px; padding-left:14px; border-left:2px solid va
 .sheet footer,.panel footer,.wizard footer { background:color-mix(in srgb,var(--field) 55%,var(--surface)); padding:9px 16px; border-top:1px solid var(--hairline); justify-content:end; gap:6px; flex-wrap:wrap }
 .menu { display:flex; flex-direction:column; position:absolute; min-width:206px; width:max-content; padding:5px; z-index:8; max-height:85%; overflow:auto }
 .menu>button { width:100%; justify-content:start; gap:8px; padding:5px 9px; font-size:13px; min-height:28px }
+.menu>button.withDesc { align-items:flex-start; padding-block:6px; text-align:left }
+.menu>button.withDesc>svg:first-child { margin-top:2px }
+.menu>button .menuText { display:flex; flex-direction:column; gap:1px; min-width:0; text-align:left }
+.menu>button .menuDesc { font-size:11.5px; color:var(--muted); font-weight:400; line-height:1.35 }
+.menu>button .menuCheck { margin-left:auto; align-self:center; color:var(--accent); flex:none }
+.menu>button[aria-checked=false] .menuCheck { visibility:hidden }
 .line3>span[tabindex] { flex:none; white-space:nowrap }
 .navitem[data-act="outbox"] .count { color:var(--accent); font-weight:600 }
 .menu { max-width:calc(100% - 32px) }
@@ -733,6 +740,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <div class="sampleRow" id="accountSamples"></div>
       <p>同一账户在导航、列表、阅读区和发件人选择器中沿用同一种识别色。账户默认显示完整名称，超出可用宽度时省略截断，悬停可滚动查看完整名称；色点与名称一起显示，回复时可核对完整发件地址。</p>
       <p>同步状态分两级：顶栏只显示全局摘要和立即同步按钮，摘要可点击查看各账户同步状态；单账户且侧栏可见时不重复显示“已同步”；多账户正常时显示“全部已同步”，异常、同步中或暂停时分别汇总账户数量或状态。侧栏账户行固定单行，正常时显示识别色点和“上次同步”时间，同步中、暂停或错误时原地替换为状态文案，不再新增第二行，并将上次成功时间放入悬停提示；暂停、编辑账户与管理文件夹（账户菜单）位于账户行右侧。账户与文件夹管理拆分为两级菜单：右键账户或点击账户行“…”打开账户菜单（立即同步、新建文件夹、指定映射、置灰的重命名系统文件夹）；右键文件夹或点击列表标题栏“文件夹操作”打开文件夹菜单（固定/取消固定、已固定时置顶、重命名、删除文件夹，回收站与垃圾邮件另含清空项）。点击已展开的账户可收起并返回全部收件箱。</p>
+      <p>邮件列表标题栏提供“排序方式”图标按钮与下拉菜单，包含时间倒序、星标优先和优先级从高到低三项，每项附带行为说明并勾选当前排序；启用非默认排序时图标以主色高亮，悬停提示同步展示当前排序方式，按视图独立记忆。</p>
       <div class="sampleRow" id="mailSamples"></div>
       <div class="stateSamples" id="mailStateSamples" inert aria-label="已读与未读状态对照"></div>
       <p>已读与未读采用多重同时可见的差异，而不只依赖颜色：已读发件人恢复 400 常规字重，主题使用次级文字色；未读发件人与主题为 700 粗体，发件人和时间使用主色，头像左侧显示 8 px 蓝点，并增加低强度蓝色行底。选中行使用更深的选中底色，未读蓝点仍保留，因此“未读”和“当前选中”可以独立识别。该方案结合 Gmail 的字重分层与 Outlook 的左侧未读标识。</p>
@@ -783,7 +791,7 @@ const paths = {
   edit:'M12 5H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-7 M10 15l1-4 9-9 3 3-9 9z',
   search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
   filter:'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
-  funnel:'M3 4h18l-7 9v6l-4 2v-8z',sort:'M4 5h10M4 10h7M4 15h4M17 5v15m-4-4 4 4 4-4',
+  funnel:'M3 4h18l-7 9v6l-4 2v-8z',sort:'M4 5h10M4 10h7M4 15h4M17 5v15m-4-4 4 4 4-4',arrowUp:'M12 19V5m-6 6 6-6 6 6',
   densityComfortable:'M5 6.4h.01M5 12h.01M5 17.6h.01M9.2 6.4H20.5M9.2 12H20.5M9.2 17.6H20.5',
   densityCompact:'M4 6h16M4 10h16M4 14h16M4 18h16',
   refresh:'M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6m-5 5a8 8 0 0 0 14 4l3-3m0 6v-6h-6',
@@ -993,7 +1001,8 @@ const messages=[
 ];
 let current='inbox', selected=0, width=0, query='', mode='auto', isReading=false;
 let language='zh-CN';
-let order='time', accountIndex=0, menuFolder='', menuParent='', menuAnchor=null, selectedRows=[], savedDraft=null, composeMode='compose', contactIndex=0;
+const sortOrders=new Map();
+let accountIndex=0, menuFolder='', menuParent='', menuAnchor=null, selectedRows=[], savedDraft=null, composeMode='compose', contactIndex=0;
 let navHidden=false, compact=false, zoom=100, undoSeconds=0, lastListTop=0, lastView='inbox', fontChoice='recommended';
 // 界面目录可直接打开独立场景。应用内跳转沿用当前账户状态和打开来源。
 let zeroAccount=false, skipFailed=false, pendingLink=false, singleAccount=false;
@@ -1051,10 +1060,15 @@ function dialog(title,content,actions='',graphic='info',size=485,close='!back') 
     <div class="content scroll">${content}</div>${actions?`<footer class="flex">${actions}</footer>`:''}</section></div>`;
 }
 function menu(items,position='top:106px;right:20px') {
-  return `<div class="menu" style="${position}">${items.map(item=>{
+  return `<div class="menu" role="menu" style="${position}">${items.map(item=>{
     if(typeof item==='string') return item?hint(item):'<hr>';
-    const [label,id,graphic,key]=item;
-    return `<button data-act="${id}" ${id?'':'disabled'}>${icon(graphic,16)}${label}${key?`<kbd>${key}</kbd>`:''}</button>`;
+    const [label,id,graphic,key,opts]=item;
+    const desc=opts?.desc;
+    const checked=opts?.checked;
+    const attrs=(id?'':'disabled')+(checked!==undefined?` role="menuitemcheckbox" aria-checked="${checked}"`:'');
+    const body=desc?`<span class="menuText"><span>${label}</span><span class="menuDesc">${desc}</span></span>`:label;
+    const checkMark=checked!==undefined?`<span class="menuCheck">${icon('check',15)}</span>`:'';
+    return `<button class="${desc?'withDesc':''}" data-act="${id}" ${attrs}>${icon(graphic,16)}${body}${key?`<kbd>${key}</kbd>`:''}${checkMark}</button>`;
   }).join('')}</div>`;
 }
 function fileCard(name='环湖骑行路线.pdf',state='1.2 MB',dest='download') {
@@ -1172,12 +1186,23 @@ function noAccountWindow() {
     </main>`;
 }
 let tagIndex=0, dateFilter=false, attachmentFilter=false;
+function sortKey(view) {
+  if(Object.hasOwn(folderViews,view)) return view+':'+accountIndex;
+  if(view==='tagged') return 'tag:'+tagIndex;
+  if(view==='history') return 'history:'+messages[contactIndex][5];
+  return listViews.includes(view)&&view!=='batch'?view:'inbox';
+}
+function sortOrder(view) {
+  return sortOrders.get(sortKey(view))||'time';
+}
 function viewRows(view) {
-  const fixed={sent:[13],archive:[9,8],spam:[12],trash:[5],serverDraft:[13],custom:[1,4,6],smart:[2,8],grouped:[2,8],empty:[],noResults:[],reminders:[2,1,0,6],paused:[5]};
-  if(fixed[view]) return singleAccount?fixed[view].filter(i=>messages[i][1]===0):fixed[view];
-  const result=messages.map((m,i)=>i).filter(i=>{
+  const fixed={sent:[13],archive:[8,9],spam:[12],trash:[5],serverDraft:[13],custom:[1,4,6],smart:[2,8],grouped:[2,8],empty:[],noResults:[],reminders:[2,1,0,6],paused:[5]};
+  const items=fixed[view]||messages.map((m,i)=>i);
+  const result=items.filter(i=>{
     const msg=messages[i];
-    if(i===12||i===13||(singleAccount&&msg[1]!==0)) return false;
+    if(singleAccount&&msg[1]!==0) return false;
+    if(fixed[view]) return true;
+    if(i===12||i===13) return false;
     switch(view) {
       case 'account': return msg[1]===accountIndex;
       case 'starred': return stars.has(i);
@@ -1190,6 +1215,7 @@ function viewRows(view) {
       default: return true;
     }
   });
+  const order=sortOrder(view);
   if(order==='star') result.sort((a,b)=>stars.has(b)-stars.has(a));
   if(order==='priority') result.sort((a,b)=>priority(a)-priority(b));
   return result;
@@ -1229,10 +1255,15 @@ function mailList(view,items) {
   if(view==='history') controls=`<div style="padding:0 14px 8px">${hint(messages[contactIndex][5]+' · 近 90 天')+options('当前账户|全部账户')+link('往来附件','files')}</div>`;
   if(view==='batch') controls=`<div class="between" style="padding-inline:14px">${link('全选','!all')+link('取消多选','inbox')}</div>`;
   const heading=view==='account'?`<h2 class="grow scrollText" title="${escape(title)}"><span>${escape(title)}</span></h2>`:`<h2 class="grow cut">${title}</h2>`;
+  const sortNames={time:'时间倒序',star:'星标优先',priority:'优先级从高到低'};
+  const order=sortOrder(view);
+  const sortTip='排序方式 · '+sortNames[order];
+  // 提醒按到期状态分组，组内按提醒时间排列。
+  const sortButton=view==='reminders'?'':ic('sort','sort',sortTip,order!=='time'?'active':'',17);
   const densityIcon=compact?'densityCompact':'densityComfortable';
   const densityTip=compact?'列表密度：紧凑 · 2 行（切换为舒适）':'列表密度：舒适 · 3 行（切换为紧凑）';
   return `<div class="list stack ${compact?'compact':''}">
-    <div class="listHead flex">${heading}${ic('funnel','filter','筛选', '',17)+ic('sort','sort','排序方式')+ic('folder','folderMenu','文件夹操作','',17)+ic('more','listActions','列表操作','',17)+ic(densityIcon,'!density',densityTip,'',17)}</div>${controls}
+    <div class="listHead flex">${heading}${ic('funnel','filter','筛选','',17)+sortButton+ic('folder','folderMenu','文件夹操作','',17)+ic('more','listActions','列表操作','',17)+ic(densityIcon,'!density',densityTip,'',17)}</div>${controls}
     <div class="rows scroll grow" role="list">
       ${current==='newMail'?button('有 3 封新邮件','inbox','up','navitem active'):''}
       ${sendingPending?banner('发信待配置','warn',link('补全发信配置','servers')):''}
@@ -1385,7 +1416,15 @@ function editorLayer(id) {
     case 'more': return menu([['查找正文','find','search','Ctrl F'],['纯文本查看','plain','file'],['查看邮件源码','source','menu'],['另存为 EML','saveMail','download'],['打开本地邮件','chooseFile','folder'],'',['标记为垃圾邮件','spam','alert'],['永久删除','delete','trash','⇧ Del']]);
     case 'context': return menu(actions,'left:26%;top:24%');
     case 'filter': return menu([['未读','unread','mail'],['有附件','attached','clip'],['星标','starred','star'],['按优先级、标签等筛选','advanced','filter']],'top:115px;left:25%');
-    case 'sort': return menu([['时间倒序','!sort:time','clock'],['星标优先','!sort:star','star'],['优先级从高到低','!sort:priority','sort']],'top:115px;left:25%');
+    case 'sort': {
+      const order=sortOrder(menuParent);
+      return menu([
+        '排序方式',
+        ['时间倒序','!sort:time','clock','',{desc:'按收取时间从新到旧排列',checked:order==='time'}],
+        ['星标优先','!sort:star','star','',{desc:'已加星标置顶，组内按时间倒序',checked:order==='star'}],
+        ['优先级从高到低','!sort:priority','arrowUp','',{desc:'按高、普通、低分组，组内按时间倒序',checked:order==='priority'}]
+      ]);
+    }
     case 'source': return dialog('邮件源码',`<pre>From: ${msg[0]} &lt;${addr}&gt;
 To: ${emails[msg[1]]}
 Date: Wed, 16 Dec 2026 10:42:00 +0800
@@ -2028,6 +2067,12 @@ const english={
   "关闭 Posta": "Close Posta",
   "筛选": "Filter",
   "排序方式": "Sort by",
+  "排序方式 · 时间倒序": "Sort by · Newest first",
+  "排序方式 · 星标优先": "Sort by · Starred first",
+  "排序方式 · 优先级从高到低": "Sort by · Highest priority first",
+  "按收取时间从新到旧排列": "Latest received first",
+  "已加星标置顶，组内按时间倒序": "Starred on top, newest first within groups",
+  "按高、普通、低分组，组内按时间倒序": "High, normal, and low groups, newest first",
   "列表密度：舒适 · 3 行（切换为紧凑）": "List density: Comfortable · 3 lines (switch to compact)",
   "列表密度：紧凑 · 2 行（切换为舒适）": "List density: Compact · 2 lines (switch to comfortable)",
   "筛选邮件": "Filter messages",
@@ -3036,7 +3081,7 @@ function layout(id) {
   const layer=editorLayer(id)||composeLayer(id)||systemLayer(id)||futureLayer(id);
   if(!layer) throw Error('未定义的界面 '+id);
   if(id==='chooseFile'&&localOrigin==='welcome'&&previous==='welcome') return setup('welcome')+layer;
-  const parent=(['accountMenu','folderMenu','listActions'].includes(id)&&menuParent)||parentScreens[id]||(['context','more','organize','contact','remind','download','source','saveMail'].includes(id)?'read':'inbox');
+  const parent=(['sort','accountMenu','folderMenu','listActions'].includes(id)&&menuParent)||parentScreens[id]||(['context','more','organize','contact','remind','download','source','saveMail'].includes(id)?'read':'inbox');
   return layout(parent)+layer;
 }
 const isNarrow=()=>frame.clientWidth<760;
@@ -3073,7 +3118,7 @@ function render(keepScroll=false) {
   positionMenu();
 }
 function positionMenu() {
-  if(!['accountMenu','folderMenu','listActions','contact'].includes(current)) return;
+  if(!['sort','accountMenu','folderMenu','listActions','contact'].includes(current)) return;
   const menuEl=app.querySelector(':scope > .menu');
   if(!menuEl) return;
   const appRect=app.getBoundingClientRect();
@@ -3081,6 +3126,7 @@ function positionMenu() {
   const gap=6, pad=8;
   const folderId=Object.hasOwn(folderViews,menuFolder)?menuFolder:Object.hasOwn(folderViews,lastView)?lastView:'custom';
   const selector=menuAnchor?.selector||(
+    current==='sort'?'[data-act="sort"]':
     current==='contact'?'.senderContact':
     current==='accountMenu'?`[data-act="!accountMenu:${accountIndex}"]`:
     current==='folderMenu'?`[data-folder-menu="${folderId}"]`:
@@ -3089,7 +3135,7 @@ function positionMenu() {
   const trigger=app.querySelector(selector);
   if(!trigger) return;
   const rect=trigger.getBoundingClientRect();
-  let x=current==='listActions'?rect.right-appRect.left-menuRect.width:rect.left-appRect.left;
+  let x=(current==='listActions'||current==='sort')?rect.right-appRect.left-menuRect.width:rect.left-appRect.left;
   let y=rect.bottom-appRect.top+gap;
   if((current==='folderMenu'||current==='accountMenu')&&trigger.matches('[data-folder-menu],[data-account-menu]')) {
     x=rect.right-appRect.left+gap;
@@ -3237,7 +3283,7 @@ function navigate(id,fromCatalog=false) {
     accountIndex=0;
     query='';
     dateFilter=attachmentFilter=false;
-    order='time';
+    sortOrders.clear();
     lastView='inbox';
     navHidden=false;
   }
@@ -3264,7 +3310,7 @@ function navigate(id,fromCatalog=false) {
   }
   if(id==='manual'&&fromCatalog) protocol='IMAP';
   if(id!=='folderMenu') menuFolder='';
-  if(!['accountMenu','folderMenu','listActions'].includes(id)) {
+  if(!['sort','accountMenu','folderMenu','listActions'].includes(id)) {
     menuParent='';
     menuAnchor=null;
   }
@@ -3366,7 +3412,23 @@ function closeLocal() {
   localOrigin='';
   app.querySelector('[data-act="chooseFile"]')?.focus({preventScroll:true});
 }
+function toggleSortMenu() {
+  const opening=current!=='sort';
+  const headersOpen=$('#mailHeaders:not([hidden])');
+  if(opening) {
+    menuParent=current;
+    current='sort';
+  } else {
+    current=menuParent||'inbox';
+    menuParent='';
+  }
+  render(true);
+  if(headersOpen) showHeaders(true);
+  const target=opening?'.menu [aria-checked="true"]':'[data-act="sort"]';
+  app.querySelector(target).focus({preventScroll:true});
+}
 function backFromOverlay() {
+  if(current==='sort') return toggleSortMenu();
   if(zeroAccount&&emptyOverlays.includes(current)) {
     const closing=current;
     if(closing==='mailLink') pendingLink=false;
@@ -3379,9 +3441,10 @@ function backFromOverlay() {
 }
 function activate(action,btn) {
   if(!action) return;
+  if(action==='sort') return toggleSortMenu();
   if(action==='folderMenu'||action==='listActions') {
     menuFolder='';
-    menuParent=listViews.includes(current)?current:'';
+    menuParent=(listViews.includes(current)||readerViews.includes(current))?current:'';
     menuAnchor=btn?{selector:`[data-act="${action}"]`}:null;
   }
   if(action==='firstSync') syncAccount=null;
@@ -3452,7 +3515,10 @@ function activate(action,btn) {
     case 'identity':accountIndex=index;navigate('identity');break;
     case 'open':selected=index;navigate('read');break;
     case 'density':compact=!compact;render(true);$('[data-act="!density"]')?.focus({preventScroll:true});break;
-    case 'sort':order=val;navigate(listViews.includes(previous)?previous:'inbox');break;
+    case 'sort':
+      sortOrders.set(sortKey(menuParent),val);
+      toggleSortMenu();
+      break;
     case 'list':
       if(!listViews.includes(current)) navigate(listViews.includes(lastView)?lastView:'inbox');
       isReading=false;
@@ -3556,7 +3622,7 @@ document.addEventListener('click',e=>{
   if(current==='batch'||e.ctrlKey||e.shiftKey) {
     const set=new Set(current==='batch'?selectedRows:[selected]);
     if(e.shiftKey) {
-      const order=viewRows('inbox');
+      const order=viewRows(current);
       const edges=[order.indexOf(i),order.indexOf(selected)].sort((a,b)=>a-b);
       order.slice(edges[0],edges[1]+1).forEach(item=>set.add(item));
     } else if(set.has(i)) set.delete(i);
@@ -3664,6 +3730,7 @@ document.addEventListener('keydown',e=>{
     return;
   }
   if(key==='escape') {
+    if(current==='sort') return toggleSortMenu();
     if($('#mailHeaders:not([hidden])')) {
       showHeaders(false);
       $('.recipientSummary').focus({preventScroll:true});
