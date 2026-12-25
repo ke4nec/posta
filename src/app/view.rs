@@ -27,6 +27,14 @@ const DIVIDER: f32 = 5.0;
 const MIN_READER: f32 = 348.0;
 const SYNC_DIALOG: &str = "sync-status";
 
+fn needs_credential_update(status: crate::i18n::Notice) -> bool {
+    matches!(
+        status,
+        crate::i18n::Notice::Error(crate::outbox::Error::Auth | crate::outbox::Error::OAuth)
+            | crate::i18n::Notice::UpdateCredentials
+    )
+}
+
 /// Search keeps the previous folder for navigation only. Only an actual folder list can
 /// offer to empty the entire folder.
 fn folder_target(inbox: &Inbox, accounts: &[crate::account::Account]) -> (FolderTarget, bool) {
@@ -140,6 +148,7 @@ impl Posta {
         };
         let palette = Palette::for_theme(ui.theme());
         let mut close = false;
+        let mut edit_account = None;
         ui.dialog(SYNC_DIALOG)
             .title(crate::i18n::label!("sync-status"))
             .children(|ui| {
@@ -172,14 +181,31 @@ impl Posta {
                                     .truncate()
                                     .tooltip(status.text());
                             });
-                            if let Some(last) = worker.and_then(|w| w.last_success.as_deref()) {
-                                ui.text(
-                                    crate::i18n::message("last-sync")
-                                        .arg("last", last)
-                                        .to_string(),
-                                )
-                                .text_sm()
-                                .muted();
+                            let last = worker.and_then(|w| w.last_success.as_deref());
+                            let needs_update = needs_credential_update(status);
+                            if last.is_some() || needs_update {
+                                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                    if let Some(last) = last {
+                                        ui.text(
+                                            crate::i18n::message("last-sync")
+                                                .arg("last", last)
+                                                .to_string(),
+                                        )
+                                        .text_sm()
+                                        .muted();
+                                    }
+                                    if needs_update {
+                                        ui.spacer();
+                                        if ui
+                                            .button(crate::i18n::label!("update-credentials"))
+                                            .link()
+                                            .small()
+                                            .clicked()
+                                        {
+                                            edit_account = Some(i);
+                                        }
+                                    }
+                                });
                             }
                         });
                         if let Some(progress) = worker.and_then(|w| w.progress.as_ref()) {
@@ -194,7 +220,20 @@ impl Posta {
                     });
                 });
             });
-        if close {
+        if let Some(index) = edit_account {
+            if let Some(live) = &mut self.live {
+                if let Some(editor) = &mut self.editor
+                    && !editor.save(&mut live.store)
+                {
+                    return;
+                }
+                self.local = None;
+                live.wizard = Some(Wizard::new(Some(&live.accounts[index])));
+                ui.close_dialog(SYNC_DIALOG);
+                ui.close_dialog("nav");
+                ui.request_repaint();
+            }
+        } else if close {
             ui.close_dialog(SYNC_DIALOG);
         }
     }
@@ -491,12 +530,21 @@ impl Posta {
                                         .size(7, 7)
                                         .rounded_full()
                                         .bg(palette.accounts[color % 3]);
-                                    ui.text(primary)
+                                    let status_label = ui
+                                        .text(primary)
                                         .text_size(11.5)
-                                        .muted()
                                         .truncate()
                                         .w_fill()
                                         .tooltip(&status_tip);
+                                    if matches!(
+                                        status,
+                                        crate::i18n::Notice::Error(_)
+                                            | crate::i18n::Notice::UpdateCredentials
+                                    ) {
+                                        status_label.text_color(palette.warning);
+                                    } else {
+                                        status_label.muted();
+                                    }
                                     ui.with_theme(compact, |ui| {
                                         toggle_pause = action(
                                             ui,
@@ -507,11 +555,25 @@ impl Posta {
                                                 crate::i18n::label!("pause")
                                             },
                                         );
-                                        edit_account = action(
-                                            ui,
-                                            I::Edit,
-                                            crate::i18n::label!("edit-account-settings"),
-                                        );
+                                        let edit_theme = if needs_credential_update(status) {
+                                            Theme {
+                                                foreground: palette.warning,
+                                                ..compact
+                                            }
+                                        } else {
+                                            compact
+                                        };
+                                        edit_account = ui.with_theme(edit_theme, |ui| {
+                                            action(
+                                                ui,
+                                                I::Edit,
+                                                if needs_credential_update(status) {
+                                                    crate::i18n::label!("update-credentials")
+                                                } else {
+                                                    crate::i18n::label!("edit-account-settings")
+                                                },
+                                            )
+                                        });
                                         let more_label = format!(
                                             "{} · {short_name}",
                                             crate::i18n::label!("manage-folders")

@@ -672,6 +672,7 @@ accounts-paused = { $count ->
     }
 paused = Paused
 notice-update-credentials = Update your authorization code
+update-credentials = Update authorization code
 notice-syncing = Syncing…
 edit-account-settings = Account settings
 manage-folders = Manage folders

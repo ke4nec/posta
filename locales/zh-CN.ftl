@@ -666,6 +666,7 @@ accounts-attention = { $count } 个账户异常
 accounts-paused = { $count } 个账户已暂停
 paused = 已暂停
 notice-update-credentials = 请更新授权码
+update-credentials = 更新授权码
 notice-syncing = 正在同步…
 edit-account-settings = 账户设置
 manage-folders = 管理文件夹

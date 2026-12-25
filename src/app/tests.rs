@@ -7968,3 +7968,83 @@ fn styled_html_email_renders_cards_pre_and_clickable_cta_in_both_themes() {
         assert!(h.find(Role::Label, "https://example.org/release").is_some());
     }
 }
+
+#[test]
+fn auth_failure_offers_credential_update_entry_in_sidebar_and_sync_dialog() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::outbox::Store::open(dir.path()).unwrap();
+    let mut profile = crate::account::Account::preset("alpha@example.org");
+    profile.label = "工作".into();
+    profile.interval = u32::MAX;
+    profile.can_send = true;
+    profile.save(&db, None).unwrap();
+
+    let mut live = live::Live::open(dir.path().to_owned()).unwrap();
+    {
+        let worker = live.workers.get_mut(&profile.id).unwrap();
+        worker.passwords = Some("test".into());
+        worker.status = crate::i18n::Notice::Error(crate::outbox::Error::Network);
+    }
+    let mut h = window(1280);
+    h.app.inbox = Some(live.inbox().unwrap());
+    h.app.live = Some(live);
+    h.settle();
+    // Transient network errors should not show the credential update button.
+    assert!(h.find(Role::Button, "更新授权码").is_none());
+
+    // An authentication failure surfaces a direct entry in both the sidebar and sync dialog.
+    {
+        let worker = h
+            .app
+            .live
+            .as_mut()
+            .unwrap()
+            .workers
+            .get_mut(&profile.id)
+            .unwrap();
+        worker.last_success = Some("12-16 09:25".into());
+        worker.status = crate::i18n::Notice::Error(crate::outbox::Error::Auth);
+    }
+    h.settle();
+    let last_sync = crate::i18n::message("last-sync")
+        .arg("last", "12-16 09:25")
+        .to_string();
+    assert!(h.find(Role::Label, &last_sync).is_none());
+    assert!(h.find(Role::Button, "更新授权码").is_some());
+
+    // Entry from the title-bar "sync status" dialog closes the dialog and opens the wizard.
+    h.click(Role::Button, "1 个账户异常");
+    h.settle();
+    assert!(h.find(Role::Label, &last_sync).is_some());
+    h.click(Role::Button, "更新授权码");
+    h.settle();
+    assert!(h.find(Role::Label, &last_sync).is_none());
+    assert!(
+        h.app
+            .live
+            .as_ref()
+            .unwrap()
+            .wizard
+            .as_ref()
+            .is_some_and(|w| w.edits_account(&profile.id))
+    );
+    assert!(h.find(Role::PasswordInput, zh::INCOMING_PASSWORD).is_some());
+
+    // Closing the wizard returns to the mailbox with the sync dialog closed,
+    // and the sidebar entry also opens the wizard.
+    h.click(Role::Button, zh::CANCEL);
+    h.settle();
+    assert!(h.app.live.as_ref().unwrap().wizard.is_none());
+    assert!(h.find(Role::Label, &last_sync).is_none());
+    h.click(Role::Button, "更新授权码");
+    h.settle();
+    assert!(
+        h.app
+            .live
+            .as_ref()
+            .unwrap()
+            .wizard
+            .as_ref()
+            .is_some_and(|w| w.edits_account(&profile.id))
+    );
+}
