@@ -711,7 +711,7 @@ mark.current { background:var(--match); outline:1px solid var(--orange) }
       <div class="specLine"><span style="font-weight:700">本周项目进展与下周计划</span><code>列表 · 已读 400 / 未读 700</code></div>
       <div class="specLine"><span class="sub">12月16日 10:42</span><code>时间 · 11 px / 400</code></div>
       <p>默认检测系统已安装的推荐字体：Inter（西文）、Noto Sans SC（中文）与 JetBrains Mono（等宽源码），Emoji 跟随系统；未安装的推荐字体回退到平台原生字体，应用本身不附带字体文件。可在“设置 → 常规与外观 → 外观 → 字体”切换为系统原生字体或其他已安装字体，所选字体应用于界面与邮件正文并在下次启动生效。正文行高 1.68 倍，行宽约 36–38 个汉字，与信头、附件共享 620 px 居中轴线，支持 80%–160% 缩放。</p>
-      <p>舒适密度显示发件人、主题与摘要。紧凑密度隐藏摘要，保留账户、附件和处理状态。</p>
+      <p>舒适密度显示发件人、主题与摘要（3 行），紧凑密度隐藏摘要（2 行），保留账户、附件和处理状态。邮件列表标题栏右侧提供列表密度快捷切换按钮，图标与悬停提示随当前密度联动变化（舒适为宽松 3 行列表图标，紧凑为紧密 4 行图标），并与“设置 → 常规与外观”保持同步。</p>
     </section>
     <section>
       <h3>间距、圆角与层次</h3>
@@ -784,6 +784,8 @@ const paths = {
   search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
   filter:'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   funnel:'M3 4h18l-7 9v6l-4 2v-8z',sort:'M4 5h10M4 10h7M4 15h4M17 5v15m-4-4 4 4 4-4',
+  densityComfortable:'M5 6.4h.01M5 12h.01M5 17.6h.01M9.2 6.4H20.5M9.2 12H20.5M9.2 17.6H20.5',
+  densityCompact:'M4 6h16M4 10h16M4 14h16M4 18h16',
   refresh:'M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6m-5 5a8 8 0 0 0 14 4l3-3m0 6v-6h-6',
   cloud:'M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13.5 1A4.5 4.5 0 0 1 18 19M9 14l2 2 4-4',
   more:'M5 12h.1m6.9 0h.1m6.9 0h.1',clip:'M20 12l-8.3 8.3a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.6 5.6l-9 9a2 2 0 0 1-2.8-2.8l8-8',
@@ -1227,8 +1229,10 @@ function mailList(view,items) {
   if(view==='history') controls=`<div style="padding:0 14px 8px">${hint(messages[contactIndex][5]+' · 近 90 天')+options('当前账户|全部账户')+link('往来附件','files')}</div>`;
   if(view==='batch') controls=`<div class="between" style="padding-inline:14px">${link('全选','!all')+link('取消多选','inbox')}</div>`;
   const heading=view==='account'?`<h2 class="grow scrollText" title="${escape(title)}"><span>${escape(title)}</span></h2>`:`<h2 class="grow cut">${title}</h2>`;
+  const densityIcon=compact?'densityCompact':'densityComfortable';
+  const densityTip=compact?'列表密度：紧凑 · 2 行（切换为舒适）':'列表密度：舒适 · 3 行（切换为紧凑）';
   return `<div class="list stack ${compact?'compact':''}">
-    <div class="listHead flex">${heading}${ic('funnel','filter','筛选', '',17)+ic('sort','sort','排序方式')+ic('folder','folderMenu','文件夹操作','',17)+ic('more','listActions','列表操作','',17)}</div>${controls}
+    <div class="listHead flex">${heading}${ic('funnel','filter','筛选', '',17)+ic('sort','sort','排序方式')+ic('folder','folderMenu','文件夹操作','',17)+ic('more','listActions','列表操作','',17)+ic(densityIcon,'!density',densityTip,'',17)}</div>${controls}
     <div class="rows scroll grow" role="list">
       ${current==='newMail'?button('有 3 封新邮件','inbox','up','navitem active'):''}
       ${sendingPending?banner('发信待配置','warn',link('补全发信配置','servers')):''}
@@ -2024,6 +2028,8 @@ const english={
   "关闭 Posta": "Close Posta",
   "筛选": "Filter",
   "排序方式": "Sort by",
+  "列表密度：舒适 · 3 行（切换为紧凑）": "List density: Comfortable · 3 lines (switch to compact)",
+  "列表密度：紧凑 · 2 行（切换为舒适）": "List density: Compact · 2 lines (switch to comfortable)",
   "筛选邮件": "Filter messages",
   "选择多封邮件": "Select multiple messages",
   "加星": "Star",
@@ -3445,6 +3451,7 @@ function activate(action,btn) {
     case 'tag':tagIndex=index;navigate('tagged');break;
     case 'identity':accountIndex=index;navigate('identity');break;
     case 'open':selected=index;navigate('read');break;
+    case 'density':compact=!compact;render(true);$('[data-act="!density"]')?.focus({preventScroll:true});break;
     case 'sort':order=val;navigate(listViews.includes(previous)?previous:'inbox');break;
     case 'list':
       if(!listViews.includes(current)) navigate(listViews.includes(lastView)?lastView:'inbox');

@@ -1503,7 +1503,12 @@ impl Posta {
                             _ => {}
                         }
                     }
-                    if action(ui, I::List, crate::i18n::label!("compact")) {
+                    let (density_icon, density_tip) = if self.settings.compact {
+                        (I::AlignJustify, crate::i18n::label!("density-compact-tip"))
+                    } else {
+                        (I::List, crate::i18n::label!("density-comfortable-tip"))
+                    };
+                    if action(ui, density_icon, density_tip) {
                         self.settings.compact = !self.settings.compact;
                         self.restore_list = true;
                     }
