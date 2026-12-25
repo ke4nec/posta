@@ -906,8 +906,8 @@ fn e2e_07b_exhausted_automatic_retries_survive_a_restart() {
 }
 
 /// E2E-08: 缺少 UIDL 的 POP3 服务器（AC-11）：连接测试明确说明无法自动增量收取，
-/// 只提供“取消”与“改用 IMAP”，不能保存；“改用 IMAP”保留地址、登录名与发信配置，
-/// 重填收信服务器后即可按 IMAP 正常接入。
+/// 只提供“取消”与“改用 IMAP”，不能保存；“改用 IMAP”保留地址、通用主机名、登录名与发信配置，
+/// 调整端口后即可按 IMAP 正常接入。
 #[test]
 fn e2e_08_pop3_without_uidl_explains_and_switches_to_imap() {
     let _guard = lock_e2e();
@@ -954,11 +954,11 @@ fn e2e_08_pop3_without_uidl_explains_and_switches_to_imap() {
     }
     app.save_screenshot("uidl-missing");
 
-    // 改用 IMAP：回到设置表单，收信端口重置为 993、主机需重填；登录名与发信配置保留
+    // 改用 IMAP：回到设置表单，收信端口重置为 993，不含 POP 协议标签的主机名、登录名与发信配置保留
     app.click("改用 IMAP");
     app.wait_for_text("手动配置");
     assert_eq!(app.read_input("收信 · IMAP · 端口"), "993");
-    assert_eq!(app.read_input("收信 · IMAP · 服务器"), "");
+    assert_eq!(app.read_input("收信 · IMAP · 服务器"), "localhost");
     assert_eq!(
         app.read_input("收信 · IMAP · 登录用户名"),
         email,
@@ -969,7 +969,6 @@ fn e2e_08_pop3_without_uidl_explains_and_switches_to_imap() {
         cluster.smtp_port.to_string(),
         "the sending endpoint carries over"
     );
-    app.set_input("收信 · IMAP · 服务器", "localhost");
     app.set_input("收信 · IMAP · 端口", &cluster.imap_port.to_string());
     app.run_connection_test();
     app.save_tested_account(false);
@@ -1126,12 +1125,12 @@ fn e2e_10_pop3_uidl_loss_at_runtime_offers_imap_and_keeps_local_mail() {
     app.wait_for_node(ControlKind::Button, "改用 IMAP");
     app.save_screenshot("uidl-missing-at-runtime");
 
-    // 从侧栏入口改用 IMAP：说明将另建账户，收信端口重置为 993
+    // 从侧栏入口改用 IMAP：说明将另建账户，收信端口重置为 993，通用主机名保留
     app.click("改用 IMAP");
     app.wait_for_text("将另建 IMAP 账户，原 POP3 账户和本地邮件会保留。");
     assert_eq!(app.read_input("收信 · IMAP · 端口"), "993");
+    assert_eq!(app.read_input("收信 · IMAP · 服务器"), "localhost");
     app.set_input("收信密码或授权码", "later-secret");
-    app.set_input("收信 · IMAP · 服务器", "localhost");
     app.set_input("收信 · IMAP · 端口", &cluster.imap_port.to_string());
     app.run_connection_test();
     app.save_tested_account(false);

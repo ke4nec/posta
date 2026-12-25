@@ -494,14 +494,23 @@ impl Wizard {
         self.ports[0] = endpoint.port.to_string();
         let host = endpoint.host.trim().to_ascii_lowercase();
         endpoint.host = if pop {
-            host.strip_prefix("imap.")
-                .map(|domain| format!("pop.{domain}"))
+            if let Some(domain) = host.strip_prefix("imap.") {
+                format!("pop.{domain}")
+            } else if host.split('.').any(|label| label == "imap") {
+                String::new()
+            } else {
+                host
+            }
+        } else if let Some(domain) = host
+            .strip_prefix("pop.")
+            .or_else(|| host.strip_prefix("pop3."))
+        {
+            format!("imap.{domain}")
+        } else if host.split('.').any(|label| matches!(label, "pop" | "pop3")) {
+            String::new()
         } else {
-            host.strip_prefix("pop.")
-                .or_else(|| host.strip_prefix("pop3."))
-                .map(|domain| format!("imap.{domain}"))
-        }
-        .unwrap_or_default();
+            host
+        };
     }
 
     fn remember_domain(&mut self, domain: &str) {
@@ -1463,7 +1472,19 @@ mod tests {
         assert!(first.results.is_none());
         assert_eq!(first.profile.id, original);
         assert_eq!(first.profile.incoming.host, "imap.163.com");
+        first.profile.incoming.host = "mail.example.org".into();
+        first.set_protocol(true);
+        assert_eq!(first.profile.incoming.host, "mail.example.org");
+        assert_eq!(first.ports[0], "995");
+        first.switch_to_imap();
+        assert_eq!(first.profile.incoming.host, "mail.example.org");
+        assert_eq!(first.ports[0], "993");
+
         first.profile.incoming.host = "private.pop.example.org".into();
+        first.switch_to_imap();
+        assert!(first.profile.incoming.host.is_empty());
+
+        first.profile.incoming.host = "private.imap.example.org".into();
         first.set_protocol(true);
         assert!(first.profile.incoming.host.is_empty());
     }
