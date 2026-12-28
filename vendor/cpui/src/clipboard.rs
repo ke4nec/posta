@@ -243,10 +243,20 @@ pub(crate) fn dib_rgba(dib: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         let value = u64::from((value & mask) >> mask.trailing_zeros());
         ((value * 255 + max / 2) / max) as u8
     };
+    // The usual layout, whose bytes are only swapped. Without an alpha mask, it is opaque.
+    let bgra = bits == 32
+        && masks[..3] == [0xff_0000, 0xff00, 0xff]
+        && matches!(masks[3], 0 | 0xff00_0000);
+    let opaque = if masks[3] == 0 { 255 } else { 0 };
     let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
     for y in 0..height as usize {
         let row = if top_down { y } else { height as usize - 1 - y };
         let row = &pixels[row * stride..][..stride];
+        if bgra {
+            let pixels = row.as_chunks::<4>().0.iter();
+            rgba.extend(pixels.flat_map(|&[b, g, r, a]| [r, g, b, a | opaque]));
+            continue;
+        }
         for x in 0..width as usize {
             let pixel = match bits {
                 16 | 32 => {

@@ -477,7 +477,7 @@ impl<'a> Ui<'a> {
             (None, false) => (0, px(&state)),
         };
         let n = &mut self.ctx.tree.nodes[node as usize];
-        (n.scroll, n.both_axes) = (scroll, both_axes);
+        (n.scroll, n.both_axes, n.scrolls) = (scroll, both_axes, true);
         self.ctx.scrollers.push((id, node, horizontal));
         if both_axes {
             self.ctx.scrollers.push((x_id, node, true));

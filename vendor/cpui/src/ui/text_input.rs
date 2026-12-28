@@ -39,6 +39,7 @@ pub struct TextInput<'v> {
     max_rows: Option<u32>,
     mono: bool,
     no_wrap: bool,
+    break_anywhere: bool,
     autofocus: bool,
     /// The editable part of a combobox, which draws the frame: described as the combobox.
     bare: bool,
@@ -48,9 +49,12 @@ pub struct TextInput<'v> {
     revealable: bool,
     read_only: bool,
     max_length: Option<usize>,
+    counter: bool,
     icon: Option<IconSource>,
     icon_end: Option<IconSource>,
     clearable: bool,
+    prefix: Range<u32>,
+    suffix: Range<u32>,
     size: Size,
     /// The narrowest the text may be, in logical pixels; see [`Element::min_text_width`].
     min_text: f32,
@@ -85,6 +89,12 @@ impl TextSelection {
 pub(crate) enum TextRequest {
     Replace(Range<usize>, String),
     Select(Range<usize>),
+}
+
+/// A text drawn beside the input, which assistive technology reads as any other.
+fn read_text(ui: &mut Ui<'_>, id: Id, text: Range<u32>, size: f32, color: Color) {
+    let node = ui.text_leaf_range(text.clone(), size, color, false);
+    ui.describe(id, node, accesskit::Role::Label).value = text;
 }
 
 impl<'a> Ui<'a> {
@@ -213,6 +223,7 @@ impl<'a> Ui<'a> {
             max_rows: None,
             mono: false,
             no_wrap: false,
+            break_anywhere: false,
             autofocus: false,
             bare: false,
             unframed: false,
@@ -220,9 +231,12 @@ impl<'a> Ui<'a> {
             revealable: false,
             read_only: false,
             max_length: None,
+            counter: false,
             icon: None,
             icon_end: None,
             clearable: false,
+            prefix: 0..0,
+            suffix: 0..0,
             highlights: {
                 let at = self.ctx.input_highlights.len() as u32;
                 at..at
@@ -414,6 +428,22 @@ impl Element<'_, '_, TextInput<'_>> {
         self.with(|i| i.no_wrap = true)
     }
 
+    /// Wraps the lines of a multiline input between any two characters, not only where words
+    /// end, so that each line is filled: hashes, Base64, hex dumps. A character made of several
+    /// code points, such as an emoji, stays whole, and the value is not changed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # let mut digest = String::new();
+    /// # cpui::doctest::show(move |ui| {
+    /// ui.textarea(&mut digest).mono().read_only().break_anywhere();
+    /// # });
+    /// ```
+    pub fn break_anywhere(self) -> Self {
+        self.with(|i| i.break_anywhere = true)
+    }
+
     /// Takes the focus when first shown.
     ///
     /// # Examples
@@ -426,6 +456,13 @@ impl Element<'_, '_, TextInput<'_>> {
     /// ```
     pub fn autofocus(self) -> Self {
         self.with(|i| i.autofocus = true)
+    }
+
+    /// A prefix and a suffix already kept for this pass.
+    pub(super) fn affix_ranges(mut self, prefix: Range<u32>, suffix: Range<u32>) -> Self {
+        let spec = self.spec();
+        (spec.prefix, spec.suffix) = (prefix, suffix);
+        self
     }
 
     /// The placeholder, as text already in the frame's strings.
@@ -525,6 +562,62 @@ impl Element<'_, '_, TextInput<'_>> {
         self.with(|i| i.max_length = Some(length))
     }
 
+    /// Muted text inside the frame before the value, such as a currency or `https://`.
+    ///
+    /// It is not part of the value, and a click on it focuses the input. A multiline input
+    /// ignores it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// let mut site = String::new();
+    /// ui.text_input(&mut site).prefix("https://");
+    /// # });
+    /// ```
+    pub fn prefix(mut self, text: impl Display) -> Self {
+        let range = self.ui.push_text(text);
+        self.spec().prefix = range;
+        self
+    }
+
+    /// Muted text inside the frame after the value, such as a unit.
+    ///
+    /// It is not part of the value, and a click on it focuses the input. A multiline input
+    /// ignores it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// let mut weight = String::new();
+    /// ui.text_input(&mut weight).suffix("kg");
+    /// # });
+    /// ```
+    pub fn suffix(mut self, text: impl Display) -> Self {
+        let range = self.ui.push_text(text);
+        self.spec().suffix = range;
+        self
+    }
+
+    /// Shows how many characters the input has, followed by the
+    /// [`max_length`](Self::max_length) if there is one, such as `42/160`.
+    ///
+    /// It is at the end of a single line, inside the frame, and under a multiline input. It
+    /// turns the danger color when the app sets a text over the limit.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// let mut bio = String::new();
+    /// ui.textarea(&mut bio).max_length(160).counter();
+    /// # });
+    /// ```
+    pub fn counter(self) -> Self {
+        self.with(|i| i.counter = true)
+    }
+
     /// An icon before the text. A multiline input ignores it.
     ///
     /// # Examples
@@ -608,6 +701,7 @@ impl Widget for TextInput<'_> {
             max_rows,
             mono,
             no_wrap,
+            break_anywhere,
             autofocus,
             bare,
             unframed,
@@ -615,9 +709,12 @@ impl Widget for TextInput<'_> {
             revealable,
             read_only,
             max_length,
+            counter,
             icon,
             icon_end,
             clearable,
+            prefix,
+            suffix,
             size: control,
             min_text,
             highlights,
@@ -649,8 +746,14 @@ impl Widget for TextInput<'_> {
         let max_rows = max_rows.filter(|_| tall.is_none());
         // Icons or a clear button move the border to the outer row and drop the side padding.
         let revealable = password && revealable;
-        let grouped =
-            !multiline && (icon.is_some() || icon_end.is_some() || clearable || revealable);
+        let affixed = !prefix.is_empty() || !suffix.is_empty();
+        let grouped = !multiline
+            && (icon.is_some()
+                || icon_end.is_some()
+                || affixed
+                || counter
+                || clearable
+                || revealable);
         let inset = if grouped { 0.0 } else { pad.0 };
         let (group, clear) = (id.with("group"), id.with("clear"));
         let clear_response = ui.respond(clear);
@@ -729,6 +832,7 @@ impl Widget for TextInput<'_> {
                 area_width: view.0,
                 password: password && !revealed,
                 mono,
+                anywhere: break_anywhere,
             },
             // Before the width is known, only paragraphs break: a pixel would put every
             // character on a line of its own.
@@ -778,12 +882,15 @@ impl Widget for TextInput<'_> {
             (x - last.x - inset + scroll.0, y - last.y - pad.1 + scroll.1)
         };
         if let Some(at) = ctx.input.pointer.map(to_text).filter(|_| !disabled) {
-            // A click inside the same input while a composition is active abandons the preedit:
-            // the OS IME keeps composing at the old caret while the rendered underline would jump
-            // to the new click offset. Clear the preedit so both sides start fresh.
-            if ctx.input.pressed && ctx.hot == Some(id) && !ctx.input.preedit.is_empty() {
+            // A click or long press in the input abandons the composition, which would jump to
+            // the new caret. The input method is told at the end of the frame.
+            let placed = ctx.input.pressed && ctx.hot == Some(id)
+                || response.secondary_clicked
+                || ctx.touch.long_press == Some(id);
+            if placed && !ctx.input.preedit.is_empty() {
                 ctx.input.preedit.clear();
                 ctx.input.preedit_cursor = None;
+                ctx.ime_reset = true;
             }
             editor.pointer(ctx, id, at);
         }
@@ -842,6 +949,7 @@ impl Widget for TextInput<'_> {
 
         let cursor = editor.cursor;
         let filled = !editor.value.is_empty();
+        let count = counter.then(|| editor.value.chars().count());
         // Assistive technology reads what is committed, not the composition.
         let mut committed = None;
         let composition = (focused && !read_only && !ctx.input.preedit.is_empty()).then(|| {
@@ -982,6 +1090,16 @@ impl Widget for TextInput<'_> {
             true => min_text + 2.0 * pad.0 + 2.0,
             false => 0.0,
         };
+        // A prefix and a suffix take their room beside the text, not out of it.
+        let gap = theme.spacing * 0.75;
+        let mut min_width = min_width;
+        if grouped && min_width > 0.0 {
+            for affix in [&prefix, &suffix] {
+                if !affix.is_empty() {
+                    min_width += ui.measure(affix.clone(), size) + gap;
+                }
+            }
+        }
         let framed = |base: Style| {
             let base = base.w(width).min_w(min_width).px(pad.0);
             let base = base.h(tall.unwrap_or(Sizing::Fixed(height + 2.0 * pad.1)));
@@ -1022,14 +1140,28 @@ impl Widget for TextInput<'_> {
         let muted = theme.muted_foreground;
         let glyph = size + 2.0;
         if grouped {
-            let outer = ui.open(framed(Style::row().gap(theme.spacing * 0.75)), Content::Box);
+            let outer = ui.open(framed(Style::row().gap(gap)), Content::Box);
             if !disabled {
                 ui.ctx.widgets.push((group, outer));
             }
             if let Some(icon) = icon {
                 ui.icon_slot(&icon, glyph, muted);
             }
+            if !prefix.is_empty() {
+                read_text(ui, id.with("prefix"), prefix, size, muted);
+            }
         }
+        // Under a multiline input the count has a line of its own, so it covers no text.
+        let below = multiline && counter;
+        let style = if below {
+            let wrap = Style::column().w(width).gap(gap / 2.0);
+            let wrap = tall.map_or(wrap, |tall| wrap.h(tall));
+            ui.open(wrap, Content::Box);
+            let style = style.w(Sizing::FILL);
+            tall.map_or(style, |_| style.h(Sizing::FILL))
+        } else {
+            style
+        };
         let node = ui.open(style, element);
         let n = &mut ui.ctx.tree.nodes[node as usize];
         n.extent = extent;
@@ -1047,6 +1179,22 @@ impl Widget for TextInput<'_> {
             ui.scrollbar(x, x_state, corner, Scrollbar::Hover);
         }
         ui.ctx.tree.close();
+        let count = count.map(|count| {
+            let over = max_length.is_some_and(|limit| count > limit);
+            let color = if over { theme.danger } else { muted };
+            let text = match max_length {
+                Some(limit) => ui.push_text(format_args!("{count}/{limit}")),
+                None => ui.push_text(count),
+            };
+            (text, color)
+        });
+        if below && let Some((text, color)) = count.clone() {
+            let row = Style::row().w_fill().justify_end().dimmed(&theme, disabled);
+            ui.open(row, Content::Box);
+            read_text(ui, id.with("count"), text, theme.font_size_sm, color);
+            ui.ctx.tree.close();
+            ui.ctx.tree.close();
+        }
         // Only an editable input asks for the IME and soft keyboard; read-only text is still
         // selected and copied through keys and touch.
         if focused && !read_only {
@@ -1055,6 +1203,12 @@ impl Widget for TextInput<'_> {
         // Sets the first baseline so the text aligns with labels in a row.
         ui.ctx.tree.set_baseline(node, crate::paint::baseline_in(&metrics, line));
         if grouped {
+            if !suffix.is_empty() {
+                read_text(ui, id.with("suffix"), suffix, size, muted);
+            }
+            if let Some((text, color)) = count {
+                read_text(ui, id.with("count"), text, theme.font_size_sm, color);
+            }
             if clearable && !read_only && filled {
                 let color = if clear_hover { theme.foreground } else { muted };
                 let button = ui.icon_leaf(IconName::Close, glyph, color);

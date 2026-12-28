@@ -1,4 +1,4 @@
-// Modified by Posta from cpui 0.4.3: snap active menu/list row highlights immediately
+// Modified by Posta from cpui 0.4.3 (c0818e7): snap active menu/list row highlights immediately
 // instead of sliding over `REVEAL`, preventing pointer-tracking lag across menu items.
 //
 //! The background behind the active row of a list or menu.

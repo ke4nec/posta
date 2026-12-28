@@ -6,7 +6,7 @@ use super::{Context, FocusRequest, ScrollState, scroll_px};
 use crate::id::Id;
 use crate::input::{Key, KeySet, Shortcut};
 use crate::inspect::FocusVia;
-use crate::layout::NONE;
+use crate::layout::{NONE, float_bounds};
 
 impl Context {
     /// Claims `keys`, so [`Ui::key_pressed`](crate::Ui::key_pressed) no longer reports them.
@@ -303,7 +303,11 @@ impl Context {
             }
             let parent = child.parent;
             if parent == NONE || child.float.is_some() {
-                let visible = rect.intersect(nodes[0].rect);
+                let window = nodes[0].rect;
+                let shown = child.float.map_or(window, |place| {
+                    float_bounds(place, child.at_pointer, window, self.tree.screen)
+                });
+                let visible = rect.intersect(shown);
                 return (visible.w > 0.0 && visible.h > 0.0).then_some(vertical);
             }
             node = parent;

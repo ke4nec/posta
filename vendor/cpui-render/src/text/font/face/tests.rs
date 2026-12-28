@@ -49,7 +49,9 @@ pub(crate) fn postscript(face: &Face) -> String {
 #[test]
 fn named_instances_of_variable_fonts_are_selected_by_postscript_name() {
     // Since macOS 15 `PingFangSC-Regular` is only a named instance of `PingFangSC-Medium`.
-    let file = FontSpec::Name("苹方-简".into()).resolve().expect("PingFang ships with macOS");
+    let file = FontSpec::Name("PingFang SC".into())
+        .resolve()
+        .expect("PingFang ships with macOS");
     let face = Face::open(&file).expect("PingFang opens");
     let font = face.font();
     if font.named_instances().is_empty() {
@@ -75,7 +77,7 @@ fn named_instances_of_variable_fonts_are_selected_by_postscript_name() {
 #[cfg(target_os = "macos")]
 #[test]
 fn hvgl_only_fonts_get_outlines_from_the_system() {
-    let file = FontSpec::Name("苹方-简".into()).resolve().unwrap();
+    let file = FontSpec::Name("PingFang SC".into()).resolve().unwrap();
     let face = Face::open(&file).expect("PingFang opens");
     let font = face.font();
     let Some(system) = &face.system else {

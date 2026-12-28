@@ -1,4 +1,4 @@
-// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3:
+// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3 (c0818e7):
 // 1. Pass `FontKind::Mono` to `GlyphCache::shaped` when drawing monospaced cell emoji sequences.
 //
 //! Drawing in monospaced cells: single characters, shaped clusters, emoji sequences and
@@ -62,7 +62,8 @@ impl Frame<'_> {
     /// not fit, and any symbol, is scaled down. Shrunk letters and digits keep the baseline, while
     /// shrunk symbols keep the vertical center of their ink. Box drawing and block elements keep
     /// their full size so lines join; when one is as wide as its cell it is also stretched to the
-    /// whole pixels of the cell, so that neighbors meet with no seam.
+    /// whole pixels of the cell, so that neighbors meet with no seam. [`Self::in_row`] does the
+    /// same from row to row.
     ///
     /// A character looks the same in every cell, wherever the cell falls. At a fractional scale
     /// the cells of a row are not all the same distance apart; pass a `cell` from
@@ -322,6 +323,7 @@ impl Frame<'_> {
             widen,
             squeeze: 0,
             fit: 0,
+            fit_y: 0,
             dark,
             // Ink is measured the same however text is antialiased.
             raster: Raster::Grayscale,
@@ -560,14 +562,19 @@ impl Frame<'_> {
         clip: Rect,
     ) -> bool {
         let (kind, style, size) = font.parts();
-        let Some(ligated) = self.glyphs.ligatures(kind, style.italic, size, run) else {
+        let Some(ligated) = self.glyphs.ligatures(kind, style, size, run) else {
             return false;
         };
+        // The cached run serves every weight its font draws, so the widening is not part of it.
+        let widen = match self.glyphs.fonts.is_derived_slot(ligated.slot) {
+            true => 0,
+            false => style.step.max(0) as u8,
+        };
+        let synthesized = (self.slanted(style, ligated.slot), widen);
         for &(at, glyph, dx, dy) in &ligated.glyphs {
             let pen = (x + at as f32 * cell + dx * size, baseline - dy * size);
             // A run is a few symbols long.
             let base = run.chars().nth(at).unwrap_or(' ');
-            let synthesized = (self.slanted(style, ligated.slot), 0);
             self.draw_glyph(
                 synthesized,
                 size,
@@ -593,7 +600,7 @@ fn narrowable(c: char) -> bool {
         )
 }
 
-fn joins_neighbors(c: char) -> bool {
+pub(super) fn joins_neighbors(c: char) -> bool {
     matches!(
         c,
         '\u{2500}'..='\u{257f}'

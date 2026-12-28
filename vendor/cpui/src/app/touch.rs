@@ -50,6 +50,11 @@ pub(super) struct Touch {
 }
 
 impl Touch {
+    /// Whether a finger is tracked.
+    pub(super) fn is_active(&self) -> bool {
+        self.finger.is_some()
+    }
+
     pub(super) fn start(&mut self, id: u64, at: (f32, f32), now: Instant, ctx: &mut Context) {
         if let Some(finger) = &mut self.finger {
             if self.second.is_none() && !finger.pinched {

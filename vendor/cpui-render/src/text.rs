@@ -42,6 +42,11 @@ pub(crate) mod fontconfig {
     }
 
     #[cfg_attr(target_vendor = "apple", allow(dead_code))]
+    pub(crate) fn files_named(_target: &str) -> Option<Vec<std::path::PathBuf>> {
+        None
+    }
+
+    #[cfg_attr(target_vendor = "apple", allow(dead_code))]
     pub(crate) fn available() -> bool {
         false
     }
@@ -358,7 +363,7 @@ fn finite_spacing(spacing: f32) -> f32 {
 /// Weight, italic and figures.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct FontStyle {
-    /// Hundreds of weight units from regular, from -3 to 5.
+    /// Tens of weight units from regular, from -30 to 50.
     pub(crate) step: i8,
     pub(crate) italic: bool,
     /// Tabular figures.
@@ -368,6 +373,11 @@ pub(crate) struct FontStyle {
 }
 
 /// How heavy the strokes of text are, from 100 to 900.
+///
+/// A weight is drawn to the nearest 10. A font with a weight axis takes it as it is; one without
+/// takes the face of its family nearest it without going past it, and widens the rest; lighter
+/// than regular with no such face, the one for the nearest hundred. Only so many weights are
+/// open at once: past that, further ones are drawn at the nearest hundred.
 ///
 /// # Examples
 ///
@@ -401,7 +411,7 @@ impl FontWeight {
     /// 900.
     pub const BLACK: FontWeight = FontWeight(900);
 
-    /// Returns the distance from regular in hundreds, from -3 to 5.
+    /// Returns the distance from regular in tens, from -30 to 50.
     pub(crate) const fn step(self) -> i8 {
         let weight = if self.0 < 100 {
             100
@@ -410,7 +420,7 @@ impl FontWeight {
         } else {
             self.0
         };
-        ((weight + 50) / 100) as i8 - 4
+        ((weight + 5) / 10) as i8 - 40
     }
 }
 

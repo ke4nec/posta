@@ -38,7 +38,7 @@ fn lean(font: &str, italic: bool, c: char) -> (f32, f32) {
         let text = c.to_string();
         frame.text(
             Font {
-                weight: FontWeight((400 + i16::from(style.step) * 100) as u16),
+                weight: FontWeight((400 + i16::from(style.step) * 10) as u16),
                 italic: style.italic,
                 ..Font::mono(30.0)
             },
@@ -186,14 +186,14 @@ fn bold_is_heavier_and_not_narrower() {
             renderer.draw(|frame| {
                 let all = frame.bounds();
                 let style = FontStyle {
-                    step: if bold { 3 } else { 0 },
+                    step: if bold { 30 } else { 0 },
                     italic: false,
                     tabular: false,
                     spacing: 0,
                 };
                 advance = frame.advance(
                     Font {
-                        weight: FontWeight((400 + i16::from(style.step) * 100) as u16),
+                        weight: FontWeight((400 + i16::from(style.step) * 10) as u16),
                         italic: style.italic,
                         ..Font::ui(30.0)
                     },
@@ -202,7 +202,7 @@ fn bold_is_heavier_and_not_narrower() {
                 let text = c.to_string();
                 frame.text(
                     Font {
-                        weight: FontWeight((400 + i16::from(style.step) * 100) as u16),
+                        weight: FontWeight((400 + i16::from(style.step) * 10) as u16),
                         italic: style.italic,
                         ..Font::ui(30.0)
                     },
@@ -241,7 +241,7 @@ fn faux_bold_thickens_every_letter() {
                 renderer.draw(|frame| {
                     let all = frame.bounds();
                     let style = FontStyle {
-                        step: if bold { 3 } else { 0 },
+                        step: if bold { 30 } else { 0 },
                         italic: false,
                         tabular: false,
                         spacing: 0,
@@ -250,7 +250,7 @@ fn faux_bold_thickens_every_letter() {
                     let white = Color::hex(0xffffff);
                     frame.text(
                         Font {
-                            weight: FontWeight((400 + i16::from(style.step) * 100) as u16),
+                            weight: FontWeight((400 + i16::from(style.step) * 10) as u16),
                             italic: style.italic,
                             ..Font::ui(30.0)
                         },
@@ -415,18 +415,20 @@ fn nothing_is_drawn_outside_within() {
 #[cfg(target_os = "macos")]
 #[test]
 fn system_outline_glyphs_sit_on_the_baseline() {
+    use text::system_outline::Shape;
+
     // `中` spans about 0.82 em above to 0.11 em below the baseline, `一` 0.33 to 0.40 em above.
-    let file = FontSpec::Name("苹方-简".into()).resolve().unwrap();
+    let file = FontSpec::Name("PingFang SC".into()).resolve().unwrap();
     let face = text::font::Face::open(&file).unwrap();
     let Some(system) = &face.system else {
         return; // Older macOS PingFang is read here.
     };
-    let zhong = system.fill(face.glyph('中'), 100.0, 0.0, (0.0, 1.0), 0.0).unwrap();
+    let zhong = system.fill(face.glyph('中'), 100.0, 0.0, Shape::UPRIGHT, 0.0).unwrap();
     assert!((80..=84).contains(&zhong.top), "{}", zhong.top);
     assert!((92..=96).contains(&zhong.height), "{}", zhong.height);
-    let yi = system.fill(face.glyph('一'), 100.0, 0.0, (0.0, 1.0), 0.0).unwrap();
+    let yi = system.fill(face.glyph('一'), 100.0, 0.0, Shape::UPRIGHT, 0.0).unwrap();
     assert!((40..=41).contains(&yi.top), "{}", yi.top);
-    assert!(system.fill(face.glyph(' '), 100.0, 0.0, (0.0, 1.0), 0.0).is_none());
+    assert!(system.fill(face.glyph(' '), 100.0, 0.0, Shape::UPRIGHT, 0.0).is_none());
     // Stroke interiors are solid.
     assert!(zhong.data.iter().any(|&a| a > 250));
 }
@@ -435,7 +437,7 @@ fn system_outline_glyphs_sit_on_the_baseline() {
 #[test]
 fn pingfang_draws_as_the_ui_font() {
     // PingFang draws even though its glyphs are only in `hvgl`.
-    let ui = FontSpec::Name("苹方-简".into());
+    let ui = FontSpec::Name("PingFang SC".into());
     assert_eq!(ui.check(), Ok(()));
     let mut renderer = Renderer::offscreen_with(80.0, 40.0, 1.0, Color::hex(0), &fonts(&[ui], &[]))
         .expect("the test machine has system fonts");
@@ -763,7 +765,7 @@ fn hangul_shows_on_windows_in_text_and_outlines() {
         for kind in [crate::FontKind::Ui, crate::FontKind::Mono] {
             let regular = fonts.resolve(kind, false, c).1;
             // Bold is 3 hundreds above regular.
-            let bold = fonts.resolve_weighted(kind, 3, false, c).1;
+            let bold = fonts.resolve_weighted(kind, 30, false, c).1;
             assert!(regular != 0 && bold != 0, "{kind:?} {c}");
         }
     }
@@ -835,7 +837,7 @@ fn ink_of(fonts: &FontSet, kind: FontKind, style: FontStyle, c: char) -> (u32, f
         let white = Color::hex(0xffffff);
         advance = frame.text(
             Font {
-                weight: FontWeight((400 + i16::from(style.step) * 100) as u16),
+                weight: FontWeight((400 + i16::from(style.step) * 10) as u16),
                 italic: style.italic,
                 ..Font::new(kind, 30.0)
             },
@@ -858,7 +860,7 @@ fn faux_bold_is_heavier_and_wider() {
         &[],
     );
     let bold = FontStyle {
-        step: 3,
+        step: 30,
         italic: false,
         tabular: false,
         spacing: 0,
@@ -892,10 +894,12 @@ fn ink_grows_with_each_weight() {
             };
             ink_of(&set, FontKind::Ui, style, 'H').0
         };
-        let (regular, medium, bold, black) = (ink(0), ink(1), ink(3), ink(5));
-        assert!(regular < medium && medium < bold && bold < black, "{path}");
+        let (regular, between, medium) = (ink(0), ink(5), ink(10));
+        assert!(regular < between && between < medium, "{path}");
+        let (bold, black) = (ink(30), ink(50));
+        assert!(medium < bold && bold < black, "{path}");
         // Strokes are never thinned: a font without lighter weights stays as it is.
-        assert!(ink(-3) <= regular, "{path}");
+        assert!(ink(-30) <= regular, "{path}");
     }
 }
 
@@ -920,8 +924,13 @@ fn built_in_fonts_reach_other_weights() {
     );
     // Nothing is lighter than regular.
     assert_eq!(width(FontWeight::LIGHT), regular);
-    // Weights are rounded to a hundred.
-    assert_eq!(width(FontWeight(640)), semibold);
+    // Weights in between count too, to the nearest ten.
+    let between = width(FontWeight(450));
+    assert!(
+        regular < between && between < width(FontWeight::MEDIUM),
+        "{between}"
+    );
+    assert_eq!(width(FontWeight(604)), semibold);
 }
 
 /// Monospaced italics without an italic face slant the upright glyphs, fallback CJK included.
@@ -946,7 +955,7 @@ fn monospaced_italics_slant_without_an_italic_face() {
             let at = (5.0, 32.0);
             frame.cell_char(
                 Font {
-                    weight: FontWeight((400 + i16::from(style.step) * 100) as u16),
+                    weight: FontWeight((400 + i16::from(style.step) * 10) as u16),
                     italic: style.italic,
                     ..Font::mono(30.0)
                 },

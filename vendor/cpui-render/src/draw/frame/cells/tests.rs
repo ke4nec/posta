@@ -469,3 +469,41 @@ fn spare_cells_expand_wide_glyphs_without_shifting_narrow_ones() {
     assert!(*overwide.first().unwrap() >= 10 && *overwide.last().unwrap() < 30);
     assert!(overwide.len() > columns_of(&draw(one, '❖')).len());
 }
+
+/// A test font whose vertical line fills its line box, from 800 units above the baseline to 200
+/// below.
+fn line_font() -> FontSpec {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    let bytes = BYTES.get_or_init(|| {
+        font_with_glyphs(
+            "TestLines",
+            &[
+                ('0', 500, [100, 0, 400, 700]),
+                ('│', 500, [200, -200, 300, 800]),
+            ],
+        )
+    });
+    FontSpec::Bytes(bytes)
+}
+
+#[test]
+fn lines_in_adjacent_rows_meet_at_any_row_height() {
+    let mono = [line_font()];
+    let ink = Color::hex(0xffffff);
+    // A row taller than the line box, at a whole scale and at one that splits pixels.
+    for (scale, row) in [(1.0, 17.0), (1.5, 15.0)] {
+        let image = render(scale, &mono, |frame| {
+            let clip = frame.bounds();
+            for k in 0..2 {
+                let top = 2.0 + k as f32 * row;
+                frame.in_row(top, row, |frame| {
+                    let font = Font::mono(10.0);
+                    frame.cell_char(font, (10.0, top + 8.0), 5.0, 1, '│', ink, clip);
+                });
+            }
+        });
+        let edge = |y: f32| (y * scale).round() as usize;
+        let expected: Vec<_> = (edge(2.0)..edge(2.0 + 2.0 * row)).collect();
+        assert_eq!(rows_of(&image), expected, "scale {scale}, row {row}");
+    }
+}

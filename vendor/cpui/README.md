@@ -41,6 +41,10 @@ CPUI is a native UI framework for Rust desktop applications. It renders entirely
 ```toml
 [dependencies]
 cpui = "0.4.3"
+
+# Debug builds are too slow to animate unless dependencies are optimized.
+[profile.dev.package."*"]
+opt-level = 2
 ```
 
 ```rust

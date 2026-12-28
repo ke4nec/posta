@@ -108,6 +108,8 @@ pub struct CustomArea {
     height: Sizing,
     opaque: bool,
     revision: Option<u64>,
+    /// Painted again on every refresh; see [`CustomArea::animated`].
+    animated: bool,
     focusable: bool,
     /// Taken from the rest of the window while it has focus.
     keys: KeySet,
@@ -127,6 +129,7 @@ impl CustomArea {
             height,
             opaque: false,
             revision: None,
+            animated: false,
             focusable: false,
             keys: KeySet::of(&[]),
             ime: false,
@@ -165,6 +168,48 @@ impl Element<'_, '_, CustomArea> {
     /// ```
     pub fn revision(mut self, revision: u64) -> Self {
         self.spec().revision = Some(revision);
+        self
+    }
+
+    /// Paints the area again on every refresh while it shows, without running
+    /// [`ui`](crate::App::ui) again: for a waveform, a meter or other art that moves on its own,
+    /// this costs far less than [`Ui::request_repaint`].
+    ///
+    /// [`App::paint`](crate::App::paint) draws each of these frames, so it reads what changes
+    /// itself, such as a clock or a shared sample buffer. `ui` runs, and what it declares
+    /// changes, only when something else asks for a frame: input, a timer, a
+    /// [`Waker`](crate::Waker) or another animation. A [revision](Self::revision) is ignored.
+    /// In a browser, where the standard clock is not available, the `web-time` crate has one.
+    ///
+    /// In a window, the frames follow the screen's refresh. [`Context::frame`](crate::Context::frame)
+    /// runs `ui` every time and reports [`repaint`](crate::FrameOutput::repaint).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Instant;
+    ///
+    /// use cpui::{App, Color, Frame, Rect, Sizing, Ui};
+    ///
+    /// struct Pulse {
+    ///     start: Instant,
+    /// }
+    ///
+    /// impl App for Pulse {
+    ///     fn ui(&mut self, ui: &mut Ui<'_>) {
+    ///         ui.custom_area(0, Sizing::FILL, 48).animated();
+    ///     }
+    ///
+    ///     fn paint(&mut self, _tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+    ///         let phase = self.start.elapsed().as_secs_f32().fract();
+    ///         let bar = Rect::new(rect.x, rect.y, rect.w * phase, rect.h);
+    ///         frame.rect(bar, Color::hex(0x2563eb));
+    ///     }
+    /// }
+    /// # cpui::doctest::run(Pulse { start: Instant::now() });
+    /// ```
+    pub fn animated(mut self) -> Self {
+        self.spec().animated = true;
         self
     }
 
@@ -308,9 +353,13 @@ impl Widget for CustomArea {
         let style = style.focus_ring(&theme, response.ring);
         let content = Content::Custom {
             key: self.tag,
-            revision: self.revision,
+            // An animated area changes every time it is painted.
+            revision: self.revision.filter(|_| !self.animated),
         };
         let node = ui.leaf(style, (0.0, 0.0), content);
+        if self.animated {
+            ui.ctx.animated.push(node);
+        }
         ui.widget(id, node, self.passive);
         if self.focusable {
             ui.focus_order(id, node);

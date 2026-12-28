@@ -1,6 +1,3 @@
-// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3:
-// 1. `walk` reads each entry's kind from the entry itself, saving a file query per font.
-//
 //! Font file lookup by name: CoreText on Apple platforms, fontconfig on Linux, and file names in
 //! the usual font directories otherwise. Each `unsafe` block has a `// SAFETY:` comment.
 
@@ -24,7 +21,7 @@ use super::generic::GenericFamily;
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FontSpec {
-    /// A font or family name, such as `Menlo`, `Helvetica` or `苹方-简`.
+    /// A font or family name, such as `Menlo`, `Helvetica` or `PingFang SC`.
     ///
     /// On Apple platforms `CoreText` resolves family, PostScript and localized names. On Linux
     /// fontconfig also resolves generic names and aliases. Elsewhere file name prefixes match,
@@ -141,7 +138,7 @@ impl FontSpec {
 
 #[cfg(target_vendor = "apple")]
 pub(crate) fn resolve_name(name: &str) -> Option<FontFile> {
-    exact_font(name).or_else(|| find_family(name).map(|family| family.file.clone()))
+    exact_font(name).or_else(|| find_family(name))
 }
 
 /// Looks `name` up exactly: CoreText, then the system interface fonts.
@@ -222,46 +219,74 @@ pub(crate) fn resolve_name(name: &str) -> Option<FontFile> {
     if let Some(found) = super::fontconfig::lookup(name, false, false) {
         return Some(found.file);
     }
-    let family = || find_family(name).map(|family| family.file.clone());
     // Scanning directories would bring back fonts the fontconfig configuration excludes.
     if super::fontconfig::available() {
-        return family();
+        return find_family(name);
     }
-    resolve_file_name(name).or_else(family)
+    resolve_file_name(name).or_else(|| find_family(name))
 }
 
-/// Returns (normalized file name, path) for all files in the font directories.
-///
-/// Scanned once: fonts installed while running appear after a restart.
+/// The files in the font directories, and the fonts that lookups by file name found in them.
 #[cfg(not(target_vendor = "apple"))]
-pub(super) fn font_index() -> &'static [(String, PathBuf)] {
-    static INDEX: std::sync::OnceLock<Vec<(String, PathBuf)>> = std::sync::OnceLock::new();
-    INDEX.get_or_init(|| {
+struct FontFiles {
+    /// (normalized file name, path), sorted by path.
+    index: std::sync::Arc<Vec<(String, PathBuf)>>,
+    /// Kept by normalized name, as ranking opens every matching file.
+    found: std::collections::HashMap<String, Option<FontFile>>,
+}
+
+#[cfg(not(target_vendor = "apple"))]
+impl FontFiles {
+    fn read() -> FontFiles {
         let mut files = Vec::new();
         for dir in font_dirs() {
             walk(&dir, &mut files, 0);
         }
         // Sort so that the pick among several matches is stable.
         files.sort_by(|a, b| a.1.cmp(&b.1));
-        files
-    })
+        FontFiles {
+            index: files.into(),
+            found: Default::default(),
+        }
+    }
+
+    /// The files last read, once they have been.
+    fn last() -> std::sync::MutexGuard<'static, Option<FontFiles>> {
+        static LAST: std::sync::Mutex<Option<FontFiles>> = std::sync::Mutex::new(None);
+        LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
-/// Finds a font in a file whose name starts with `name`, remembering the answer: the index is
-/// read once, and ranking opens every matching file.
+/// Reads the font directories again, for lookups by file name too, and returns (normalized file
+/// name, path) for all files in them.
+#[cfg(not(target_vendor = "apple"))]
+pub(super) fn read_font_files() -> std::sync::Arc<Vec<(String, PathBuf)>> {
+    let files = FontFiles::read();
+    let index = files.index.clone();
+    *FontFiles::last() = Some(files);
+    index
+}
+
+/// Finds a font in a file whose name starts with `name`, remembering the answer until the font
+/// directories are read again.
 #[cfg(not(target_vendor = "apple"))]
 fn resolve_file_name(name: &str) -> Option<FontFile> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, PoisonError};
-
-    static FOUND: Mutex<Option<HashMap<String, Option<FontFile>>>> = Mutex::new(None);
-    let lock = || FOUND.lock().unwrap_or_else(PoisonError::into_inner);
     let key = normalize(name);
-    if let Some(found) = lock().as_ref().and_then(|found| found.get(&key)) {
-        return found.clone();
+    let index = {
+        let mut last = FontFiles::last();
+        let files = last.get_or_insert_with(FontFiles::read);
+        if let Some(found) = files.found.get(&key) {
+            return found.clone();
+        }
+        files.index.clone()
+    };
+    let found = by_file_name(&index, name);
+    // Another thread may have read the directories meanwhile.
+    if let Some(files) = FontFiles::last().as_mut()
+        && std::sync::Arc::ptr_eq(&files.index, &index)
+    {
+        files.found.insert(key, found.clone());
     }
-    let found = by_file_name(font_index(), name);
-    lock().get_or_insert_with(HashMap::new).insert(key, found.clone());
     found
 }
 
@@ -371,12 +396,11 @@ fn walk(dir: &std::path::Path, out: &mut Vec<(String, PathBuf)>, depth: usize) {
 
     for entry in entries.flatten() {
         let path = entry.path();
-        // The entry says what it is; only a link to a folder needs another query to follow it.
-        let folder = match entry.file_type() {
-            Ok(kind) if !kind.is_symlink() => kind.is_dir(),
-            _ => path.is_dir(),
-        };
-        if folder {
+        // The listing knows the kind, except where a link leads.
+        let dir = entry
+            .file_type()
+            .is_ok_and(|kind| kind.is_dir() || (kind.is_symlink() && path.is_dir()));
+        if dir {
             walk(&path, out, depth + 1);
             continue;
         }

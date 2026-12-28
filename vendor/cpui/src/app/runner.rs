@@ -356,6 +356,9 @@ impl<A: App> Runner<A> {
         if let Some((_, parent)) = &parent {
             platform::set_parent(&window, parent);
         }
+        if transparent {
+            platform::cover_window(&window);
+        }
         // A window opened over a hidden one shows with it.
         let parent_visible = parent
             .as_ref()
@@ -464,8 +467,7 @@ impl<A: App> Runner<A> {
     /// Reads native input that arrived between frames, for either redraw source.
     fn redraw_frame(&mut self, event_loop: &ActiveEventLoop, index: usize, app_frame: bool) {
         let view = &mut self.views[index];
-        let window = view.window().cloned();
-        platform::take_text(window.as_deref(), &mut view.ctx.input, self.shared.trace);
+        view.read_text(self.shared.trace);
         view.read_touchpad();
         #[cfg(any(windows, target_os = "macos"))]
         view.read_drops();
@@ -484,6 +486,7 @@ impl<A: App> Runner<A> {
             return;
         };
         let shown = !was_shown && view.shown;
+        view.draw_popups(event_loop, &mut self.app);
         // The screens are watched once the app reads them.
         if !self.screens_watched && view.ctx.monitors.get().is_some() {
             self.screens_watched = true;
@@ -688,6 +691,8 @@ pub(super) fn closing(windows: &[(Window, Option<Window>)], window: Window) -> V
 impl<A: App> ApplicationHandler<Event> for Runner<A> {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         let trace = self.shared.trace;
+        // Whatever it is, what `ui` shows may depend on it.
+        self.views.iter().for_each(|view| view.changed.set(true));
         match event {
             Event::Wake => {
                 self.update(event_loop, false);
@@ -702,6 +707,7 @@ impl<A: App> ApplicationHandler<Event> for Runner<A> {
             }
             Event::Screens => {
                 for view in &mut self.views {
+                    view.popups.forget_screen();
                     if view.ctx.monitors.take().is_some() {
                         view.redraw();
                     }
@@ -774,13 +780,30 @@ impl<A: App> ApplicationHandler<Event> for Runner<A> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let trace = self.shared.trace;
         let Some(index) = self.find(id) else {
+            let popup = self.views.iter_mut().find_map(|view| {
+                let index = view.popups.index_of(id)?;
+                Some((view, index))
+            });
+            if let Some((view, popup)) = popup {
+                view.popup_event(popup, event, trace);
+            }
             return;
         };
-        let trace = self.shared.trace;
         let view = &mut self.views[index];
+        // winit 0.30 on macOS may send `Focused(true)` before the queued creation-time
+        // `Focused(false)` and no `true` after it: ask the window instead.
+        #[cfg(target_os = "macos")]
+        let event = match (event, view.window()) {
+            (WindowEvent::Focused(_), Some(window)) => WindowEvent::Focused(window.has_focus()),
+            (event, _) => event,
+        };
         if let Some(surface) = &mut view.surface {
             surface.access.process_event(&surface.window, &event);
+        }
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            view.changed.set(true);
         }
         if trace && !matches!(event, WindowEvent::RedrawRequested) {
             match &event {

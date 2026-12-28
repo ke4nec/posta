@@ -89,7 +89,7 @@ fn japanese_han_and_its_bold_come_from_a_japanese_font() {
             assert_ne!(glyph, 0, "{c}");
             // MS Gothic, the last resort on Windows, has no bold of its own.
             if !japanese.path.ends_with("msgothic.ttc") {
-                let (bold, _, widened) = fonts.resolve_weighted(kind, 3, false, c);
+                let (bold, _, widened) = fonts.resolve_weighted(kind, 30, false, c);
                 assert!(bold != slot && widened == 0, "{c}: a heavier face");
             }
         }
@@ -154,7 +154,7 @@ fn a_monospaced_font_draws_italics_with_its_own_italic() {
     assert_ne!(italic.0, regular.0);
     assert!(fonts.is_italic_slot(italic.0) && !fonts.is_italic_slot(regular.0));
     // So does its bold, which is then not slanted again.
-    let (bold, _, widened) = fonts.resolve_weighted(FontKind::Mono, 3, true, 'a');
+    let (bold, _, widened) = fonts.resolve_weighted(FontKind::Mono, 30, true, 'a');
     assert!(fonts.is_italic_slot(bold) && widened == 0);
     // Proportional text has no italic of its own: it is slanted.
     let ui = fonts.resolve(FontKind::Ui, false, 'a');
@@ -523,7 +523,7 @@ fn a_configured_color_emoji_font_draws_its_emoji_in_every_kind() {
             for c in ['⭐', '😀'] {
                 assert_eq!(fonts.resolve(kind, false, c).0, slot, "{c} in {kind:?}");
                 // Color emoji have no weight.
-                assert_eq!(fonts.resolve_weighted(kind, 3, false, c).0, slot, "{c}");
+                assert_eq!(fonts.resolve_weighted(kind, 30, false, c).0, slot, "{c}");
             }
             // An emoji it lacks, and text, come from the fonts that have them.
             for c in ['✅', 'a'] {
@@ -624,7 +624,7 @@ fn bold_uses_the_weight_the_font_provides() {
     // Interface Latin comes from SF (axis), Chinese from PingFang (instances up to Semibold 600).
     for (c, gained) in [('A', 300.0), ('中', 200.0)] {
         let (regular, _) = fonts.resolve(FontKind::Ui, false, c);
-        let (slot, glyph, style) = fonts.resolve_weighted(FontKind::Ui, 3, false, c);
+        let (slot, glyph, style) = fonts.resolve_weighted(FontKind::Ui, 30, false, c);
         assert_eq!(style, 0, "{c}");
         assert_ne!(slot, regular, "{c}");
         assert_ne!(glyph, 0, "{c}");
@@ -632,12 +632,12 @@ fn bold_uses_the_weight_the_font_provides() {
         assert_eq!(fonts.face(slot).unwrap().gained, gained, "{c}");
     }
     let (regular, _) = fonts.resolve(STACK, false, 'A');
-    let (slot, _, style) = fonts.resolve_weighted(STACK, 3, false, 'A');
+    let (slot, _, style) = fonts.resolve_weighted(STACK, 30, false, 'A');
     assert_eq!(style, 0);
     assert_ne!(slot, regular);
     // A derived bold is its own end: it derives nothing more.
     let count = fonts.slots.len();
-    assert_eq!(fonts.weighted(slot, 3), None);
+    assert_eq!(fonts.weighted(slot, 30), None);
     assert_eq!(fonts.slots.len(), count);
 
     // Monaco has no siblings: bold keeps the slot, even below regular weight.
@@ -651,8 +651,8 @@ fn bold_uses_the_weight_the_font_provides() {
         );
         let (slot, glyph) = fonts.resolve(FontKind::Mono, false, 'A');
         assert_eq!(
-            fonts.resolve_weighted(FontKind::Mono, 3, false, 'A'),
-            (slot, glyph, 3),
+            fonts.resolve_weighted(FontKind::Mono, 30, false, 'A'),
+            (slot, glyph, 30),
             "{weight}"
         );
     }
@@ -665,7 +665,7 @@ fn bold_emoji_keep_their_glyph() {
     let emoji = fonts.resolve(FontKind::Ui, false, '😀');
     if emoji.1 != 0 {
         assert_eq!(
-            fonts.resolve_weighted(FontKind::Ui, 3, false, '😀'),
+            fonts.resolve_weighted(FontKind::Ui, 30, false, '😀'),
             (emoji.0, emoji.1, 0)
         );
     }
@@ -696,7 +696,7 @@ fn bold_uses_the_bold_file_next_to_the_regular_one() {
     }
     let mut fonts = fonts_with(&[FontSpec::Path(regular)], &[], &[], (400, 400, 400));
     let (regular, _) = fonts.resolve(FontKind::Mono, false, 'A');
-    let (slot, _, style) = fonts.resolve_weighted(FontKind::Mono, 3, false, 'A');
+    let (slot, _, style) = fonts.resolve_weighted(FontKind::Mono, 30, false, 'A');
     assert_eq!(style, 0);
     assert_ne!(slot, regular);
     let face = fonts.face(slot).unwrap();
@@ -800,7 +800,7 @@ fn the_system_names_a_font_for_scripts_the_fallbacks_lack() {
         assert!(blank.is_empty(), "{kind:?}: {blank:?}");
     }
     // Bold keeps the font found, widened or at its own weight.
-    let (slot, glyph, _) = fonts.resolve_weighted(FontKind::Ui, 3, false, 'ก');
+    let (slot, glyph, _) = fonts.resolve_weighted(FontKind::Ui, 30, false, 'ก');
     assert!(glyph != 0 && fonts.face(slot).is_some());
 }
 
@@ -847,4 +847,19 @@ fn a_font_already_open_serves_a_character_before_the_system_is_asked() {
         asked,
         "no lookup for a face already open"
     );
+}
+
+#[test]
+fn fine_weights_leave_slots_for_fallback_fonts() {
+    const INTER: &[u8] = include_bytes!("../../../../../assets/fonts/Inter-Regular.ttf");
+    const SEMIBOLD: &[u8] = include_bytes!("../../../../../assets/fonts/Inter-SemiBold.ttf");
+    let specs = [FontSpec::Bytes(INTER), FontSpec::Bytes(SEMIBOLD)];
+    let mut fonts = fonts_with(&specs, &[], &[], (400, 400, 400));
+    let (regular, _) = fonts.resolve(FontKind::Ui, false, 'A');
+    while fonts.slots.len() < super::weight::FINE_WEIGHT_SLOTS {
+        fonts.slots.push(Slot::Pending(Choices::files(Vec::new()), 0));
+    }
+    // 750 is drawn as 800, in the one slot.
+    let taken = fonts.weighted(regular, 35);
+    assert!(taken.is_some() && taken == fonts.weighted(regular, 40));
 }

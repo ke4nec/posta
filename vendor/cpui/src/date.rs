@@ -1,6 +1,7 @@
 //! Calendar dates and times of day.
 
 use std::fmt;
+use std::str::FromStr;
 
 /// A proleptic Gregorian date without a time or time zone.
 ///
@@ -138,6 +139,31 @@ impl Date {
         other.to_days() - self.to_days()
     }
 
+    /// The week by ISO 8601, as the year it belongs to and its number from 1 to 53.
+    ///
+    /// Weeks start on Monday, and the first of a year is the one with its first Thursday, so the
+    /// year can differ from that of the date.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use cpui::Date;
+    ///
+    /// let date = Date::new(2025, 12, 29).unwrap();
+    /// assert_eq!(date.iso_week(), (2026, 1));
+    /// ```
+    pub const fn iso_week(self) -> (i32, u8) {
+        // A week belongs to the year of its Thursday.
+        let thursday = Date::from_days(self.to_days() + 3 - self.weekday() as i64);
+        let first = Date {
+            year: thursday.year,
+            month: 1,
+            day: 1,
+        };
+        let week = (thursday.to_days() - first.to_days()) / 7 + 1;
+        (thursday.year, week as u8)
+    }
+
     /// Returns the date `days` days later (earlier if negative), clamped to the years 1–9999.
     ///
     /// # Examples
@@ -243,6 +269,45 @@ impl fmt::Display for Date {
     }
 }
 
+/// The error of parsing a [`Date`] from text that is not one.
+///
+/// # Examples
+///
+/// ```
+/// use cpui::{Date, ParseDateError};
+///
+/// let error: ParseDateError = "2026-02-30".parse::<Date>().unwrap_err();
+/// assert_eq!(error.to_string(), "invalid date");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseDateError(());
+
+impl fmt::Display for ParseDateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid date")
+    }
+}
+
+impl std::error::Error for ParseDateError {}
+
+/// Reads the text `Display` writes, `YYYY-MM-DD`, and nothing else.
+impl FromStr for Date {
+    type Err = ParseDateError;
+
+    fn from_str(s: &str) -> Result<Date, ParseDateError> {
+        let parsed = match s.as_bytes() {
+            [y @ .., b'-', m0, m1, b'-', d0, d1] if y.len() == 4 => {
+                let (year, month, day) = (digits(y), digits(&[*m0, *m1]), digits(&[*d0, *d1]));
+                year.zip(month)
+                    .zip(day)
+                    .and_then(|((y, m), d)| Date::new(y.into(), m as u8, d as u8))
+            }
+            _ => None,
+        };
+        parsed.ok_or(ParseDateError(()))
+    }
+}
+
 /// A time of day, to the minute, without a date or time zone.
 ///
 /// The value of [`Ui::time_input`](crate::Ui::time_input). Ordered by time; displays as `09:05`.
@@ -311,6 +376,50 @@ impl fmt::Display for Time {
     }
 }
 
+/// The error of parsing a [`Time`] from text that is not one.
+///
+/// # Examples
+///
+/// ```
+/// use cpui::{Time, ParseTimeError};
+///
+/// let error: ParseTimeError = "24:00".parse::<Time>().unwrap_err();
+/// assert_eq!(error.to_string(), "invalid time");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseTimeError(());
+
+impl fmt::Display for ParseTimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid time")
+    }
+}
+
+impl std::error::Error for ParseTimeError {}
+
+/// Reads the text `Display` writes, `HH:MM` on the 24-hour clock, and nothing else.
+impl FromStr for Time {
+    type Err = ParseTimeError;
+
+    fn from_str(s: &str) -> Result<Time, ParseTimeError> {
+        let parsed = match s.as_bytes() {
+            [h0, h1, b':', m0, m1] => {
+                let (hour, minute) = (digits(&[*h0, *h1]), digits(&[*m0, *m1]));
+                hour.zip(minute).and_then(|(h, m)| Time::new(h as u8, m as u8))
+            }
+            _ => None,
+        };
+        parsed.ok_or(ParseTimeError(()))
+    }
+}
+
+/// The number written by up to four ASCII digits, and nothing else.
+fn digits(text: &[u8]) -> Option<u16> {
+    text.iter().try_fold(0, |n, &b| {
+        b.is_ascii_digit().then(|| n * 10 + u16::from(b - b'0'))
+    })
+}
+
 const fn days_in_month(year: i32, month: u8) -> u8 {
     match month {
         4 | 6 | 9 | 11 => 30,
@@ -330,6 +439,30 @@ pub(crate) fn utc_date(seconds: i64) -> (i32, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weeks_around_new_year_belong_to_the_year_of_their_thursday() {
+        for (date, week) in [
+            ("2025-12-29", (2026, 1)),
+            ("2027-01-03", (2026, 53)),
+            ("2027-01-04", (2027, 1)),
+        ] {
+            assert_eq!(date.parse::<Date>().unwrap().iso_week(), week, "{date}");
+        }
+    }
+
+    #[test]
+    fn only_what_display_writes_parses_back() {
+        let date = Date::new(2026, 3, 9).unwrap();
+        assert_eq!("2026-03-09".parse(), Ok(date));
+        assert_eq!("09:05".parse(), Ok(Time::new(9, 5).unwrap()));
+        for text in ["2026-3-9", "+026-03-09", "2026-02-30", "2026-03-09 "] {
+            assert!(text.parse::<Date>().is_err(), "{text:?}");
+        }
+        for text in ["9:05", "24:00", "09:60", "09:05:00"] {
+            assert!(text.parse::<Time>().is_err(), "{text:?}");
+        }
+    }
 
     #[test]
     fn days_round_trip_across_centuries_and_leap_years() {

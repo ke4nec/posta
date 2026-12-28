@@ -1,4 +1,4 @@
-// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3:
+// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3 (c0818e7):
 // 1. Added `FontSet::isolate_mono` to keep configured UI fonts out of the monospaced fallback chain
 //    and monospaced color-emoji resolution without affecting UI color-emoji fonts.
 // 2. Added `Fonts::mono_configured_emoji`, `Fonts::emoji_face_for`, and `isolate_mono` handling.

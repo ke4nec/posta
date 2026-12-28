@@ -3,7 +3,8 @@
 //! Lines break where the Unicode line breaking algorithm allows (see [`breaks`]) and at `\n`. An
 //! unbreakable run wider than the line is split by grapheme. Trailing spaces take no width. Punctuation
 //! squeezed across a seam is measured squeezed (see [`joint`]). Text in styled runs measures
-//! each range by its runs and may keep a run on one line (see [`Measure`]).
+//! each range by its runs and may keep a run on one line (see [`Measure`]). Text may also break
+//! between any two characters (see [`Measure::anywhere`]).
 
 use std::iter::Peekable;
 use std::ops::Range;
@@ -162,6 +163,12 @@ pub(crate) trait Measure {
     fn whole_line(&self) -> bool {
         false
     }
+
+    /// Whether a line may break between any two characters, as hashes and other long values
+    /// are shown, not only where words end. Such lines are measured whole.
+    fn anywhere(&self) -> bool {
+        false
+    }
 }
 
 impl<F: FnMut(&str) -> f32> Measure for F {
@@ -171,11 +178,15 @@ impl<F: FnMut(&str) -> f32> Measure for F {
 }
 
 /// Measures a display label with its font. Tracked text measures the actual candidate line,
-/// including gaps across words and the paragraph direction used when drawing it.
+/// including gaps across words and the paragraph direction used when drawing it. So does text with
+/// [`marks_need_lines`].
 pub(crate) struct LabelMeasure<'a> {
     fonts: &'a cpui_render::FontSystem,
     font: cpui_render::Font,
     paragraphs: Paragraphs<'a>,
+    /// Whether to measure lines whole, as they are drawn.
+    whole: bool,
+    pub(crate) anywhere: bool,
 }
 
 impl<'a> LabelMeasure<'a> {
@@ -188,23 +199,37 @@ impl<'a> LabelMeasure<'a> {
             fonts,
             font,
             paragraphs: Paragraphs::new(text),
+            whole: font.letter_spacing != 0.0 || marks_need_lines(text),
+            anywhere: false,
         }
     }
 }
 
 impl Measure for LabelMeasure<'_> {
     fn width(&mut self, text: &str, range: Range<usize>) -> f32 {
-        let slice = &text[range.clone()];
-        if self.whole_line() {
-            self.fonts.measure_line(self.font, slice, self.paragraphs.dir(range.start))
+        if self.whole || self.anywhere {
+            let dir = self.paragraphs.dir(range.start);
+            self.fonts.measure_line(self.font, &text[range], dir)
         } else {
-            self.fonts.measure(self.font, slice)
+            self.fonts.measure(self.font, &text[range])
         }
     }
 
     fn whole_line(&self) -> bool {
-        self.font.letter_spacing != 0.0
+        self.whole
     }
+
+    fn anywhere(&self) -> bool {
+        self.anywhere
+    }
+}
+
+/// Whether lines of `text` have to be measured whole, as they are drawn: the font of a dash,
+/// ellipsis or quote beside CJK characters depends on the rest of the line it ends up in.
+pub(crate) fn marks_need_lines(text: &str) -> bool {
+    let mark = |c| matches!(c, '\u{A1}'..='\u{BF}' | '\u{2010}'..='\u{203E}');
+    // CJK starts at U+2E80.
+    text.contains(mark) && text.chars().any(|c| c >= '\u{2E80}')
 }
 
 /// Returns the end of the bytes of `text[range]` kept when truncating them to `width`, without
@@ -424,7 +449,7 @@ pub(crate) fn break_lines(
     mut width_of: impl Measure,
     line: impl FnMut(Range<usize>),
 ) -> usize {
-    wrap_lines(text, width, &mut width_of, true, usize::MAX, line)
+    wrap_lines(text, 0, width, &mut width_of, true, usize::MAX, line)
 }
 
 /// As [`break_lines`], but passing at most `max` lines. When visible text follows the last one, it
@@ -438,7 +463,7 @@ pub(crate) fn clamp_lines(
     mut line: impl FnMut(Range<usize>),
 ) -> bool {
     let mut last = None;
-    wrap_lines(text, width, &mut width_of, true, max, |r| {
+    wrap_lines(text, 0, width, &mut width_of, true, max, |r| {
         if let Some(before) = last.replace(r) {
             line(before);
         }
@@ -457,13 +482,15 @@ pub(crate) fn clamp_lines(
 
 /// As [`break_lines`], but keeping each line's trailing spaces, which still do not count toward its
 /// width, so that the caret, a selection and input method text can sit among or after them.
+/// Wraps from byte `from`, the start of a paragraph.
 fn break_editable_lines(
     text: &str,
+    from: usize,
     width: f32,
-    mut width_of: impl Measure,
+    width_of: &mut impl Measure,
     line: impl FnMut(Range<usize>),
 ) -> usize {
-    wrap_lines(text, width, &mut width_of, false, usize::MAX, line)
+    wrap_lines(text, from, width, width_of, false, usize::MAX, line)
 }
 
 /// Wraps one tracked paragraph by measuring candidates as they will be drawn.
@@ -479,7 +506,15 @@ fn wrap_tracked(
         return emit(range);
     }
     ends.clear();
-    ends.extend(units(&text[range.clone()], range.start).map(|unit| unit.end));
+    let part = &text[range.clone()];
+    match measure.anywhere() {
+        true => {
+            let graphemes = part.grapheme_indices(true);
+            ends.extend(graphemes.map(|(at, g)| range.start + at + g.len()));
+        }
+        false => ends.extend(units(part, range.start).map(|unit| unit.end)),
+    }
+    ends.retain(|&end| !measure.glued(end));
     let mut start = range.start;
     while start < range.end {
         let next = ends.partition_point(|&end| end <= start);
@@ -512,9 +547,10 @@ fn wrap_tracked(
     false
 }
 
-/// Stops after `max` lines.
+/// Wraps from byte `from`, the start of a paragraph, stopping after `max` lines.
 fn wrap_lines(
     text: &str,
+    from: usize,
     width: f32,
     width_of: &mut impl Measure,
     trim: bool,
@@ -528,10 +564,12 @@ fn wrap_lines(
         lines += 1;
         lines >= max
     };
-    let whole = width_of.whole_line();
+    // Between two characters, the widths of the parts do not add up to the line's: kerning,
+    // ligatures and joining scripts would leave lines short.
+    let whole = width_of.whole_line() || width_of.anywhere();
     let mut ends = Vec::new();
-    let mut base = 0;
-    for paragraph in text.split('\n') {
+    let mut base = from;
+    for paragraph in text[from..].split('\n') {
         let end = base + paragraph.len();
         if whole {
             if wrap_tracked(text, base..end, width, width_of, &mut ends, &mut emit) {
@@ -619,8 +657,9 @@ fn wrap_lines(
 #[derive(Default)]
 pub(crate) struct Wrapped {
     text: String,
-    /// The width, font size and font revision; `None` before the first wrap.
-    key: Option<(u32, u32, u64)>,
+    /// The width, font size, font revision, and whether lines are measured whole and break
+    /// anywhere; `None` before the first wrap.
+    key: Option<(u32, u32, u64, bool, bool)>,
     /// Lines of the paragraphs wrapped again, kept to reuse its memory.
     redone: Vec<(usize, usize)>,
     /// Whether lines are measured too, as text that scrolls across needs.
@@ -638,16 +677,19 @@ impl Wrapped {
         text: &str,
         width: f32,
         measure: (u32, u64),
-        mut width_of: impl FnMut(&str) -> f32,
+        mut width_of: impl Measure,
         lines: &mut Vec<(usize, usize)>,
     ) {
-        let key = Some((width.to_bits(), measure.0, measure.1));
+        let (whole, anywhere) = (width_of.whole_line(), width_of.anywhere());
+        let key = Some((width.to_bits(), measure.0, measure.1, whole, anywhere));
         if self.key != key || lines.is_empty() || self.measured == self.widths.is_empty() {
             lines.clear();
-            break_editable_lines(text, width, &mut width_of, |r| lines.push((r.start, r.end)));
+            break_editable_lines(text, 0, width, &mut width_of, |r| {
+                lines.push((r.start, r.end))
+            });
             self.widths.clear();
             if self.measured {
-                let widths = lines.iter().map(|&(a, b)| width_of(&text[a..b]));
+                let widths = lines.iter().map(|&(a, b)| width_of.width(text, a..b));
                 self.widths.extend(widths);
             }
         } else if self.text != text {
@@ -670,15 +712,16 @@ impl Wrapped {
             let to = lines.partition_point(|&(a, _)| a <= old_end);
             let redone = &mut self.redone;
             redone.clear();
-            break_editable_lines(&text[start..end], width, &mut width_of, |r| {
-                redone.push((start + r.start, start + r.end));
+            // Cut after the last paragraph only: offsets stay those of the whole text.
+            break_editable_lines(&text[..end], start, width, &mut width_of, |r| {
+                redone.push((r.start, r.end));
             });
             for line in &mut lines[to..] {
                 line.0 = line.0 + text.len() - old.len();
                 line.1 = line.1 + text.len() - old.len();
             }
             if self.measured {
-                let widths = redone.iter().map(|&(a, b)| width_of(&text[a..b]));
+                let widths = redone.iter().map(|&(a, b)| width_of.width(text, a..b));
                 self.widths.splice(from..to, widths);
             }
             lines.splice(from..to, redone.drain(..));

@@ -9,13 +9,12 @@ Posta 本身采用 [MIT 许可证](LICENSE)。本文件列出 Windows x64 发布
 
 ## CPUI
 
-Posta 使用 CPUI 0.4.3 的本地补丁，各改动文件的头部都注明了相对上游的修改。
+Posta 使用同步自上游 `DEEIX-AI/cpui` 的 `dev` 分支（提交 `c0818e7`，版本 0.4.3）的本地副本，各改动文件的头部都注明了相对上游的修改。上游已修复的问题已采用上游实现并移除本地补丁：`cpui/src/rich.rs` 的富文本分组与字簇绘制（#653）、`cpui-render/src/text/font_path.rs` 的字体目录项类型查询（#666）。
 
-- [`cpui/src/rich.rs`](vendor/cpui/src/rich.rs) 在绘制时保留每组富文本的排版范围，并按实际字簇边界记录分组片段范围，使相邻组各自使用对应的字体且保留跨样式的完整字形。[`cpui/src/ui/indicator.rs`](vendor/cpui/src/ui/indicator.rs) 使菜单与下拉列表的活动行高亮即时跟随焦点与指针，取消 `REVEAL` 滑移滞后。[`cpui/Cargo.toml`](vendor/cpui/Cargo.toml) 省略了本地副本未收录的示例和集成测试目标。
+- [`cpui/src/ui/indicator.rs`](vendor/cpui/src/ui/indicator.rs) 使菜单与下拉列表的活动行高亮即时跟随焦点与指针，取消 `REVEAL` 滑移滞后。[`cpui/Cargo.toml`](vendor/cpui/Cargo.toml) 省略了本地副本未收录的示例和集成测试目标。
 
 - [`font.rs`](vendor/cpui-render/src/text/font.rs)、[`glyphs.rs`](vendor/cpui-render/src/text/glyphs.rs)、[`line.rs`](vendor/cpui-render/src/text/line.rs)、[`frame.rs`](vendor/cpui-render/src/draw/frame.rs) 与 [`cells.rs`](vendor/cpui-render/src/draw/frame/cells.rs) 为等宽文字增加独立回退选项，并按字体族隔离等宽与界面文字的彩色 Emoji 槽。
 - [`font_list.rs`](vendor/cpui-render/src/text/font_list.rs) 在字体文件较多时用多个线程读取名称表，结果与逐个读取相同。
-- [`font_path.rs`](vendor/cpui-render/src/text/font_path.rs) 按名称查找字体文件时直接使用目录项自带的类型，省去对每个条目的一次文件查询。
 
 原始许可证和声明见 cpui 的 [LICENSE](vendor/cpui/LICENSE) 和 [NOTICE](vendor/cpui/NOTICE)，以及 cpui-render 的 [LICENSE](vendor/cpui-render/LICENSE) 和 [NOTICE](vendor/cpui-render/NOTICE)。
 

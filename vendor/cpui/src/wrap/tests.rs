@@ -60,7 +60,7 @@ fn latin_breaks_at_spaces_and_trims_trailing_space() {
 fn editable_wrapping_keeps_trailing_spaces() {
     fn editable(text: &str, width: f32) -> Vec<&str> {
         let mut out = Vec::new();
-        break_editable_lines(text, width, w, |r| out.push(&text[r]));
+        break_editable_lines(text, 0, width, &mut { w }, |r| out.push(&text[r]));
         out
     }
     assert_eq!(editable("hello ", 120.0), ["hello "]);
@@ -229,6 +229,14 @@ fn scripts_without_spaces_split_anywhere_without_the_feature() {
 /// Random edits wrapped again incrementally give the lines of wrapping from scratch.
 #[test]
 fn rewrapping_after_edits_matches_wrapping_from_scratch() {
+    /// Offsets index the whole text, which measurers look up paragraphs in.
+    struct Whole<'a>(&'a str);
+    impl Measure for Whole<'_> {
+        fn width(&mut self, text: &str, range: Range<usize>) -> f32 {
+            assert_eq!(self.0.get(range.clone()), Some(&text[range.clone()]));
+            w(&text[range])
+        }
+    }
     let mut seed = 0x2545_f491_4f6c_dd1du64;
     let mut next = |n: usize| {
         seed ^= seed << 13;
@@ -266,9 +274,11 @@ fn rewrapping_after_edits_matches_wrapping_from_scratch() {
             let b = at(&mut next, &text).max(a);
             let inserted: String = (0..next(4)).map(|_| piece(&mut next)).collect();
             text.replace_range(a..b, &inserted);
-            wrapped.rewrap(&text, width, (0, 0), w, &mut kept);
+            wrapped.rewrap(&text, width, (0, 0), Whole(&text), &mut kept);
             let mut fresh = Vec::new();
-            break_editable_lines(&text, width, w, |r| fresh.push((r.start, r.end)));
+            break_editable_lines(&text, 0, width, &mut { w }, |r| {
+                fresh.push((r.start, r.end))
+            });
             assert_eq!(kept, fresh, "{text:?} at {width}");
         }
     }
@@ -299,4 +309,29 @@ fn glued_text_moves_to_the_next_line_whole() {
     let mut out = Vec::new();
     break_lines(text, 80.0, Glued(4..16), |r| out.push(&text[r]));
     assert_eq!(out, ["see", "ada love", "lace now"]);
+}
+
+#[test]
+fn breaking_anywhere_fills_lines_and_keeps_characters_whole() {
+    struct Cells(bool);
+    impl Measure for Cells {
+        fn width(&mut self, text: &str, range: Range<usize>) -> f32 {
+            w(&text[range])
+        }
+        fn anywhere(&self) -> bool {
+            self.0
+        }
+    }
+    // The last character is an `e` with a combining accent: two code points.
+    let text = "ab cde\u{301}";
+    let (mut wrapped, mut lines) = (Wrapped::default(), Vec::new());
+    for (anywhere, expected) in [
+        (false, ["ab ", "cde\u{301}"]),
+        (true, ["ab cd", "e\u{301}"]),
+    ] {
+        // The same text at the same width: switching it wraps again.
+        wrapped.rewrap(text, 60.0, (0, 0), Cells(anywhere), &mut lines);
+        let shown: Vec<_> = lines.iter().map(|&(a, b)| &text[a..b]).collect();
+        assert_eq!(shown, expected);
+    }
 }

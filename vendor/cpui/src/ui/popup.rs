@@ -12,7 +12,7 @@ use cpui_render::Rect;
 use super::collapsible::REVEAL;
 use super::menu::MENU_MIN_WIDTH;
 use super::scroll::with_body_viewport;
-use super::{Kind, Response, Ui};
+use super::{Kind, Response, Size, Ui};
 use crate::context::{DialogFocus, DialogState};
 use crate::id::Id;
 use crate::input::{Key, KeySet, Shortcut};
@@ -37,6 +37,7 @@ const HOVER_CARD_CLOSE: Duration = Duration::from_millis(300);
 /// Logical pixels at a text scale of 1, as are the two below.
 const DIALOG_WIDTH: f32 = 512.0;
 const ALERT_WIDTH: f32 = 420.0;
+const CONFIRM_WIDTH: f32 = 260.0;
 const DIALOG_MARGIN: f32 = 16.0;
 /// How deep a sheet is along its edge of the window, unless set, at a text scale of 1.
 const SHEET_SIZE: (f32, f32) = (384.0, 320.0);
@@ -285,7 +286,9 @@ impl<'a> Ui<'a> {
         if escaped || target.clicked || control.clicked || activated {
             ctx.tooltip_hidden = Some(closer);
         }
-        let hidden = ctx.tooltip_hidden == Some(closer);
+        // The popup its control has open is where the tooltip would be, and has Escape first.
+        // That is not recorded as hidden, which holds one tooltip: the one last dismissed.
+        let hidden = ctx.popups.contains_key(&control.id) || ctx.tooltip_hidden == Some(closer);
         let resting = hovered && !ctx.input.down && !ctx.tooltip_pressed;
         let wait = delay.unwrap_or(TOOLTIP_DELAY);
         let rested = resting
@@ -328,7 +331,11 @@ impl<'a> Ui<'a> {
         };
         let (result, id, node) = self.float_layer(place.following(target.id), style, false, f);
         if open {
-            // Over everything, it takes Escape first, as in a dialog.
+            // Over every float, also one declared later, and first to take Escape, as in a
+            // dialog. Once fading out it is back where it was declared.
+            let nodes = &self.ctx.tree.nodes;
+            let floats = (node..nodes.len() as u32).filter(|&i| nodes[i as usize].float.is_some());
+            self.ctx.on_top.extend(floats);
             self.ctx.register_closer_at(closer, node);
             self.describe(id, node, accesskit::Role::Tooltip);
         }
@@ -362,6 +369,39 @@ impl<'a> Ui<'a> {
             side: Side::Bottom,
             align: Align::Start,
             width: None,
+        }
+    }
+
+    /// Asks `title` in a small panel beside `trigger` when it is clicked, for a question too
+    /// small to stop the whole window with [`alert_dialog`](Ui::alert_dialog).
+    ///
+    /// Escape or a press outside leaves without confirming.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// let remove = ui.button("Remove").response();
+    /// if ui.popconfirm(&remove, "Remove this member?").danger().confirmed() {
+    ///     // Remove them.
+    /// }
+    /// # });
+    /// ```
+    pub fn popconfirm(&mut self, trigger: &Response, title: impl Display) -> Popconfirm<'_, 'a> {
+        let title = self.push_text(title);
+        let cancel = self.push_text(self.ctx.locale.cancel);
+        let confirm = self.push_text(self.ctx.locale.ok);
+        Popconfirm {
+            ui: self,
+            trigger: *trigger,
+            title,
+            description: None,
+            cancel,
+            confirm,
+            danger: false,
+            side: Side::Bottom,
+            align: Align::Start,
+            shown: false,
         }
     }
 
@@ -620,10 +660,12 @@ impl<'a> Ui<'a> {
     /// # });
     /// ```
     pub fn dialog(&mut self, key: impl Hash) -> Dialog<'_, 'a> {
+        let panel = self.dialog_style(DIALOG_WIDTH);
         Dialog {
             ui: self,
             id: dialog_id(key),
             title: None,
+            panel,
         }
     }
 
@@ -728,6 +770,7 @@ impl<'a> Ui<'a> {
         let locale = self.ctx.locale;
         let cancel = self.push_text(locale.cancel);
         let confirm = self.push_text(locale.ok);
+        let panel = self.dialog_style(ALERT_WIDTH);
         AlertDialog {
             ui: self,
             id: dialog_id(key),
@@ -737,6 +780,40 @@ impl<'a> Ui<'a> {
             confirm,
             danger: false,
             shown: false,
+            panel,
+        }
+    }
+
+    /// The buttons of a confirmation, cancel first.
+    fn answers(
+        &mut self,
+        (cancel, confirm): (Range<u32>, Range<u32>),
+        danger: bool,
+        size: Size,
+    ) -> (Response, Response) {
+        let gap = self.ctx.theme.spacing;
+        self.row().w_fill().gap(gap).justify_end().children(|ui| {
+            let cancel = ui.button_from(cancel).control_size(size).outline().response();
+            let confirm = ui
+                .button_from(confirm)
+                .control_size(size)
+                .when(danger, |b| b.danger())
+                .when(!danger, |b| b.primary())
+                .response();
+            (cancel, confirm)
+        })
+    }
+
+    /// Starts the keyboard on the answer that does no harm by mistake, as a confirmation whose
+    /// `panel` is first shown, and keeps it there through presses beside the buttons.
+    fn focus_answer(&mut self, panel: Id, danger: bool, (cancel, confirm): (&Response, &Response)) {
+        if self.ctx.full_rect_of(panel).is_none() {
+            let default = if danger { cancel.id } else { confirm.id };
+            // The ring shows only if it was opened from the keyboard.
+            self.ctx.focus = Some(default);
+        }
+        if self.ctx.focus == Some(cancel.id) || self.ctx.focus == Some(confirm.id) {
+            self.ctx.focus_claimed = true;
         }
     }
 
@@ -757,9 +834,14 @@ impl<'a> Ui<'a> {
             return true;
         }
         let input = &self.ctx.input;
+        // The window lost the keyboard while the popup reached past it.
+        if input.blurred {
+            return true;
+        }
         // Also the release of a press that opened a menu, where the pointer was taken off it.
         let held = input.released && self.ctx.menu_held.is_some();
-        let Some((x, y)) = input.pointer.filter(|_| input.pressed || held) else {
+        let pressed = input.pressed || input.secondary || held;
+        let Some((x, y)) = input.pointer.filter(|_| pressed) else {
             return false;
         };
         !self.ctx.pointer_inside(panel) && !anchor.contains(x, y)
@@ -818,7 +900,7 @@ impl<'a> Ui<'a> {
     /// Keeps the dialog `id` for this frame and returns whether it is open. Escape, and with
     /// `scrim_closes` a click on the scrim, closes it first.
     fn dialog_open(&mut self, id: Id, scrim_closes: bool) -> bool {
-        let scrim = self.peek_id(Kind::Overlay);
+        let scrim = scrim_id(id);
         let ctx = &mut *self.ctx;
         let Some(state) = ctx.dialogs.get_mut(&id) else {
             return false;
@@ -939,14 +1021,31 @@ impl<'a> Ui<'a> {
         (result, cleared)
     }
 
-    /// The panel of a dialog `width` wide: in the middle of the window, fading and rising in
-    /// with `shown`.
-    fn dialog_panel(&self, width: f32, shown: f32) -> (Place, Style, Option<f32>) {
+    /// The look of a dialog's panel before it is restyled, `width` wide at a text scale of 1.
+    fn dialog_style(&self, width: f32) -> Style {
         let t = self.ctx.theme;
-        let (window, _) = self.renderer.logical_size();
-        let width = width.min(window - 2.0 * DIALOG_MARGIN).max(0.0);
-        let style = self.panel_style(t.spacing * 2.5).w(width).gap(t.spacing * 2.0);
-        let style = style.shadow(40, 16, self.modal_shadow());
+        self.panel_style(t.spacing * 2.5).w(t.wider(width)).gap(t.spacing * 2.0).shadow(
+            40,
+            16,
+            self.modal_shadow(),
+        )
+    }
+
+    /// Places a dialog's panel in the middle of the window and no wider than it, fading and
+    /// rising in with `shown`.
+    fn dialog_panel(&self, mut style: Style, shown: f32) -> (Place, Style, Option<f32>) {
+        let (width, height) = self.renderer.logical_size();
+        // A floating panel has only the window to fill or to take a share of.
+        let of = |size, whole: f32| match size {
+            Sizing::Grow(_) => Sizing::Fixed(whole),
+            Sizing::Percent(share) => Sizing::Fixed(whole * share),
+            size => size,
+        };
+        (style.width, style.height) = (of(style.width, width), of(style.height, height));
+        style.max_width = style.max_width.min((width - 2.0 * DIALOG_MARGIN).max(0.0));
+        // Content nearer the edge than the corners are round would cover them.
+        let p = style.padding;
+        style.clip |= p.top.min(p.right).min(p.bottom).min(p.left) < style.radius.max();
         let style = style.opacity(shown).offset(0, (1.0 - shown) * DIALOG_RISE);
         (Place::Center, style, Some(DIALOG_MARGIN))
     }
@@ -967,17 +1066,27 @@ impl<'a> Ui<'a> {
         let style = style.shadow(40, 8, self.modal_shadow()).opacity(shown.min(1.0));
         // A card floating a little off the edges, which slides in from beyond its own.
         let gap = SHEET_GAP;
+        // Below the window's buttons of an integrated title bar, rather than under them.
+        let bar = self.ctx.title_bar_insets;
+        let covered = match side {
+            Side::Left => bar.left,
+            Side::Right => bar.right,
+            Side::Top => bar.left + bar.right,
+            Side::Bottom => 0.0,
+        };
+        let clear = if covered > 0.0 { bar.height } else { 0.0 };
+        let height = height - clear;
         let style = match side {
             Side::Left | Side::Right => {
                 let size = size.min(width - SHEET_MARGIN).max(0.0);
                 let x = gap - away * (size + gap);
                 let x = if side == Side::Left { x } else { -x };
-                style.w(size).h((height - 2.0 * gap).max(0.0)).offset(x, gap)
+                style.w(size).h((height - 2.0 * gap).max(0.0)).offset(x, clear + gap)
             }
             Side::Top | Side::Bottom => {
                 let size = size.min(height - SHEET_MARGIN).max(0.0);
                 let y = gap - away * (size + gap);
-                let y = if side == Side::Top { y } else { -y };
+                let y = if side == Side::Top { clear + y } else { -y };
                 style.w((width - 2.0 * gap).max(0.0)).h(size).offset(gap, y)
             }
         };
@@ -990,6 +1099,7 @@ impl<'a> Ui<'a> {
     /// no input or focus while it goes.
     fn modal<R>(
         &mut self,
+        dialog: Id,
         (place, style, margin): (Place, Style, Option<f32>),
         (title, description): (Option<Range<u32>>, Option<Range<u32>>),
         (open, shown): (bool, f32),
@@ -997,9 +1107,10 @@ impl<'a> Ui<'a> {
     ) -> (R, Id, u32) {
         let t = self.ctx.theme;
         let scrim = Style::default().bg(t.scrim).opacity(shown);
-        self.float_layer(Place::Fill, scrim, open, |_| {});
+        let (.., scrim) = self.float_layer(Place::Fill, scrim, false, |_| {});
         if open {
-            self.ctx.modal = self.ctx.widgets.last().map(|&(_, node)| node);
+            self.ctx.widgets.push((scrim_id(dialog), scrim));
+            self.ctx.modal = Some(scrim);
         }
         let outer = std::mem::replace(&mut self.in_modal, true);
         let body = |ui: &mut Ui<'a>| {
@@ -1019,6 +1130,12 @@ impl<'a> Ui<'a> {
         }
         (result, id, node)
     }
+}
+
+/// The id of the scrim of the dialog `id`, which takes its Escape and the clicks beside it. It
+/// is named after the dialog, so that the next one declared in its place takes neither.
+fn scrim_id(id: Id) -> Id {
+    id.with("scrim")
 }
 
 /// A popover being declared, created by [`Ui::popover`].
@@ -1043,7 +1160,7 @@ pub struct Popover<'u, 'a> {
     width: Option<Sizing>,
 }
 
-impl<'a> Popover<'_, 'a> {
+impl<'u, 'a> Popover<'u, 'a> {
     /// The side of the trigger to appear on, below it by default. Without room there, it
     /// appears on the opposite side.
     ///
@@ -1143,6 +1260,13 @@ impl<'a> Popover<'_, 'a> {
     /// # });
     /// ```
     pub fn children<R>(self, f: impl FnOnce(&mut Ui<'a>) -> R) -> Option<R> {
+        let (result, ui, panel, node) = self.build(f)?;
+        ui.describe(panel, node, accesskit::Role::Group);
+        Some(result)
+    }
+
+    /// Declares the panel while it shows. Returns what `f` gave while open, with the panel.
+    fn build<R>(self, f: impl FnOnce(&mut Ui<'a>) -> R) -> Option<(R, &'u mut Ui<'a>, Id, u32)> {
         let ui = self.ui;
         let (id, clicked) = (self.trigger.id, self.trigger.clicked);
         let (open, _) = ui.popup_toggle(id, clicked);
@@ -1173,11 +1297,188 @@ impl<'a> Popover<'_, 'a> {
             ui.ctx.popups.remove(&id);
         }
         (ui.popover, ui.chosen) = outer;
-        if !open {
-            return None;
+        open.then_some((result, ui, panel, node))
+    }
+}
+
+/// A small confirmation beside the button that asks for it, declared with
+/// [`Ui::popconfirm`].
+///
+/// # Examples
+///
+/// ```
+/// # cpui::doctest::show(move |ui| {
+/// # let remove = ui.button("Remove").response();
+/// ui.popconfirm(&remove, "Remove this member?").danger();
+/// # });
+/// ```
+pub struct Popconfirm<'u, 'a> {
+    ui: &'u mut Ui<'a>,
+    trigger: Response,
+    title: Range<u32>,
+    description: Option<Range<u32>>,
+    cancel: Range<u32>,
+    confirm: Range<u32>,
+    danger: bool,
+    side: Side,
+    align: Align,
+    shown: bool,
+}
+
+impl std::fmt::Debug for Popconfirm<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Popconfirm").finish_non_exhaustive()
+    }
+}
+
+impl Popconfirm<'_, '_> {
+    /// Muted text under the question.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// # let remove = ui.button("Remove").response();
+    /// ui.popconfirm(&remove, "Remove?").description("They lose access at once.");
+    /// # });
+    /// ```
+    pub fn description(mut self, text: impl Display) -> Self {
+        self.description = Some(self.ui.push_text(text));
+        self
+    }
+
+    /// The text of the button that leaves without confirming.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// # let remove = ui.button("Remove").response();
+    /// ui.popconfirm(&remove, "Remove?").cancel("Keep");
+    /// # });
+    /// ```
+    pub fn cancel(mut self, text: impl Display) -> Self {
+        self.cancel = self.ui.push_text(text);
+        self
+    }
+
+    /// The text of the button that confirms.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// # let remove = ui.button("Remove").response();
+    /// ui.popconfirm(&remove, "Remove?").confirm("Remove");
+    /// # });
+    /// ```
+    pub fn confirm(mut self, text: impl Display) -> Self {
+        self.confirm = self.ui.push_text(text);
+        self
+    }
+
+    /// For what cannot be taken back: the confirm button takes the danger color, and the
+    /// keyboard starts on cancel.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// # let remove = ui.button("Remove").response();
+    /// ui.popconfirm(&remove, "Remove?").danger();
+    /// # });
+    /// ```
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    /// Which side of the trigger it opens on; below by default.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// # use cpui::Side;
+    /// # let remove = ui.button("Remove").response();
+    /// ui.popconfirm(&remove, "Remove?").side(Side::Top);
+    /// # });
+    /// ```
+    pub fn side(mut self, side: Side) -> Self {
+        self.side = side;
+        self
+    }
+
+    /// How it lines up with the trigger; their starts by default.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// # use cpui::Align;
+    /// # let remove = ui.button("Remove").response();
+    /// ui.popconfirm(&remove, "Remove?").align(Align::End);
+    /// # });
+    /// ```
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+
+    /// Declares it, and returns true in the frame the confirm button is pressed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// # let remove = ui.button("Remove").response();
+    /// if ui.popconfirm(&remove, "Remove this member?").confirmed() {
+    ///     // Remove them.
+    /// }
+    /// # });
+    /// ```
+    pub fn confirmed(mut self) -> bool {
+        self.show()
+    }
+
+    fn show(&mut self) -> bool {
+        self.shown = true;
+        let ui = &mut *self.ui;
+        let id = self.trigger.id;
+        let (title, description) = (self.title.clone(), self.description.clone());
+        let (cancel, accept) = (self.cancel.clone(), self.confirm.clone());
+        let danger = self.danger;
+        let width = ui.ctx.theme.wider(CONFIRM_WIDTH);
+        let popover = ui.popover(&self.trigger).side(self.side).align(self.align).w(width);
+        let built = popover.build(|ui| {
+            ui.text_from(title.clone()).font_medium().w_fill();
+            if let Some(text) = description.clone() {
+                ui.text_from(text).text_sm().muted().w_fill();
+            }
+            ui.answers((cancel, accept), danger, Size::Small)
+        });
+        let Some(((cancel, confirm), ui, panel, node)) = built else {
+            return false;
+        };
+        let access = ui.describe(panel, node, accesskit::Role::AlertDialog);
+        access.label = title;
+        if let Some(text) = description {
+            access.description = text;
         }
-        ui.describe(panel, node, accesskit::Role::Group);
-        Some(result)
+        ui.focus_answer(panel, danger, (&cancel, &confirm));
+        if cancel.clicked || confirm.clicked {
+            ui.ctx.popups.remove(&id);
+            ui.ctx.focus = Some(id);
+        }
+        confirm.clicked
+    }
+}
+
+impl Drop for Popconfirm<'_, '_> {
+    fn drop(&mut self) {
+        if !self.shown && !std::thread::panicking() {
+            self.show();
+        }
     }
 }
 
@@ -1543,7 +1844,20 @@ impl<'a> ContextMenu<'_, 'a> {
         let ctx = &*ui.ctx;
         let text = ctx.text_menu.is_some_and(|m| ctx.secondary == Some(m.target));
         let opening = target.secondary_clicked && !(text && ctx.secondary != Some(target.id));
-        if opening && let Some(at) = ui.ctx.input.pointer {
+        // Of targets one inside another, the click is for the smallest, in whatever order their
+        // menus are declared.
+        let area = match ui.ctx.secondary == Some(target.id) {
+            true => 0.0,
+            false => target.last_rect.w * target.last_rect.h,
+        };
+        if opening
+            && ui.ctx.menu_claim.is_none_or(|(_, claimed)| area < claimed)
+            && let Some(at) = ui.ctx.input.pointer
+        {
+            if let Some((outer, _)) = ui.ctx.menu_claim.replace((target.id, area)) {
+                ui.ctx.menus.remove(&outer);
+                ui.ctx.relayout = true;
+            }
             ui.ctx.menus.insert(target.id, (at, frame));
         }
         let key = target.id.with("context menu");
@@ -1710,9 +2024,65 @@ pub struct Dialog<'u, 'a> {
     ui: &'u mut Ui<'a>,
     id: Id,
     title: Option<Range<u32>>,
+    panel: Style,
 }
 
 impl<'a> Dialog<'_, 'a> {
+    /// Sets the panel's width in logical pixels.
+    ///
+    /// By default 512, more with larger text. The panel stays inside the window either way.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// ui.dialog("about").title("About").w(320).children(|ui| {
+    ///     ui.text("Version 1.0");
+    /// });
+    /// # });
+    /// ```
+    pub fn w(mut self, width: impl crate::style::Length) -> Self {
+        self.panel = self.panel.w(width.px());
+        self
+    }
+
+    /// Restyles the panel with `f`, which takes its default style: any size, padding, gap,
+    /// border, corner radius or color of [`Style`].
+    ///
+    /// The panel stays inside the window, which `w_fill`, `h_fill` and percentages are of. It
+    /// grows with its content up to the window's height, or `max_h`, and scrolls beyond; with
+    /// `h` set, a spacer in the content reaches the bottom.
+    /// Where the padding is less than the corner radius, the content is clipped to the corners.
+    ///
+    /// # Examples
+    ///
+    /// A settings window with a sidebar that reaches the edges, and no border:
+    ///
+    /// ```
+    /// use cpui::Color;
+    ///
+    /// # cpui::doctest::show(move |ui| {
+    /// ui.dialog("settings")
+    ///     .panel(|s| s.w(800).h(520).p(0).gap(0).border(0, Color::hex(0)))
+    ///     .children(|ui| {
+    ///         ui.row().w_fill().h_fill().gap(0).children(|ui| {
+    ///             ui.column().w(200).h_fill().p(12).bg_muted().children(|ui| {
+    ///                 ui.text("General");
+    ///             });
+    ///             ui.column().fill().p(20).children(|ui| {
+    ///                 ui.text("Language");
+    ///                 ui.spacer();
+    ///                 ui.button("Save").primary();
+    ///             });
+    ///         });
+    ///     });
+    /// # });
+    /// ```
+    pub fn panel(mut self, f: impl FnOnce(Style) -> Style) -> Self {
+        self.panel = f(self.panel);
+        self
+    }
+
     /// The title, which also names the dialog for assistive technology.
     ///
     /// # Examples
@@ -1783,14 +2153,14 @@ impl<'a> Dialog<'_, 'a> {
         if shown <= 0.0 {
             return None;
         }
-        let panel = ui.dialog_panel(ui.ctx.theme.wider(DIALOG_WIDTH), shown);
+        let panel = ui.dialog_panel(self.panel, shown);
         let opening = if open && !ui.inert {
             ui.ctx.dialogs.get_mut(&self.id).and_then(|state| state.opening.take())
         } else {
             None
         };
         let ((result, scrim, target), _, panel) =
-            ui.modal(panel, (self.title, None), (open, shown), |ui| {
+            ui.modal(self.id, panel, (self.title, None), (open, shown), |ui| {
                 let saved = std::mem::replace(&mut ui.entry_target, opening.map(|_| None));
                 let scrim = ui.ctx.modal;
                 let result = f(ui);
@@ -1936,7 +2306,7 @@ impl<'a> Sheet<'_, 'a> {
         }));
         let panel = ui.sheet_panel(self.side, size, shown);
         let header = (self.title, self.description);
-        let result = ui.modal(panel, header, (open, shown), f).0;
+        let result = ui.modal(self.id, panel, header, (open, shown), f).0;
         open.then_some(result)
     }
 }
@@ -2104,7 +2474,7 @@ impl<'a> Drawer<'_, 'a> {
         // The scrim clears as the drawer is dragged away.
         let dim = shown * (1.0 - (drag.down / height.max(1.0)).min(1.0));
         let panel = (Place::Edge(Side::Bottom), style, None);
-        let (result, ..) = ui.modal(panel, (None, None), (open, dim), |ui| {
+        let (result, ..) = ui.modal(self.id, panel, (None, None), (open, dim), |ui| {
             let strip = Style::row().w_fill().h(DRAWER_GRIP).center();
             let node = ui.open(strip, crate::element::Content::Box);
             ui.ctx.widgets.push((grip, node));
@@ -2156,9 +2526,45 @@ pub struct AlertDialog<'u, 'a> {
     confirm: Range<u32>,
     danger: bool,
     shown: bool,
+    panel: Style,
 }
 
 impl AlertDialog<'_, '_> {
+    /// Sets the panel's width in logical pixels.
+    ///
+    /// By default 420, more with larger text. The panel stays inside the window either way.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// ui.alert_dialog("clear", "Clear the list?").w(320).confirmed();
+    /// # });
+    /// ```
+    pub fn w(mut self, width: impl crate::style::Length) -> Self {
+        self.panel = self.panel.w(width.px());
+        self
+    }
+
+    /// Restyles the panel with `f`, which takes its default style, as
+    /// [`Dialog::panel`] does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use cpui::Color;
+    ///
+    /// # cpui::doctest::show(move |ui| {
+    /// ui.alert_dialog("quit", "Quit the app?")
+    ///     .panel(|s| s.border(0, Color::hex(0)).rounded(14))
+    ///     .confirmed();
+    /// # });
+    /// ```
+    pub fn panel(mut self, f: impl FnOnce(Style) -> Style) -> Self {
+        self.panel = f(self.panel);
+        self
+    }
+
     /// The text below the title.
     ///
     /// # Examples
@@ -2250,32 +2656,15 @@ impl AlertDialog<'_, '_> {
         );
         let danger = self.danger;
         let header = (Some(self.title.clone()), description);
-        let frame = ui.dialog_panel(ui.ctx.theme.wider(ALERT_WIDTH), shown);
-        let gap = ui.ctx.theme.spacing;
-        let (answer, panel, _) = ui.modal(frame, header, (open, shown), |ui| {
-            ui.row().w_fill().gap(gap).justify_end().children(|ui| {
-                let cancel = ui.button_from(cancel).outline().response();
-                let confirm = ui
-                    .button_from(accept)
-                    .when(danger, |b| b.danger())
-                    .when(!danger, |b| b.primary())
-                    .response();
-                (cancel, confirm)
-            })
+        let frame = ui.dialog_panel(self.panel, shown);
+        let (answer, panel, _) = ui.modal(id, frame, header, (open, shown), |ui| {
+            ui.answers((cancel, accept), danger, Size::Medium)
         });
         let (cancel, confirm) = answer;
         if !open {
             return false;
         }
-        if ui.ctx.full_rect_of(panel).is_none() {
-            let default = if danger { cancel.id } else { confirm.id };
-            // The ring shows only if the dialog was opened from the keyboard.
-            ui.ctx.focus = Some(default);
-        }
-        if ui.ctx.focus == Some(cancel.id) || ui.ctx.focus == Some(confirm.id) {
-            // Presses on the backdrop or panel padding keep the chosen button focused.
-            ui.ctx.focus_claimed = true;
-        }
+        ui.focus_answer(panel, danger, (&cancel, &confirm));
         if cancel.clicked {
             ui.dismiss_dialog(id);
         } else if confirm.clicked {

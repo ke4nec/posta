@@ -265,9 +265,11 @@ pub(crate) fn family(font: &Font) -> Option<String> {
     name(font, NameId::TYPOGRAPHIC_FAMILY_NAME).or_else(|| name(font, NameId::FAMILY_NAME))
 }
 
+/// The limits of the `wght` axis, or `None` without one or when a damaged font reverses them.
 pub(super) fn weight_range(font: &Font) -> Option<(f32, f32)> {
     let axis = font.axes().get_by_tag(WGHT)?;
-    Some((axis.min_value(), axis.max_value()))
+    let (min, max) = (axis.min_value(), axis.max_value());
+    (min <= max).then_some((min, max))
 }
 
 /// Returns the widening that makes up the part of `wanted` the font did not reach.

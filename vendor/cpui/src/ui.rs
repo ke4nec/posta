@@ -15,6 +15,7 @@ mod collapsible;
 mod color_picker;
 mod combobox;
 mod container;
+mod copy_button;
 mod description_list;
 pub(crate) mod drag;
 mod feedback;
@@ -32,6 +33,7 @@ mod painter;
 mod popup;
 mod popup_button;
 mod radio;
+mod rating;
 mod reorderable;
 mod resizable;
 mod rich_text;
@@ -40,6 +42,7 @@ mod segmented;
 mod select;
 mod sidebar;
 mod slider;
+mod statistic;
 mod steps;
 mod switch;
 mod table;
@@ -48,12 +51,14 @@ mod text;
 pub(crate) mod text_input;
 mod text_menu;
 mod time_input;
+mod timeline;
 pub(crate) mod toast;
 mod toggle;
 mod toggle_group;
 mod touch_select;
 pub(crate) mod tree;
 mod widget;
+pub(crate) mod window_buttons;
 
 pub use accordion::{Accordion, AccordionItem, AccordionUi};
 pub use avatar::{Avatar, AvatarGroup};
@@ -66,6 +71,7 @@ pub use collapsible::Collapsible;
 pub use color_picker::ColorPicker;
 pub use combobox::Combobox;
 pub use container::Container;
+pub use copy_button::CopyButton;
 pub use description_list::{DescriptionItem, DescriptionList, DescriptionListUi};
 pub use drag::DropTarget;
 pub use feedback::{Alert, Badge, Empty, Kbd, Spinner, Tone};
@@ -84,10 +90,11 @@ pub use number::{Num, NumberInput};
 pub use pagination::Pagination;
 pub use painter::Painter;
 pub use popup::{
-    AlertDialog, ContextMenu, Dialog, Drawer, DropdownMenu, HoverCard, Popover, Reveal, Sheet,
-    Tooltip,
+    AlertDialog, ContextMenu, Dialog, Drawer, DropdownMenu, HoverCard, Popconfirm, Popover, Reveal,
+    Sheet, Tooltip,
 };
 pub use radio::{Radio, RadioGroup, RadioGroupUi, RadioItem};
+pub use rating::Rating;
 pub use reorderable::Reorderable;
 pub use resizable::{Resizable, ResizableSecond};
 pub use rich_text::{RichText, RichTextUi, TextRun};
@@ -96,7 +103,8 @@ pub use scroll::{ScrollMetrics, Scrollbar};
 pub use segmented::{Segmented, SegmentedItem, SegmentedUi};
 pub use select::Select;
 pub use sidebar::SidebarItem;
-pub use slider::{Progress, RangeSlider, Slider};
+pub use slider::{Progress, ProgressRing, RangeSlider, Slider};
+pub use statistic::Statistic;
 pub use steps::{StepItem, Steps, StepsUi};
 pub use switch::Switch;
 pub use table::{Sort, SortDirection, Table, TableColumn, TableResponse, TableRow};
@@ -105,6 +113,7 @@ pub use text::Text;
 pub use text_input::{TextInput, TextSelection};
 pub(crate) use text_menu::TextMenu;
 pub use time_input::TimeInput;
+pub use timeline::{Timeline, TimelineItem, TimelineUi};
 pub use toast::{Toast, ToastPosition};
 pub use toggle::Toggle;
 pub use toggle_group::{ToggleGroup, ToggleGroupUi, ToggleItem};
@@ -123,16 +132,33 @@ use accesskit::Role;
 use crate::access::Access;
 use crate::app::{Appearance, TextScale, Waker};
 use crate::clipboard::ClipboardImage;
-use crate::context::{Context, ThemeScope};
+use crate::context::{Context, Source, ThemeScope};
 use crate::element::Content;
 use crate::id::Id;
 use crate::input::{CursorIcon, Key, KeyCode, KeySet, Shortcut};
-use crate::layout::{NONE, Place, float_room};
+use crate::layout::{NONE, Place, float_bounds, float_room};
 use crate::motion::{Motion, Spring};
 use crate::paint::Ink;
 use crate::style::{Align, Sizing, Style};
 use crate::theme::Theme;
 use crate::wrap::LineBox;
+
+/// A locale's pattern with `value` in its `hole`, or after it where the pattern has none.
+struct Pattern<T> {
+    pattern: &'static str,
+    hole: &'static str,
+    value: T,
+}
+
+impl<T: Display> Display for Pattern<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (pattern, value) = (self.pattern, &self.value);
+        match pattern.split_once(self.hole) {
+            Some((before, after)) => write!(f, "{before}{value}{after}"),
+            None => write!(f, "{pattern} {value}"),
+        }
+    }
+}
 
 /// Widget kinds, part of derived ids.
 #[derive(Debug, Clone, Copy)]
@@ -847,7 +873,8 @@ impl<'a> Ui<'a> {
         self.in_modal || !(self.ctx.modal.is_some() || self.ctx.modal_before)
     }
 
-    /// Writes `text` to the clipboard after this frame (the X11 clipboard on Linux).
+    /// Writes `text` to the clipboard after this frame. On Linux that is the X11 clipboard, or the
+    /// compositor's own on Wayland where it offers the `ext-data-control` protocol.
     ///
     /// # Examples
     ///
@@ -865,7 +892,7 @@ impl<'a> Ui<'a> {
 
     /// Writes `image` to the clipboard after this frame, as PNG and in the form the system keeps
     /// images in, for pasting into other programs. Images are written on Windows, macOS, iOS and
-    /// Linux (the X11 clipboard); Android and the web keep the clipboard as it is.
+    /// Linux. Android and the web keep the clipboard as it is.
     ///
     /// # Examples
     ///
@@ -884,9 +911,8 @@ impl<'a> Ui<'a> {
         self.ctx.write_image = Some(crate::platform::set_clipboard_image);
     }
 
-    /// Reads the clipboard's text (the X11 clipboard on Linux), `None` if it holds none. Text
-    /// copied earlier in this frame is returned, though it is written only after the frame, and
-    /// an image copied then leaves none.
+    /// Reads the clipboard's text, `None` if it holds none. Text copied earlier in this frame is
+    /// returned, though it is written only after the frame, and an image copied then leaves none.
     ///
     /// Read it when the user asks, such as from a Paste button, not every frame: the system can
     /// take a moment to answer, up to half a second on Linux, and iOS asks the user for permission
@@ -919,8 +945,8 @@ impl<'a> Ui<'a> {
     ///
     /// Read it when the user pastes, as [`Response::pasted`] reports for a text input, or asks,
     /// not every frame: the image may be converted to PNG first. Images are read on Windows,
-    /// macOS, iOS and Linux (the X11 clipboard); Android and the web give `None`. iOS asks the
-    /// user for permission when the image comes from another app.
+    /// macOS, iOS and Linux. Android and the web give `None`. iOS asks the user for permission
+    /// when the image comes from another app.
     ///
     /// # Examples
     ///
@@ -1217,6 +1243,12 @@ impl<'a> Ui<'a> {
 
     /// Keeps redrawing at the display's refresh rate after this frame.
     ///
+    /// Each of these frames runs `ui` and costs processor time and energy, in the app and in the
+    /// system's compositor. When the picture changes only now and then, ask for the frame at its
+    /// next change with [`request_repaint_after`](Ui::request_repaint_after). For art that moves
+    /// on its own, an [animated](crate::Element::animated) custom area is drawn again without
+    /// running `ui`.
+    ///
     /// # Examples
     ///
     /// ```
@@ -1358,18 +1390,26 @@ impl<'a> Ui<'a> {
         let (width, height) = self.renderer.logical_size();
         let place = place.into();
         let window = Rect::new(0.0, 0.0, width, height);
-        let room = float_room(place.0, window);
+        let bounds = float_bounds(place.0, place.2, window, self.ctx.tree.screen);
+        let room = float_room(place.0, bounds);
         let border = style.border.map_or(0.0, |(width, _)| width);
-        let body = Style::column()
-            .w_fill()
-            .gap(style.gap)
-            .padding(style.padding)
-            .max_h((room - 2.0 * margin - 2.0 * border).max(0.0));
-        let panel = Style {
+        let mut panel = Style {
             gap: 0.0,
             padding: Default::default(),
             ..style
         };
+        // Bounded, so that a panel that clips still grows with its content, up to here.
+        let limit = (room - 2.0 * margin - 2.0 * border).max(0.0);
+        panel.max_height = style.max_height.min(limit);
+        let mut body = Style::column()
+            .w_fill()
+            .gap(style.gap)
+            .padding(style.padding)
+            .max_h(panel.max_height);
+        // A set height is passed on, so that a spacer in the content reaches the bottom.
+        if matches!(style.height, Sizing::Fixed(_)) {
+            body = body.h_fill();
+        }
         self.float_layer(place, panel, true, |ui| {
             ui.scroll_area(body, false, ScrollSetup::default(), f)
         })
@@ -1457,6 +1497,31 @@ impl<'a> Ui<'a> {
     /// ```
     pub fn separator(&mut self) {
         self.rule(Style::default().w_fill().h(1));
+    }
+
+    /// A line across with `text` in the middle of it, such as "or" between two ways to go on.
+    ///
+    /// A text too long for the width ends with an ellipsis. Screen readers read the text, and
+    /// not the lines.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// ui.button("Continue with a passkey");
+    /// ui.labeled_separator("or");
+    /// ui.button("Continue with email");
+    /// # });
+    /// ```
+    pub fn labeled_separator(&mut self, text: impl Display) {
+        let gap = self.ctx.theme.spacing * 1.5;
+        self.row().w_fill().gap(gap).children(|ui| {
+            // The lines share what the text leaves, and keep a stub each beside a long one.
+            let line = Style::default().w_fill().h(1).min_w(gap);
+            ui.rule(line);
+            ui.text(text).text_sm().muted().truncate();
+            ui.rule(line);
+        });
     }
 
     /// A line down a row, as tall as the row, between groups of buttons in a toolbar.
@@ -1792,6 +1857,13 @@ impl<'a> Ui<'a> {
     /// Whether `target` is `id` or an inner widget from index `widgets`.
     fn within(&self, id: Id, widgets: usize, target: Option<Id>) -> bool {
         target.is_some_and(|t| t == id || self.ctx.widgets[widgets..].iter().any(|&(w, _)| w == t))
+    }
+
+    /// As [`within`](Self::within), for the widget a click was on, but not one in a popup or dialog
+    /// declared inside, which is on a layer above.
+    fn clicked_within(&self, id: Id, widgets: usize, target: Option<Id>) -> bool {
+        let shown = |(x, y)| self.ctx.pointer_in_widget(id, x, y).is_some();
+        self.within(id, widgets, target) && self.ctx.input.pointer.is_some_and(shown)
     }
 
     /// Adds a Tab stop. A disabled widget is none, though a [field](Ui::field) still names it.
@@ -2241,7 +2313,12 @@ impl<'a> Ui<'a> {
         let metrics = LineBox::new(&m, face.size, spec.line_height);
         // Minimum width: the widest unbreakable unit when wrapping, the ellipsis when truncating.
         let (content, min) = if wrap {
-            let (w, min) = ctx.labels.widths(face, s, || {
+            let source = Source {
+                font: face,
+                text: s,
+                runs: &[],
+            };
+            let (w, min) = ctx.labels.widths(source, || {
                 crate::wrap::measure(
                     s,
                     crate::wrap::LabelMeasure::new(self.renderer.font_system(), face, s),

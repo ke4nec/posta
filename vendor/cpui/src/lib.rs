@@ -154,7 +154,7 @@ pub use cpui_render::{
     FontWeight, FontWeights, Frame, GenericFamily, GradientShape, LineCap, LineJoin, Metrics, Path,
     Rect, Snapshot, Stroke, StrokeStyle, SubpixelOrder, TextAntialias, TextCluster,
 };
-pub use date::{Date, Time};
+pub use date::{Date, ParseDateError, ParseTimeError, Time};
 pub use drag_out::{DragEnd, DragOut};
 pub use file_dialog::{FileDialog, FileDialogKind, FileDialogOutcome, FileFilter};
 pub use id::Id;
@@ -202,17 +202,18 @@ pub use ui::ImageError;
 pub use ui::{
     Accordion, AccordionItem, AccordionUi, Alert, AlertDialog, Avatar, AvatarGroup, Badge, Bitmap,
     Breadcrumb, BreadcrumbItem, BreadcrumbUi, Button, ButtonVariant, Calendar, CalendarRange,
-    Canvas, Checkbox, Collapsible, ColorPicker, Combobox, Container, ContextMenu, CustomArea,
-    DatePicker, DateRangePicker, DescriptionItem, DescriptionList, DescriptionListUi, Dialog,
-    Drawer, DropTarget, DropdownMenu, Element, Empty, Field, FloatingPanel, Form, HoverCard, Icon,
-    IconCategory, IconName, IconSource, Image, Ime, Kbd, KeyedList, List, Menu, MenuBar, MenuItem,
-    Num, NumberInput, Pagination, Painter, Popover, Progress, Radio, RadioGroup, RadioGroupUi,
-    RadioItem, RangeSlider, Reorderable, Resizable, ResizableSecond, Response, Reveal, RichText,
-    RichTextUi, ScrollMetrics, Scrollbar, Segmented, SegmentedItem, SegmentedUi, Select, Sheet,
-    SidebarItem, Slider, Sort, SortDirection, Spinner, StepItem, Steps, StepsUi, Submenu, Switch,
-    Table, TableColumn, TableResponse, TableRow, Tabs, Text, TextInput, TextRun, TextSelection,
-    TimeInput, Toast, ToastPosition, Toggle, ToggleGroup, ToggleGroupUi, ToggleItem, Tone, Tooltip,
-    Tree, TreeItem, TreeUi, Ui, Widget,
+    Canvas, Checkbox, Collapsible, ColorPicker, Combobox, Container, ContextMenu, CopyButton,
+    CustomArea, DatePicker, DateRangePicker, DescriptionItem, DescriptionList, DescriptionListUi,
+    Dialog, Drawer, DropTarget, DropdownMenu, Element, Empty, Field, FloatingPanel, Form,
+    HoverCard, Icon, IconCategory, IconName, IconSource, Image, Ime, Kbd, KeyedList, List, Menu,
+    MenuBar, MenuItem, Num, NumberInput, Pagination, Painter, Popconfirm, Popover, Progress,
+    ProgressRing, Radio, RadioGroup, RadioGroupUi, RadioItem, RangeSlider, Rating, Reorderable,
+    Resizable, ResizableSecond, Response, Reveal, RichText, RichTextUi, ScrollMetrics, Scrollbar,
+    Segmented, SegmentedItem, SegmentedUi, Select, Sheet, SidebarItem, Slider, Sort, SortDirection,
+    Spinner, Statistic, StepItem, Steps, StepsUi, Submenu, Switch, Table, TableColumn,
+    TableResponse, TableRow, Tabs, Text, TextInput, TextRun, TextSelection, TimeInput, Timeline,
+    TimelineItem, TimelineUi, Toast, ToastPosition, Toggle, ToggleGroup, ToggleGroupUi, ToggleItem,
+    Tone, Tooltip, Tree, TreeItem, TreeUi, Ui, Widget,
 };
 pub use window::{Attention, Monitor, TitleBarInsets, Window};
 pub use winit::raw_window_handle;

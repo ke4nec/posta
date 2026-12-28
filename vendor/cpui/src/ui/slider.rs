@@ -1,13 +1,16 @@
+use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
-use cpui_render::{Color, Rect};
+use cpui_render::{Color, Path, Rect, StrokeStyle};
 
-use super::{Canvas, Element, Kind, Num, Painter, Response, Ui, Widget};
+use super::{Canvas, Element, Kind, Num, Painter, Response, Tone, Ui, Widget};
 use crate::element::Content;
 use crate::input::{Key, KeySet};
 use crate::style::{Length, Sizing, Style};
 
 const THUMB: f32 = 16.0;
+/// Width of a mark, and how far it reaches past each side of the track.
+const MARK: f32 = 2.0;
 /// Thickness of slider tracks and progress bars.
 const TRACK: f32 = 6.0;
 /// The share of a progress bar that moves along it while the length of the work is unknown.
@@ -42,6 +45,7 @@ pub struct Slider<'v, N> {
     step: Option<N>,
     width: Sizing,
     height: f32,
+    marks: (u32, u32),
 }
 
 impl<'a> Ui<'a> {
@@ -73,8 +77,33 @@ impl<'a> Ui<'a> {
             step: None,
             width: Sizing::FILL,
             height: THUMB,
+            marks: (0, 0),
         };
         Element::new(self, slider)
+    }
+
+    /// A ring showing how far work has gone, from 0 to 1, or `None` while its length is
+    /// unknown: for a place too small for a [bar](Ui::progress).
+    ///
+    /// Text in its middle is a stack around it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// ui.progress_ring(0.62);
+    /// ui.progress_ring(None);
+    /// # });
+    /// ```
+    pub fn progress_ring(
+        &mut self,
+        fraction: impl Into<Option<f64>>,
+    ) -> Element<'_, 'a, ProgressRing> {
+        let ring = ProgressRing {
+            fraction: clamped(fraction.into()),
+            size: None,
+        };
+        Element::new(self, ring)
     }
 
     /// A progress bar filled to `fraction` (0–1), taking the remaining width by default. It eases
@@ -100,19 +129,34 @@ impl<'a> Ui<'a> {
     /// # });
     /// ```
     pub fn progress(&mut self, fraction: impl Into<Option<f64>>) -> Element<'_, 'a, Progress> {
-        let fraction = fraction.into().map(|fraction| match fraction.is_nan() {
-            true => 0.0,
-            false => fraction.clamp(0.0, 1.0),
-        });
+        let fraction = clamped(fraction.into());
         let progress = Progress {
             fraction,
             width: Sizing::FILL,
+            tone: Tone::Accent,
         };
         Element::new(self, progress)
     }
 }
 
 impl<N: Num> Element<'_, '_, Slider<'_, N>> {
+    /// Marks these values on the track. The thumb does not stop at them; `step` decides where
+    /// it stops. Values outside the range are left out.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// # let mut size = 14;
+    /// ui.slider(&mut size, 10..=30).marks(&[12, 16, 24]);
+    /// # });
+    /// ```
+    pub fn marks(mut self, marks: &[N]) -> Self {
+        let bounds = N::bounds(&self.spec().range);
+        let marks = note_marks(self.ui, marks, bounds);
+        self.with(|s| s.marks = marks)
+    }
+
     /// Snaps to multiples of `step` from the range's start. Both endpoints are reachable.
     ///
     /// # Examples
@@ -189,9 +233,28 @@ pub struct Progress {
     /// `None` while the length of the work is unknown.
     fraction: Option<f64>,
     width: Sizing,
+    tone: Tone,
 }
 
 impl Element<'_, '_, Progress> {
+    /// The color of the bar, the accent color by default.
+    ///
+    /// Screen readers are not told the color, so say what it means in words as well.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cpui::Tone;
+    /// # let used = 0.97;
+    /// # cpui::doctest::show(move |ui| {
+    /// ui.progress(used).tone(Tone::Danger);
+    /// ui.text("Disk almost full");
+    /// # });
+    /// ```
+    pub fn tone(self, tone: Tone) -> Self {
+        self.with(|p| p.tone = tone)
+    }
+
     /// The width; a plain length is a fixed width.
     ///
     /// # Examples
@@ -225,20 +288,21 @@ impl Element<'_, '_, Progress> {
 
 impl Widget for Progress {
     fn show(self, ui: &mut Ui<'_>) -> Response {
-        let fraction = self.fraction;
-        // Eases to a new value, from nothing once the length is known.
-        let filled = (ui.ctx).animate(ui.peek_id(Kind::Canvas), 0, fraction.unwrap_or(0.0) as f32);
+        let Progress {
+            fraction,
+            width,
+            tone,
+        } = self;
+        let filled = eased(ui, fraction);
         // Where the moving part starts and ends, as shares of the bar.
         let (start, end) = match fraction {
             Some(_) => (0.0, filled),
             None => {
-                let elapsed = (ui.ctx.now()).saturating_duration_since(ui.ctx.epoch).as_secs_f32();
-                let start = (elapsed / SWEEP_SECONDS).fract() * (1.0 + SWEEP) - SWEEP;
-                ui.ctx.repaint = true;
+                let start = turn(ui) * (1.0 + SWEEP) - SWEEP;
                 (start.max(0.0), (start + SWEEP).min(1.0))
             }
         };
-        let response = ui.canvas(self.width, TRACK).decoration().paint(|p| {
+        let response = ui.canvas(width, TRACK).decoration().paint(|p| {
             let (w, h) = p.size();
             let theme = *p.theme();
             p.rounded(Rect::new(0.0, 0.0, w, h), h / 2.0, theme.muted);
@@ -246,13 +310,104 @@ impl Widget for Progress {
                 // No narrower than its round ends, and within the bar.
                 let fill = (w * (end - start)).max(h);
                 let bar = Rect::new((w * start).min(w - fill).max(0.0), 0.0, fill, h);
-                p.rounded(bar, h / 2.0, theme.accent);
+                p.rounded(bar, h / 2.0, tone.solid(&theme));
             }
         });
-        if let Some(&(id, node)) = ui.ctx.widgets.last() {
-            let access = ui.describe(id, node, accesskit::Role::ProgressIndicator);
-            access.numeric = fraction.map(|fraction| (fraction, 0.0, 1.0, None));
-        }
+        describe_progress(ui, fraction);
+        response
+    }
+}
+
+/// A share of the work, within 0 to 1.
+fn clamped(fraction: Option<f64>) -> Option<f64> {
+    fraction.map(|fraction| match fraction.is_nan() {
+        true => 0.0,
+        false => fraction.clamp(0.0, 1.0),
+    })
+}
+
+/// Eases to a new value, from nothing once the length is known.
+fn eased(ui: &mut Ui<'_>, fraction: Option<f64>) -> f32 {
+    let id = ui.peek_id(Kind::Canvas);
+    ui.ctx.animate(id, 0, fraction.unwrap_or(0.0) as f32)
+}
+
+/// How far round the moving part of work of unknown length is, from 0 to 1.
+fn turn(ui: &mut Ui<'_>) -> f32 {
+    ui.ctx.repaint = true;
+    let elapsed = ui.ctx.now().saturating_duration_since(ui.ctx.epoch);
+    (elapsed.as_secs_f64() / f64::from(SWEEP_SECONDS)).fract() as f32
+}
+
+/// Describes the canvas just drawn as progress, with its value if the length is known.
+fn describe_progress(ui: &mut Ui<'_>, fraction: Option<f64>) {
+    if let Some(&(id, node)) = ui.ctx.widgets.last() {
+        let access = ui.describe(id, node, accesskit::Role::ProgressIndicator);
+        access.numeric = fraction.map(|fraction| (fraction, 0.0, 1.0, None));
+    }
+}
+
+/// A ring that fills as work goes on, declared with [`Ui::progress_ring`].
+///
+/// # Examples
+///
+/// ```
+/// # cpui::doctest::show(move |ui| {
+/// ui.progress_ring(0.62).size(64);
+/// # });
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct ProgressRing {
+    fraction: Option<f64>,
+    /// `None` fits a line of text.
+    size: Option<f32>,
+}
+
+impl Element<'_, '_, ProgressRing> {
+    /// The width and height; by default that of a line of text.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// ui.progress_ring(0.4).size(48);
+    /// # });
+    /// ```
+    pub fn size(self, size: impl Length) -> Self {
+        let size = size.px().max(0.0);
+        self.with(|p| p.size = Some(size))
+    }
+}
+
+impl Widget for ProgressRing {
+    fn show(self, ui: &mut Ui<'_>) -> Response {
+        let fraction = self.fraction;
+        let filled = eased(ui, fraction);
+        let (start, share) = match fraction {
+            Some(_) => (0.0, filled),
+            None => (turn(ui), SWEEP),
+        };
+        let size = self.size.unwrap_or(ui.ctx.theme.font_size + 2.0);
+        // Kept between frames so that drawing the arc does not allocate.
+        let key = (ui.peek_id(Kind::Canvas), "arc");
+        let mut arc = ui.local_mut(key, Path::new, std::mem::take);
+        let response = ui.canvas(size, size).decoration().paint(|p| {
+            let theme = *p.theme();
+            let width = (size / 8.0).max(2.0);
+            let (center, radius) = ((size / 2.0, size / 2.0), (size - width) / 2.0);
+            p.circle(center, radius, width, theme.muted);
+            if share >= 1.0 {
+                p.circle(center, radius, width, theme.accent);
+            } else if share > 0.0 {
+                // Clockwise from the top.
+                let from = (start - 0.25) * TAU;
+                arc.clear();
+                arc.arc(center, radius, from, from + share * TAU);
+                p.stroke_path(&arc, StrokeStyle::new(width), theme.accent);
+            }
+        });
+        ui.local_mut(key, Path::new, |kept| *kept = arc);
+        describe_progress(ui, fraction);
         response
     }
 }
@@ -265,6 +420,7 @@ impl<N: Num> Widget for Slider<'_, N> {
             step,
             width,
             height,
+            marks,
         } = self;
         let disabled = ui.disabled;
         let (lo, hi) = N::bounds(&range);
@@ -290,12 +446,17 @@ impl<N: Num> Widget for Slider<'_, N> {
         }
         let t = fraction_of(value, lo, hi);
         let hover = ui.ctx.fade(id, 0, before.hovered || before.pressed, 1.0);
+        // Taken out to be read while drawing, and put back for the sliders after this one.
+        let list = std::mem::take(&mut ui.ctx.slider_marks);
         let mut response = slider_canvas(ui, width, height).paint(|p| {
             let (track, accent) = slider_track(p, disabled);
             let x = thumb_x(t, track.w);
             p.rounded(Rect { w: x, ..track }, TRACK / 2.0, accent);
+            let marks = &list[marks.0 as usize..marks.1 as usize];
+            draw_marks(p, track, marks, (0.0, t), accent);
             thumb(p, x, accent, ring, hover);
         });
+        ui.ctx.slider_marks = list;
         if let Some(&(_, node)) = ui.ctx.widgets.last() {
             ui.focus_order(id, node);
             let access = ui.describe(id, node, accesskit::Role::Slider);
@@ -331,6 +492,7 @@ pub struct RangeSlider<'v, N> {
     step: Option<N>,
     width: Sizing,
     height: f32,
+    marks: (u32, u32),
 }
 
 impl<'a> Ui<'a> {
@@ -364,12 +526,30 @@ impl<'a> Ui<'a> {
             step: None,
             width: Sizing::FILL,
             height: THUMB,
+            marks: (0, 0),
         };
         Element::new(self, slider)
     }
 }
 
 impl<N: Num> Element<'_, '_, RangeSlider<'_, N>> {
+    /// Marks these values on the track. The thumb does not stop at them; `step` decides where
+    /// it stops. Values outside the range are left out.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// # let (mut from, mut to) = (9, 17);
+    /// ui.range_slider(&mut from, &mut to, 0..=24).marks(&[6, 12, 18]);
+    /// # });
+    /// ```
+    pub fn marks(mut self, marks: &[N]) -> Self {
+        let bounds = N::bounds(&self.spec().range);
+        let marks = note_marks(self.ui, marks, bounds);
+        self.with(|s| s.marks = marks)
+    }
+
     /// Snaps both values to multiples of `step` from the range's start, with reachable endpoints.
     ///
     /// # Examples
@@ -443,6 +623,7 @@ impl<N: Num> Widget for RangeSlider<'_, N> {
             step,
             width,
             height,
+            marks,
         } = self;
         let disabled = ui.disabled;
         let (lo, hi) = N::bounds(&range);
@@ -502,10 +683,13 @@ impl<N: Num> Widget for RangeSlider<'_, N> {
         let hover_low = ui.ctx.fade(id, 0, held && !grab_high, 1.0);
         let hover_high = ui.ctx.fade(upper, 0, held && grab_high, 1.0);
         let around = ui.open(Style::column().w(width).h(height), Content::Box);
+        let list = std::mem::take(&mut ui.ctx.slider_marks);
         let mut response = slider_canvas(ui, width, height).paint(|p| {
             let (track, accent) = slider_track(p, disabled);
             let (x_low, x_high) = (thumb_x(t_low, track.w), thumb_x(t_high, track.w));
             p.rect(Rect::new(x_low, track.y, x_high - x_low, TRACK), accent);
+            let marks = &list[marks.0 as usize..marks.1 as usize];
+            draw_marks(p, track, marks, (t_low, t_high), accent);
             let mut thumbs = [
                 (x_low, ring_low, hover_low),
                 (x_high, ring_high, hover_high),
@@ -517,6 +701,7 @@ impl<N: Num> Widget for RangeSlider<'_, N> {
                 thumb(p, x, accent, ring, hover);
             }
         });
+        ui.ctx.slider_marks = list;
         if let Some(&(_, node)) = ui.ctx.widgets.last() {
             ui.focus_order(id, node);
             ui.focus_order(upper, node);
@@ -626,6 +811,26 @@ fn fraction_of<N: Num>(value: N, lo: N, hi: N) -> f32 {
         fraction.clamp(0.0, 1.0) as f32
     } else {
         0.0
+    }
+}
+
+/// Keeps where `marks` lie between the ends for this pass, and returns their place in the list.
+fn note_marks<N: Num>(ui: &mut Ui<'_>, marks: &[N], (lo, hi): (N, N)) -> (u32, u32) {
+    let list = &mut ui.ctx.slider_marks;
+    let start = list.len() as u32;
+    let shares = marks.iter().map(|mark| mark.fraction(lo, hi) as f32);
+    list.extend(shares.filter(|share| (0.0..=1.0).contains(share)));
+    (start, list.len() as u32)
+}
+
+/// Draws a mark across the track at each of `marks`, in `accent` within the `filled` part.
+fn draw_marks(p: &mut Painter<'_>, track: Rect, marks: &[f32], filled: (f32, f32), accent: Color) {
+    let idle = p.theme().border_strong;
+    for &share in marks {
+        let x = thumb_x(share, track.w) - MARK / 2.0;
+        let mark = Rect::new(x, track.y - MARK, MARK, TRACK + 2.0 * MARK);
+        let within = (filled.0..=filled.1).contains(&share);
+        p.rounded(mark, MARK / 2.0, if within { accent } else { idle });
     }
 }
 

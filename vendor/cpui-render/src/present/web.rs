@@ -193,7 +193,7 @@ impl Presenter {
 
     pub(crate) fn restore(&mut self) {}
 
-    pub(crate) fn set_occluded(&mut self, _occluded: bool) -> bool {
+    pub(crate) fn set_occluded(&mut self, _occluded: bool, _window: &Window) -> bool {
         false
     }
 }

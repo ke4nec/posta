@@ -1,9 +1,11 @@
 //! Dragging text or files out of a window to another program, with OLE: the drag runs in the
 //! system's own loop until the button is released.
 
+use std::cell::RefCell;
 use std::mem::ManuallyDrop;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{
     DATA_S_SAMEFORMATETC, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
@@ -26,6 +28,13 @@ use windows::Win32::UI::Shell::{
     CLSID_DragDropHelper, IDragSourceHelper, SHCreateDataObject, SHCreateStdEnumFmtEtc, SHDRAGIMAGE,
 };
 use windows::core::{BOOL, implement};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, QS_ALLINPUT, TranslateMessage, WM_APP, WM_NCDESTROY, WM_QUIT,
+};
+use winit::window::Window;
 
 use super::drop::format;
 use crate::drag_out::{DragEnd, DragImage, DragOut, Later};
@@ -54,24 +63,45 @@ impl Files {
     }
 
     fn bytes(&self) -> Option<&[u8]> {
-        let bytes = self.bytes.get_or_init(|| {
+        if self.bytes.get().is_none() {
             let mut paths = self.now.clone();
-            paths.extend(self.later.iter().flat_map(Later::paths));
-            (!paths.is_empty()).then(|| {
-                const HEADER: u32 = 20;
-                // `pFiles`, `pt` (two coordinates), `fNC` and `fWide`: wide characters.
-                let mut bytes: Vec<u8> =
-                    [HEADER, 0, 0, 0, 1].into_iter().flat_map(u32::to_le_bytes).collect();
-                for path in &paths {
-                    let path = path.as_os_str();
-                    let units = std::os::windows::ffi::OsStrExt::encode_wide(path).chain([0]);
-                    bytes.extend(units.flat_map(u16::to_le_bytes));
-                }
-                bytes.extend([0, 0]);
-                bytes
-            })
-        });
-        bytes.as_deref()
+            paths.extend(self.later.iter().flat_map(|later| later.paths(wait)));
+            // A program that asked again while this waited has set them.
+            let _ = self.bytes.set((!paths.is_empty()).then(|| drop_files(&paths)));
+        }
+        self.bytes.get()?.as_deref()
+    }
+}
+
+/// `paths` as a `DROPFILES` header and each as UTF-16 ended by a NUL, with one more at the end.
+fn drop_files(paths: &[PathBuf]) -> Vec<u8> {
+    const HEADER: u32 = 20;
+    // `pFiles`, `pt` (two coordinates), `fNC` and `fWide`: wide characters.
+    let mut bytes: Vec<u8> = [HEADER, 0, 0, 0, 1].into_iter().flat_map(u32::to_le_bytes).collect();
+    for path in paths {
+        let path = path.as_os_str();
+        let units = std::os::windows::ffi::OsStrExt::encode_wide(path).chain([0]);
+        bytes.extend(units.flat_map(u16::to_le_bytes));
+    }
+    bytes.extend([0, 0]);
+    bytes
+}
+
+/// Handles the thread's next message, or waits a moment for one.
+fn wait() {
+    // SAFETY: a zeroed `MSG` is valid for the call to fill in, and it is dispatched only once
+    // filled; no handles are waited for.
+    unsafe {
+        let mut message: MSG = std::mem::zeroed();
+        if PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) == 0 {
+            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 20, QS_ALLINPUT);
+        } else if message.message == WM_QUIT {
+            // Left for the loop that quits on it.
+            PostQuitMessage(message.wParam as i32);
+        } else {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
     }
 }
 
@@ -291,9 +321,74 @@ fn show_image(image: &DragImage, data: &IDataObject) {
     }
 }
 
-/// Drags `out` from the window until the button is released, and returns how it ended. The
-/// call returns after it has.
-pub(crate) fn drag_out(out: &DragOut, image: Option<&DragImage>) -> DragEnd {
+/// What runs when a drag ends.
+type Done = Box<dyn FnOnce(DragEnd)>;
+
+thread_local! {
+    /// The drag that waits for its message to start it.
+    static NEXT: RefCell<Option<(DragOut, Option<DragImage>, Done)>> = const { RefCell::new(None) };
+}
+
+/// Whether the system's loop of a drag runs.
+pub(super) static DRAGGING: AtomicBool = AtomicBool::new(false);
+
+/// The window subclass that starts a drag, and the message that does.
+const SUBCLASS: usize = 0x6370_7564;
+const START: u32 = WM_APP + 0x637;
+
+/// Drags `out` from `window`, and calls `done` when the drag ends. It starts from a message the
+/// window posts to itself: the system's loop of the drag then runs outside the handling of the
+/// window's event, and the window goes on painting.
+pub(crate) fn drag_out(
+    window: &Window,
+    out: &DragOut,
+    image: Option<DragImage>,
+    done: Done,
+) -> bool {
+    let Some(hwnd) = super::hwnd(window) else {
+        return false;
+    };
+    if NEXT.with_borrow(Option::is_some) {
+        return false;
+    }
+    // SAFETY: the window is live and of this thread; the subclass holds no data.
+    if unsafe { SetWindowSubclass(hwnd, Some(start), SUBCLASS, 0) } == 0 {
+        return false;
+    }
+    NEXT.set(Some((out.clone(), image, done)));
+    // SAFETY: as above.
+    let posted = unsafe { PostMessageW(hwnd, START, 0, 0) } != 0;
+    if !posted {
+        NEXT.set(None);
+    }
+    posted
+}
+
+unsafe extern "system" fn start(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    if message == START || message == WM_NCDESTROY {
+        // SAFETY: the subclass being run, on its own window.
+        unsafe { RemoveWindowSubclass(hwnd, Some(start), SUBCLASS) };
+        let next = NEXT.take();
+        if message == START {
+            if let Some((out, image, done)) = next {
+                done(run(&out, image.as_ref()));
+            }
+            return 0;
+        }
+    }
+    // SAFETY: the message passes to the window's next procedure.
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+/// Drags `out` until the button is released, and returns how it ended.
+fn run(out: &DragOut, image: Option<&DragImage>) -> DragEnd {
     if !super::drop::init_ole() {
         return DragEnd::Cancelled;
     }
@@ -307,8 +402,10 @@ pub(crate) fn drag_out(out: &DragOut, image: Option<&DragImage>) -> DragEnd {
     }
     let source: IDropSource = Source.into();
     let mut effect = DROPEFFECT_NONE;
+    DRAGGING.store(true, Ordering::Relaxed);
     // SAFETY: valid objects and a valid place for the effect, which the call fills in.
     let result = unsafe { DoDragDrop(&wrapped, &source, DROPEFFECT_COPY, &mut effect) };
+    DRAGGING.store(false, Ordering::Relaxed);
     match result == DRAGDROP_S_DROP && effect.0 & DROPEFFECT_COPY.0 != 0 {
         true => DragEnd::Dropped,
         false => DragEnd::Cancelled,

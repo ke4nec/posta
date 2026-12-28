@@ -1,4 +1,4 @@
-// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3:
+// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3 (c0818e7):
 // 1. Pass `FontKind` to `GlyphCache::shaped` when drawing emoji sequences.
 //
 //! Drawing a frame: converts logical to physical pixels for [`Canvas`].
@@ -99,8 +99,12 @@ pub struct Frame<'a> {
     pub(crate) limit: IRect,
     /// Whole physical pixels everything drawn moves by; see [`Frame::shifted`].
     pub(crate) shift: (i32, i32),
+    /// Where the canvas starts in the picture that pixel clips are given in.
+    pub(crate) origin: (i32, i32),
     /// 0–1; see [`Frame::with_opacity`].
     pub(crate) opacity: f32,
+    /// Top and height in physical pixels of the row being drawn; see [`Frame::in_row`].
+    pub(crate) row: Option<(i32, u16)>,
     /// `0xAARRGGBB`.
     pub(crate) background: u32,
     /// Base rectangles already filled with the background; see [`Frame::base`].
@@ -111,6 +115,15 @@ pub struct Frame<'a> {
     pub(crate) toward: Option<(Color, f32)>,
     /// The background image layer, if any.
     pub(crate) wall: Option<Wall<'a>>,
+}
+
+/// What [`Frame::save_corners`] saved, in `Scratch::corners` from `base` on.
+struct SavedCorners {
+    radii: [f32; 4],
+    tiles: [IRect; 4],
+    /// Around the tiles.
+    bounds: IRect,
+    base: usize,
 }
 
 impl<'a> Frame<'a> {
@@ -253,11 +266,43 @@ impl Frame<'_> {
         paint: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let outer = (self.limit, self.shift);
-        self.limit = self.limit.intersect(IRect { x0, y0, x1, y1 });
+        self.limit = self.limit.intersect(self.pixel_clip((x0, y0, x1, y1)));
         self.shift = (outer.1.0 + shift.0, outer.1.1 + shift.1);
         let result = paint(self);
         (self.limit, self.shift) = outer;
         result
+    }
+
+    /// Runs `paint` with the canvas showing the part of a larger picture that starts at `origin`,
+    /// physical pixels of that picture: what is drawn, and the pixel clips of [`Self::shifted`] and
+    /// the like, stay in its coordinates. For the popup windows of `cpui`.
+    #[doc(hidden)]
+    pub fn at_origin<R>(&mut self, origin: (i32, i32), paint: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = (self.origin, self.shift, self.bounds);
+        self.shift = (
+            outer.1.0 + outer.0.0 - origin.0,
+            outer.1.1 + outer.0.1 - origin.1,
+        );
+        self.origin = origin;
+        self.bounds = self.canvas_bounds();
+        let result = paint(self);
+        (self.origin, self.shift, self.bounds) = outer;
+        result
+    }
+
+    /// The canvas in local logical coordinates.
+    fn canvas_bounds(&self) -> Rect {
+        Rect::new(
+            -self.shift.0 as f32 / self.scale,
+            -self.shift.1 as f32 / self.scale,
+            self.canvas.width as f32 / self.scale,
+            self.canvas.height as f32 / self.scale,
+        )
+    }
+
+    /// A clip given in the picture's pixels, in the canvas's.
+    fn pixel_clip(&self, (x0, y0, x1, y1): (i32, i32, i32, i32)) -> IRect {
+        IRect { x0, y0, x1, y1 }.translate((-self.origin.0, -self.origin.1))
     }
 
     /// Runs `paint` at `scale` physical pixels per local logical pixel, moved by `shift` whole
@@ -272,15 +317,10 @@ impl Frame<'_> {
         paint: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let outer = (self.scale, self.bounds, self.limit, self.shift);
-        self.limit = self.limit.intersect(IRect { x0, y0, x1, y1 });
+        self.limit = self.limit.intersect(self.pixel_clip((x0, y0, x1, y1)));
         self.scale = scale;
         self.shift = (outer.3.0 + shift.0, outer.3.1 + shift.1);
-        self.bounds = Rect::new(
-            -self.shift.0 as f32 / scale,
-            -self.shift.1 as f32 / scale,
-            self.canvas.width as f32 / scale,
-            self.canvas.height as f32 / scale,
-        );
+        self.bounds = self.canvas_bounds();
         let result = paint(self);
         (self.scale, self.bounds, self.limit, self.shift) = outer;
         result
@@ -307,31 +347,70 @@ impl Frame<'_> {
         let area = rect
             .to_pixels(self.scale)
             .translate((self.shift.0 + shift.0, self.shift.1 + shift.1));
-        let clip = outer.intersect(IRect { x0, y0, x1, y1 }).intersect(area);
+        let clip = outer.intersect(self.pixel_clip((x0, y0, x1, y1))).intersect(area);
         // The corners as they are before `paint`, to be put back outside the arcs after it.
-        let corners = corner_tiles(area, radii).map(|(r, tiles)| {
-            let none = IRect::new(0, 0, 0, 0);
-            let tiles = tiles.map(|tile| self.canvas.visible(tile, clip).unwrap_or(none));
-            let bounds = tiles.into_iter().fold(none, IRect::union);
-            // Glyphs not yet drawn there go under the corners.
-            self.settle(bounds);
-            let base = self.scratch.corners.len();
-            for tile in tiles.into_iter().filter(|tile| !tile.is_empty()) {
-                self.canvas.copy_append(tile, &mut self.scratch.corners);
-            }
-            (r, tiles, bounds, base)
-        });
+        let corners = self.save_corners(area, radii, clip);
         self.limit = clip;
         let result = paint(self);
         self.limit = outer;
-        if let Some((r, tiles, bounds, base)) = corners {
-            // As do the glyphs drawn inside.
-            self.settle(bounds);
-            let saved = &self.scratch.corners[base..];
-            self.canvas.restore_rounded_corners(area, r, tiles, saved);
-            self.scratch.corners.truncate(base);
-        }
+        self.restore_corners(area, corners, false);
         result
+    }
+
+    /// Runs `paint`, leaving the corners of the box `rect` rounded by `radius` as they are inside
+    /// the arcs, where [`Self::covered`] covers nothing. For the shadow of a see-through box of
+    /// `cpui`.
+    #[doc(hidden)]
+    pub fn around_corners(
+        &mut self,
+        rect: Rect,
+        radius: impl Into<Corners>,
+        paint: impl FnOnce(&mut Self),
+    ) {
+        let (area, radii) = (self.area(rect), self.physical(radius.into()));
+        let corners = self.save_corners(area, radii, self.limit);
+        paint(self);
+        self.restore_corners(area, corners, true);
+    }
+
+    /// Copies the pixels in the corner squares of `area` rounded by `radii`, within `clip`, for
+    /// [`Self::restore_corners`], or returns `None` if it is square.
+    fn save_corners(&mut self, area: IRect, radii: [f32; 4], clip: IRect) -> Option<SavedCorners> {
+        let (radii, tiles) = corner_tiles(area, radii)?;
+        let none = IRect::new(0, 0, 0, 0);
+        let tiles = tiles.map(|tile| self.canvas.visible(tile, clip).unwrap_or(none));
+        let bounds = tiles.into_iter().fold(none, IRect::union);
+        // Glyphs not yet drawn there go under the corners.
+        self.settle(bounds);
+        let base = self.scratch.corners.len();
+        for tile in tiles.into_iter().filter(|tile| !tile.is_empty()) {
+            self.canvas.copy_append(tile, &mut self.scratch.corners);
+        }
+        Some(SavedCorners {
+            radii,
+            tiles,
+            bounds,
+            base,
+        })
+    }
+
+    /// Puts the pixels of [`Self::save_corners`] back outside the arcs of `area`, or `inside` them.
+    fn restore_corners(&mut self, area: IRect, corners: Option<SavedCorners>, inside: bool) {
+        let Some(c) = corners else {
+            return;
+        };
+        // Glyphs drawn meanwhile go under the corners too.
+        self.settle(c.bounds);
+        let saved = &self.scratch.corners[c.base..];
+        self.canvas.restore_rounded_corners(area, c.radii, c.tiles, saved, inside);
+        self.scratch.corners.truncate(c.base);
+    }
+
+    /// Whether opaque colors are drawn opaque, not at a lower opacity ([`Self::with_opacity`]).
+    /// For `cpui`.
+    #[doc(hidden)]
+    pub fn keeps_opaque(&self) -> bool {
+        self.opacity >= 1.0
     }
 
     /// Runs `paint` at `opacity` (0–1, multiplied with the outer one).
@@ -353,6 +432,43 @@ impl Frame<'_> {
         self.opacity = outer * opacity.clamp(0.0, 1.0);
         let result = paint(self);
         self.opacity = outer;
+        result
+    }
+
+    /// Draws with `paint` in a row from `top`, `height` logical pixels tall: box drawing, block
+    /// elements and powerline separators are stretched so that the font's line box fills the
+    /// row, and those in adjacent rows meet with no seam.
+    ///
+    /// Without it they are as tall as the font draws them, which leaves gaps in rows taller than
+    /// its line box. The row places them whatever baseline they are drawn at; other characters
+    /// are drawn as anywhere else. A row less than a pixel tall stretches nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cpui_render::{Color, Font};
+    /// # cpui_render::doctest::frame(|frame| {
+    /// let clip = frame.bounds();
+    /// let ink = Color::hex(0x18181b);
+    /// let font = Font::mono(14.0);
+    /// let cell = frame.metrics(font).cell;
+    /// let row = 24.0;
+    /// for k in 0..3 {
+    ///     let top = 4.0 + k as f32 * row;
+    ///     frame.in_row(top, row, |frame| {
+    ///         frame.cell_char(font, (10.0, top + 17.0), cell, 1, '│', ink, clip);
+    ///     });
+    /// }
+    /// # });
+    /// ```
+    pub fn in_row<R>(&mut self, top: f32, height: f32, paint: impl FnOnce(&mut Self) -> R) -> R {
+        // Both edges are rounded, not the height, so that adjacent rows share a pixel edge.
+        let y0 = pixel_round(top * self.scale);
+        let y1 = pixel_round((top + height) * self.scale);
+        let row = u16::try_from(y1.saturating_sub(y0)).ok().filter(|&h| h > 0);
+        let outer = std::mem::replace(&mut self.row, row.map(|h| (y0, h)));
+        let result = paint(self);
+        self.row = outer;
         result
     }
 
@@ -1776,6 +1892,7 @@ impl Frame<'_> {
             widen: resolved.widen,
             squeeze: 0,
             fit: 0,
+            fit_y: 0,
             dark: false,
             raster: Raster::Grayscale,
             hinted: self.hinted(resolved.slot, quarters),
@@ -1853,6 +1970,7 @@ impl Frame<'_> {
             widen,
             squeeze: 0,
             fit: 0,
+            fit_y: 0,
             dark: is_light_ink(run.color),
             raster,
             hinted,
@@ -1912,6 +2030,9 @@ impl Frame<'_> {
             return;
         }
         let run = self.glyph_run(size, baseline, color, clip);
+        // A glyph stretched to its row hangs from the row's top in place of its baseline.
+        let row = self.row.filter(|_| cells::joins_neighbors(c));
+        let (origin_px, fit_y) = row.unwrap_or((run.baseline_px, 0));
 
         // Quarter-pixel positions; full-width characters and emoji snap to whole pixels.
         let x_quarters = if fit > 0 || full_width(c) || self.glyphs.fonts.is_emoji_slot(slot) {
@@ -1932,6 +2053,7 @@ impl Frame<'_> {
             widen,
             squeeze,
             fit,
+            fit_y,
             dark: is_light_ink(run.color),
             raster,
             hinted,
@@ -1941,7 +2063,7 @@ impl Frame<'_> {
             run.size_px,
             optical_size,
             snapped,
-            run.baseline_px,
+            origin_px,
             run.color,
             run.clip,
         );

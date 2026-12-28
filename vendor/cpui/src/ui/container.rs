@@ -1320,6 +1320,8 @@ impl<'u, 'a> Container<'u, 'a> {
                     response.hovered = live && ui.within(id, widgets, ui.ctx.hovered());
                     let pressed = ui.ctx.active.or(ui.ctx.touched);
                     response.pressed = live && ui.within(id, widgets, pressed);
+                    response.secondary_clicked =
+                        live && ui.clicked_within(id, widgets, ui.ctx.secondary);
                 }
                 if states {
                     let ctx = &mut *ui.ctx;
@@ -1571,7 +1573,7 @@ impl<'a> Ui<'a> {
         let t = self.ctx.theme;
         // Between full and half strength and back, every two seconds.
         let strength = if t.motion_enabled(MotionEffect::Feedback) {
-            let elapsed = self.elapsed().as_secs_f32();
+            let elapsed = (self.elapsed().as_secs_f64() % 2.0) as f32;
             self.ctx.repaint = true;
             0.75 + 0.25 * (elapsed * std::f32::consts::PI).cos()
         } else {

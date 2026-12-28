@@ -1,6 +1,8 @@
 //! Interface state and the frame pipeline. Reused buffers keep a settled interface allocation-free.
 
+mod animated;
 mod damage;
+mod detached;
 mod focus;
 mod glide;
 mod images;
@@ -11,6 +13,7 @@ mod snap;
 mod text;
 pub(crate) mod touch;
 
+pub(crate) use labels::Source;
 pub(crate) use text::EditCommand;
 
 pub(crate) use settings::zoom_within;
@@ -32,7 +35,7 @@ use crate::id::{Id, IdMap, IdSet};
 use crate::inertia::Inertia;
 use crate::input::{CursorIcon, Input, Key, KeySet};
 use crate::inspect::{FOCUS_LOG, FocusChange, FocusVia, FrameTiming, TIMINGS};
-use crate::layout::{NONE, Place, Transform, Tree};
+use crate::layout::{NONE, Place, Transform, Tree, float_bounds};
 use crate::locale::Locale;
 use crate::motion::{Easing, Motion, MotionEffect, Spring, SpringValue};
 use crate::offscreen::Offscreen;
@@ -439,7 +442,13 @@ pub struct Context {
     pub(crate) layers: Vec<u16>,
     /// `clips` in physical pixels, where scrolled content draws; see [`Tree::drawn`].
     pub(crate) clips_px: Vec<Pixels>,
+    /// For the nodes that clip and draw a shadow or a ring, the clip around each, in node order.
+    around: Vec<(u32, Rect, Pixels)>,
     pub(crate) top_layer: u16,
+    /// The floats of the last frame shown in popup windows.
+    detached: Vec<detached::Detached>,
+    /// Whether popup windows have room for the shadows around their popups.
+    popup_shadows: bool,
     /// The layer each layer was declared in (the base maps to itself).
     layer_parents: Vec<u16>,
     /// Open popups closable with Escape (panel or dialog backdrop), this pass, with the node of
@@ -447,6 +456,8 @@ pub struct Context {
     closers: Vec<(Id, Option<u32>)>,
     /// Topmost closable popup of the previous pass, the only one that gets Escape.
     escape_target: Option<Id>,
+    /// The float nodes of open tooltips, which lie over every other float.
+    pub(crate) on_top: Vec<u32>,
     /// Since when the pointer has hovered the current widget.
     pub(crate) hot_since: Option<Instant>,
     /// The installed translations' revision this context last followed.
@@ -461,6 +472,10 @@ pub struct Context {
     pub(crate) tooltip_hidden: Option<Id>,
     /// Earliest timed redraw.
     pub(crate) wake: Option<Instant>,
+    /// When a spinner next turns: kept apart, as a minimized window need not see it.
+    pub(crate) turn: Option<Instant>,
+    /// Whether other windows hide all of this one.
+    pub(crate) covered: bool,
     /// The input whose caret blinks, if one has focus.
     caret_blink: Option<Blink>,
     /// Widgets with an open menu or panel, and the frame last seen.
@@ -575,8 +590,12 @@ pub struct Context {
     pub(crate) edit_command: Option<(Id, text::EditCommand)>,
     /// The edit menu a right click opened on a text input or selectable text.
     pub(crate) text_menu: Option<crate::ui::TextMenu>,
+    /// The first nodes of the touch selection and of the edit menu, which end the tree.
+    text_floats: (usize, usize),
     /// Widgets the app gives a context menu of its own, this pass.
     pub(crate) context_menu_targets: IdSet<Id>,
+    /// The context menu this click opened and the area of its target, this pass.
+    pub(crate) menu_claim: Option<(Id, f32)>,
     /// In declaration order.
     pub(crate) menu_items: Vec<(Id, u32)>,
     /// `menu_items` of the previous pass.
@@ -612,6 +631,14 @@ pub struct Context {
     reveal_offsets: Vec<(Id, f32)>,
     /// Edits asked for through `Ui::replace_text` and `Ui::select_text` this frame, in order.
     pub(crate) text_requests: Vec<(Id, TextRequest)>,
+    /// Nodes of the custom areas that animate by themselves; see `Element::animated`.
+    pub(crate) animated: Vec<u32>,
+    /// Set by the window for a frame that only the animation clock asked for: `ui` need not run.
+    pub(crate) ticked: bool,
+    /// The last frame only painted the animated areas again.
+    pub(crate) reused: bool,
+    /// What the last run of `ui` declared was drawn.
+    current: bool,
     /// Canvas nodes declared to fill themselves with an opaque color.
     pub(crate) opaque: Vec<u32>,
     pub(crate) cmds: Vec<Cmd>,
@@ -663,7 +690,7 @@ pub struct Context {
     pub(crate) histories: IdMap<Id, (History, u64)>,
     /// Lines of multiline inputs, with the text they were wrapped from, and the frame last seen.
     pub(crate) wraps: IdMap<Id, KeptLines>,
-    /// Wrapped labels measured and broken into lines in the last pass.
+    /// Labels measured and fitted to their width in the last pass.
     pub(crate) labels: labels::Labels,
     /// Text being edited in number inputs.
     pub(crate) edits: IdMap<Id, (String, u64)>,
@@ -675,6 +702,8 @@ pub struct Context {
     /// widgets that name them are set up.
     pub(crate) disabled_items: Vec<u32>,
     pub(crate) disabled_days: Vec<crate::date::Date>,
+    /// Where sliders declared this pass have marks, as shares of their tracks.
+    pub(crate) slider_marks: Vec<f32>,
     /// Scratch: byte ranges of lines in an input's text.
     pub(crate) scratch_lines: Vec<(usize, usize)>,
     /// The text of an input while an input method composes in it, kept to reuse its memory.
@@ -773,6 +802,8 @@ pub struct Context {
     /// Input text set by assistive technology for its target to take this pass.
     pub(crate) access_value: Option<(Id, String)>,
     pub(crate) ime: Option<ImeTarget>,
+    /// A click dropped the composition: the input method has to drop it too.
+    pub(crate) ime_reset: bool,
     pub(crate) repaint: bool,
     /// This pass handled input that may change app state: build again.
     pub(crate) settle: bool,
@@ -809,8 +840,12 @@ pub struct Context {
     pub(crate) insets: crate::style::Edges,
     /// Integrated title-bar safe-area insets.
     pub(crate) title_bar_insets: crate::window::TitleBarInsets,
+    /// The window buttons cpui draws in an integrated title bar.
+    pub(crate) window_controls: crate::ui::window_buttons::Controls,
     pub(crate) toasts: Vec<crate::ui::toast::Entry>,
     pub(crate) toast_position: crate::ui::toast::ToastPosition,
+    /// See [`Ui::set_toast_width`].
+    pub(crate) toast_width: Option<f32>,
     /// How far the app's own bars reach in from each edge; see [`Ui::set_toast_insets`].
     pub(crate) toast_insets: crate::style::Edges,
     /// Pass count. Also varies the hash of always-redrawn custom areas.
@@ -886,11 +921,15 @@ impl Context {
             strings: String::new(),
             clips: Vec::new(),
             clips_px: Vec::new(),
+            around: Vec::new(),
             layers: Vec::new(),
             top_layer: 0,
+            detached: Vec::new(),
+            popup_shadows: false,
             layer_parents: Vec::new(),
             closers: Vec::new(),
             escape_target: None,
+            on_top: Vec::new(),
             hot_since: None,
             #[cfg(feature = "i18n")]
             translations_seen: 0,
@@ -898,6 +937,8 @@ impl Context {
             tooltip_hidden: None,
             tooltip_at: None,
             wake: None,
+            turn: None,
+            covered: false,
             caret_blink: None,
             popups: IdMap::default(),
             measured: Vec::new(),
@@ -968,7 +1009,9 @@ impl Context {
             editables: Vec::new(),
             edit_command: None,
             text_menu: None,
+            text_floats: (0, 0),
             context_menu_targets: IdSet::default(),
+            menu_claim: None,
             touch: touch::TouchSelection::default(),
             menu_items: Vec::new(),
             menu_items_before: Vec::new(),
@@ -987,6 +1030,10 @@ impl Context {
             focus_offsets: Vec::new(),
             reveal_offsets: Vec::new(),
             text_requests: Vec::new(),
+            animated: Vec::new(),
+            ticked: false,
+            reused: false,
+            current: false,
             opaque: Vec::new(),
             cmds: Vec::new(),
             paths: cpui_render::PathList::default(),
@@ -1020,6 +1067,7 @@ impl Context {
             input_highlights: Vec::new(),
             disabled_items: Vec::new(),
             disabled_days: Vec::new(),
+            slider_marks: Vec::new(),
             scratch_lines: Vec::new(),
             composed: String::new(),
             followed: Default::default(),
@@ -1065,6 +1113,7 @@ impl Context {
             assistive_focus: None,
             access_value: None,
             ime: None,
+            ime_reset: false,
             repaint: false,
             settle: false,
             relayout: false,
@@ -1084,8 +1133,10 @@ impl Context {
             painted_with: None,
             insets: crate::style::Edges::default(),
             title_bar_insets: crate::window::TitleBarInsets::default(),
+            window_controls: Default::default(),
             toasts: Vec::new(),
             toast_position: Default::default(),
+            toast_width: None,
             toast_insets: crate::style::Edges::default(),
             frames: 0,
             opacities: Vec::new(),
@@ -1164,6 +1215,10 @@ impl Context {
     ) -> FrameOutput {
         let start = self.timing.then(Instant::now);
         self.sync_zoom(renderer);
+        self.reused = std::mem::take(&mut self.ticked) && self.only_animates(renderer);
+        if self.reused {
+            return self.draw_animated(renderer, app, app_frame);
+        }
         // What moves focus this frame says how, unless the frame says otherwise.
         self.focus_via = FocusVia::Other;
         let passes = self.timing.then(Instant::now);
@@ -1172,6 +1227,10 @@ impl Context {
         self.declare_hints(renderer);
         let damaged = self.declare_damage(renderer);
         self.shrink_images();
+        if self.detach_floats() {
+            // What left the window, or came back to it, is not drawn where it was.
+            renderer.invalidate();
+        }
         let layout = passes.map(|passes| passes.elapsed().saturating_sub(input));
         if self.inspect && self.focus != self.focused_seen {
             self.focused_seen = self.focus;
@@ -1195,11 +1254,9 @@ impl Context {
         if drawn {
             self.keep_paints(renderer.logical_size());
         }
+        self.current = drawn;
         if let (Some(start), Some(layout), Some(painted)) = (start, layout, painted) {
-            if self.timings.len() >= TIMINGS {
-                self.timings.remove(0);
-            }
-            self.timings.push(FrameTiming {
+            self.keep_timing(FrameTiming {
                 input,
                 layout,
                 paint: painted.elapsed(),
@@ -1208,6 +1265,14 @@ impl Context {
         }
         self.inspected = self.inspect;
         self.finish_output(drawn, ime_area, damaged)
+    }
+
+    /// Keeps the timing of a frame among the last ones.
+    fn keep_timing(&mut self, timing: FrameTiming) {
+        if self.timings.len() >= TIMINGS {
+            self.timings.remove(0);
+        }
+        self.timings.push(timing);
     }
 
     /// Passes the theme's background, which text is also tuned for, and the text antialiasing to
@@ -1287,14 +1352,22 @@ impl Context {
 
     /// Collects the output of a drawn frame and clears the per-frame input.
     fn finish_output(&mut self, drawn: bool, ime_area: Option<Rect>, damaged: f32) -> FrameOutput {
+        let output = self.output(drawn, ime_area, damaged);
+        self.drag_end_frame();
+        self.input.finish_frame();
+        output
+    }
+
+    /// What the frame tells the window, taking the requests made in it.
+    fn output(&mut self, drawn: bool, ime_area: Option<Rect>, damaged: f32) -> FrameOutput {
         let ime = self.ime.is_some();
-        let output = FrameOutput {
+        FrameOutput {
             drawn,
-            repaint: self.repaint,
+            repaint: self.repaint || self.animates(),
             ime,
             ime_area,
             damaged,
-            wake: self.wake,
+            wake: [self.wake, self.turn].into_iter().flatten().min(),
             // Over whatever it passes, a drag shows the closed hand.
             cursor: match self.drag.as_ref().is_some_and(|d| !d.dropped) {
                 true => CursorIcon::Grabbing,
@@ -1324,10 +1397,7 @@ impl Context {
             close_window: std::mem::take(&mut self.close_window),
             request_close: std::mem::take(&mut self.request_close),
             hide_window: std::mem::take(&mut self.hide_window),
-        };
-        self.drag_end_frame();
-        self.input.finish_frame();
-        output
+        }
     }
 
     /// Returns the input method candidate area.
@@ -1371,7 +1441,7 @@ impl Context {
 
     /// Forgets what the pass before reported: every pass finds these anew.
     fn reset_pass(&mut self) {
-        self.wake = None;
+        (self.wake, self.turn) = (None, None);
         self.cursor = CursorIcon::Default;
         (self.clicked, self.released) = (None, None);
         self.dismissed.clear();
@@ -1562,6 +1632,7 @@ impl Context {
         self.culled.clear();
         self.row_scopes.clear();
         self.closers.clear();
+        self.on_top.clear();
         std::mem::swap(&mut self.tree_lines, &mut self.last_tree_lines);
         self.tree_lines.clear();
         self.grabbers.clear();
@@ -1572,6 +1643,7 @@ impl Context {
         self.followers.clear();
         self.snaps.clear();
         self.sticky.clear();
+        self.animated.clear();
         self.opaque.clear();
         self.cmds.clear();
         self.paths.clear();
@@ -1581,10 +1653,12 @@ impl Context {
         self.input_highlights.clear();
         self.disabled_items.clear();
         self.disabled_days.clear();
+        self.slider_marks.clear();
         self.focusables.clear();
         self.tab_skipped.clear();
         self.reveal_on_focus.clear();
         self.context_menu_targets.clear();
+        self.menu_claim = None;
         self.modal_before = self.modal.is_some();
         self.modal = None;
         self.entry_focus = None;
@@ -1599,8 +1673,11 @@ impl Context {
         self.tree.open(Style::column().w(w).h(h).padding(self.insets));
         self.elements.push(Content::Box);
         app.ui(&mut Ui::new(self, renderer));
+        Ui::new(self, renderer).window_buttons();
         Ui::new(self, renderer).toasts();
+        self.text_floats.0 = self.tree.nodes.len();
         Ui::new(self, renderer).touch_selection();
+        self.text_floats.1 = self.tree.nodes.len();
         Ui::new(self, renderer).text_menu();
         if self.input.pressed && !self.focus_claimed {
             self.focus = None;
@@ -1656,15 +1733,53 @@ impl Context {
         false
     }
 
+    /// What node `i` draws within: its own clip, if it has one, and those around it.
+    pub(crate) fn own_clip(&self, i: usize) -> (Rect, Pixels) {
+        (self.clips[i], self.clips_px[i])
+    }
+
+    /// For a node that clips and draws a shadow or a ring, the clip around it: that bounds
+    /// those, as CSS does, while its own clip bounds what is inside it.
+    pub(crate) fn around(&self, i: usize) -> Option<(Rect, Pixels)> {
+        let at = self.around.binary_search_by_key(&(i as u32), |a| a.0).ok()?;
+        Some((self.around[at].1, self.around[at].2))
+    }
+
+    /// What bounds the shadow and the ring of node `i`.
+    pub(crate) fn outer_clip(&self, i: usize) -> Rect {
+        self.around(i).map_or(self.clips[i], |around| around.0)
+    }
+
+    /// The node float `i` was opened from: its parent, or for the handles and the edit menu of a
+    /// text, which are declared at the end of the frame, that text.
+    fn float_opener(&self, i: usize) -> usize {
+        let parent = self.tree.nodes[i].parent;
+        let (touch, menu) = self.text_floats;
+        let text = match parent {
+            0 if i >= menu => self.text_menu.map(|m| m.target),
+            0 if i >= touch => self.touch.owner,
+            _ => None,
+        };
+        let node = text.and_then(|id| self.widgets.iter().find(|w| w.0 == id)).map(|w| w.1);
+        node.unwrap_or(parent) as usize
+    }
+
     fn after_layout(&mut self) -> Option<Rect> {
         let n = self.tree.nodes.len();
         let scale = self.scale;
         self.clips.clear();
         self.clips_px.clear();
+        self.around.clear();
         self.layers.clear();
+        // A tooltip declared inside another is listed by both.
+        self.on_top.sort_unstable();
+        self.on_top.dedup();
+        // Layers follow the order floats are declared in, with those on top after the rest.
+        let floats = self.tree.nodes.iter().filter(|node| node.float.is_some()).count();
         self.layer_parents.clear();
-        self.layer_parents.push(0);
-        self.top_layer = 0;
+        self.layer_parents.resize(floats + 1, 0);
+        self.top_layer = floats as u16;
+        let (mut below, mut above) = (0, (floats - self.on_top.len()) as u16);
         for i in 0..n {
             let node = &self.tree.nodes[i];
             // Overlays escape the parent's clip and get their own layer.
@@ -1672,15 +1787,25 @@ impl Context {
                 let all = Rect::new(0.0, 0.0, f32::MAX, f32::MAX);
                 (all, (0, 0, i32::MAX, i32::MAX), 0)
             } else if node.float.is_some() {
-                self.top_layer += 1;
-                self.layer_parents.push(self.layers[node.parent as usize]);
-                let window = self.tree.nodes[0].rect;
-                (window, clip_pixels(window, scale), self.top_layer)
+                let on_top = self.on_top.contains(&(i as u32));
+                let last = if on_top { &mut above } else { &mut below };
+                *last += 1;
+                let layer = *last;
+                let opener = self.layers[self.float_opener(i)];
+                self.layer_parents[usize::from(layer)] = opener;
+                let (window, screen) = (self.tree.nodes[0].rect, self.tree.screen);
+                let bounds = node.float.map_or(window, |place| {
+                    float_bounds(place, node.at_pointer, window, screen)
+                });
+                (bounds, clip_pixels(bounds, scale), layer)
             } else {
                 let p = node.parent as usize;
                 (self.clips[p], self.clips_px[p], self.layers[p])
             };
             self.layers.push(layer);
+            if node.clips_x() && node.style.has_outset() {
+                self.around.push((i as u32, parent, parent_px));
+            }
             let t = self.tree.transform_of(i);
             let (clip, clip_px) = if node.clips_x() {
                 if t.is_identity() {
@@ -2251,6 +2376,10 @@ impl Context {
 
     pub(crate) fn wake_at(&mut self, at: Instant) {
         self.wake = Some(self.wake.map_or(at, |w| w.min(at)));
+    }
+
+    pub(crate) fn turn_at(&mut self, at: Instant) {
+        self.turn = Some(self.turn.map_or(at, |turn| turn.min(at)));
     }
 
     /// Keeps the caret of the focused input `id` blinking, showing it from the start when another

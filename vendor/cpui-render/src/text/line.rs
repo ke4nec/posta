@@ -1,4 +1,4 @@
-// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3:
+// Modified by Posta (Apache-2.0 §4(b) notice) relative to upstream cpui-render 0.4.3 (c0818e7):
 // 1. Pass `FontKind` to `GlyphCache::shaped` when segmenting and placing emoji sequences.
 //
 //! Shaped lines: bidirectional reordering and shaping by font and script.
@@ -84,7 +84,10 @@ fn complex_char(c: char) -> bool {
         0..0x80 => false,
         // Combining marks and variation selectors, which shaping joins to the character before:
         // accents, the tone and voicing marks among CJK, and those picking a form of a Han one.
-        0x0300..0x0370 | 0x302A..0x3030 | 0x3099..0x309B | 0xE0100..0xE01F0 => true,
+        0x0300..0x0370 | 0x302A..0x3030 | 0x3099..0x309B => true,
+        0xFE00..0xFE0E | 0xE0100..0xE01F0 => true,
+        // The soft hyphen and the byte order mark.
+        0xAD | 0xFEFF => hidden(c),
         // Accented Latin, Greek, Cyrillic and other alphabets.
         0x80..0x590 => c.is_alphabetic(),
         // CJK, kana, Hangul syllables, full-width forms and emoji.
@@ -92,7 +95,8 @@ fn complex_char(c: char) -> bool {
         0x1F000..0x1FB00 | 0x20000..0x40000 => false,
         // Thai and Lao: vowel and tone marks sit on their base letter.
         0x0E00..0x0F00 => true,
-        0x2000..0x2070 => matches!(c as u32, 0x200E | 0x200F | 0x202A..0x202F | 0x2066..0x206A),
+        // Direction marks and the other invisible format characters.
+        0x2000..0x2070 => hidden(c),
         _ => {
             matches!(
                 unicode_bidi::bidi_class(c),
@@ -100,6 +104,21 @@ fn complex_char(c: char) -> bool {
             ) || unicode::is_complex(unicode::script(c))
         }
     }
+}
+
+/// Whether `c` is an invisible format character, which shaping hides.
+fn hidden(c: char) -> bool {
+    matches!(
+        c as u32,
+        0xAD | 0x200B..0x2010 | 0x202A..0x202F | 0x2060..0x2070 | 0xFEFF
+    )
+}
+
+/// The byte positions in `cluster` of the graphemes that share its width, which are all but the
+/// hidden ones.
+fn shown(cluster: &str) -> impl Iterator<Item = usize> + '_ {
+    let graphemes = cluster.grapheme_indices(true);
+    graphemes.filter(|(_, g)| !g.chars().all(hidden)).map(|(i, _)| i)
 }
 
 /// A glyph of a shaped line, in logical pixels.
@@ -244,16 +263,13 @@ impl LineCache {
     }
 }
 
-/// Returns the x of byte `index` in cluster `c`, dividing it evenly among its grapheme clusters.
+/// Returns the x of byte `index` in cluster `c`, dividing it evenly among its [`shown`] graphemes.
 fn edge(text: &str, c: &LineCluster, index: usize) -> f32 {
     let range = c.range.start as usize..c.range.end as usize;
     let cluster = &text[range.clone()];
-    let total = cluster.graphemes(true).count().max(1);
+    let total = shown(cluster).count().max(1);
     let clamped = index.clamp(range.start, range.end);
-    let before = cluster
-        .grapheme_indices(true)
-        .take_while(|&(i, _)| range.start + i < clamped)
-        .count();
+    let before = shown(cluster).take_while(|&i| range.start + i < clamped).count();
     let f = before as f32 / total as f32;
     if c.rtl {
         c.x + c.w * (1.0 - f)
@@ -357,7 +373,14 @@ impl ShapedLine {
         if let Some(c) = self.clusters.iter().find(start) {
             return edge(text, c, index);
         }
-        if self.dir.is_rtl() { self.width } else { 0.0 }
+        // Hidden characters with a font of their own have no cluster: the caret stays after the
+        // text before them.
+        let mut logical = self.logical.iter().rev().map(|&i| &self.clusters[i as usize]);
+        match logical.find(|c| c.range.end as usize <= index) {
+            Some(c) => edge(text, c, index),
+            None if self.dir.is_rtl() => self.width,
+            None => 0.0,
+        }
     }
 
     /// Returns the caret byte position nearest to `x`.
@@ -375,11 +398,10 @@ impl ShapedLine {
             f = 1.0 - f;
         }
         let cluster = &text[range.clone()];
-        let k = (f * cluster.graphemes(true).count() as f32).round() as usize;
-        cluster
-            .grapheme_indices(true)
-            .nth(k)
-            .map_or(range.end, |(i, _)| range.start + i)
+        match (f * shown(cluster).count() as f32).round() as usize {
+            0 => range.start,
+            k => shown(cluster).nth(k).map_or(range.end, |i| range.start + i),
+        }
     }
 
     /// Passes the horizontal spans of byte `range` to `span`, left to right, merged if adjacent.
@@ -536,16 +558,23 @@ fn shape_clusters(
         extra,
         text,
         scale,
-        |source, glyphs| {
+        |mut source, glyphs| {
             let start = shape.glyphs.len();
             shape.glyphs.extend_from_slice(glyphs);
-            let cluster = &text[source.start as usize..source.end as usize];
+            let mut cluster = &text[source.start as usize..source.end as usize];
+            let marked = cluster.chars().any(sequence::ignorable);
+            // Starts at its first shown character, so that a range from there holds it.
+            if cluster.starts_with(hidden) {
+                let skipped = shown(cluster).next().unwrap_or(0);
+                source.start += skipped as u32;
+                cluster = &cluster[skipped..];
+            }
             shape.clusters.push(RawCluster {
                 source,
                 glyphs: start..shape.glyphs.len(),
                 base: cluster.chars().next().unwrap_or(' '),
                 last: cluster.chars().next_back().unwrap_or(' '),
-                marked: cluster.chars().any(sequence::ignorable),
+                marked,
             });
         },
     );
@@ -921,7 +950,13 @@ impl GlyphCache {
 
     /// Splits `run` into text and composed emoji sequences, in logical order, as per-character
     /// layout does (see [`GlyphCache::shaped`]).
-    fn segments(&mut self, kind: FontKind, size: f32, text: &str, run: Range<usize>) -> Vec<Segment> {
+    fn segments(
+        &mut self,
+        kind: FontKind,
+        size: f32,
+        text: &str,
+        run: Range<usize>,
+    ) -> Vec<Segment> {
         let mut segments: Vec<Segment> = Vec::new();
         let mut at = run.start;
         for unit in sequence::units(&text[run]) {

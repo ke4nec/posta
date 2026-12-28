@@ -304,7 +304,7 @@ impl Presenter {
     }
 
     /// Nothing to do; [`Self::make_idle_purgeable`] releases idle buffers.
-    pub(crate) fn set_occluded(&mut self, _occluded: bool) -> bool {
+    pub(crate) fn set_occluded(&mut self, _occluded: bool, _window: &Window) -> bool {
         false
     }
 }

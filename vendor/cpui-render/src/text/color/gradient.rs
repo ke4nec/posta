@@ -54,7 +54,7 @@ impl Gradient {
             Shape::Linear { from, to } => {
                 let (dx, dy) = (to.x - from.x, to.y - from.y);
                 let length = dx * dx + dy * dy;
-                (length > 0.0).then(|| ((x - from.x) * dx + (y - from.y) * dy) / length)
+                (length > 0.0).then_some(((x - from.x) * dx + (y - from.y) * dy) / length)
             }
             Shape::Radial { c0, r0, c1, r1 } => {
                 // The circle at t has center c0 + t (c1 - c0) and radius r0 + t (r1 - r0); the

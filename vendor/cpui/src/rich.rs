@@ -1,12 +1,10 @@
-// Modified by Posta from cpui 0.4.3: preserve group shaping ranges and cluster-aligned piece spans.
-//
 //! Paragraphs of styled runs: measuring across runs, the pieces each line draws, mapping between
 //! bytes and positions, and drawing.
 //!
 //! A paragraph's runs lie end to end in `Context::strings` and share one size, so every line has
 //! the same height and advance. Lines are broken as plain text is (see [`crate::wrap`]). Each line
 //! is then cut into pieces, one per run it crosses and direction it runs in, in visual order:
-//! adjacent runs of the same font can be shaped together across a style change.
+//! every piece is shaped on its own in its run's font.
 
 use std::ops::Range;
 
@@ -98,7 +96,7 @@ impl Run {
 /// Room between a link's text and its focus ring.
 pub(crate) const RING_GAP: f32 = 2.0;
 
-/// A run's part of a line and the text it was shaped with.
+/// A run's part of a line: shaped and drawn on its own.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Piece {
     /// Bytes in `Context::strings`.
@@ -113,8 +111,8 @@ pub(crate) struct Piece {
     pub(crate) rtl: bool,
     /// Room drawn left and right of the text: a run's padding where it starts or ends here.
     pub(crate) pads: (f32, f32),
-    /// Full byte range shaped together, shared only by pieces of this group.
-    group: (u32, u32),
+    /// Whether it was shaped together with the piece before it, and so has to be drawn with it.
+    pub(crate) joined: bool,
 }
 
 impl Piece {
@@ -151,6 +149,8 @@ pub(crate) struct RunWidths<'r> {
     pub(crate) base: u32,
     /// The paragraph's own font, which sets the tab stops.
     pub(crate) font: Font,
+    /// Whether to measure lines whole; see [`crate::wrap::marks_need_lines`].
+    pub(crate) whole: bool,
 }
 
 impl Measure for RunWidths<'_> {
@@ -215,6 +215,10 @@ impl Measure for RunWidths<'_> {
             i += 1;
         }
         w
+    }
+
+    fn whole_line(&self) -> bool {
+        self.whole
     }
 
     fn glued(&self, at: usize) -> bool {
@@ -364,7 +368,7 @@ impl Line<'_> {
                             w,
                             rtl,
                             pads,
-                            group: (from, to),
+                            joined: false,
                         });
                         x += pads.0 + w + pads.1;
                     }
@@ -381,53 +385,45 @@ impl Line<'_> {
                     }
                     let span = &self.strings[g_lo as usize..g_hi as usize];
                     let mut pos = at;
-                    let mut band = (f32::INFINITY, f32::NEG_INFINITY);
-                    let mut bytes = (u32::MAX, 0u32);
+                    // Of the run at `pos`: the room its clusters take, and their bytes. A cluster
+                    // goes whole to the run holding its first byte, so a piece may end past its
+                    // run.
+                    let none = ((f32::INFINITY, f32::NEG_INFINITY), (u32::MAX, 0));
+                    let (mut band, mut bytes) = none;
+                    // The group's first piece starts it; the rest join that one.
+                    let mut joined = false;
+                    let piece = |i: usize, band: (f32, f32), bytes, joined| Piece {
+                        text: bytes,
+                        run: self.first_run + i as u32,
+                        row,
+                        x: x + band.0,
+                        w: band.1 - band.0,
+                        rtl,
+                        pads: (0.0, 0.0),
+                        joined,
+                    };
                     self.fonts.clusters(font, span, dir, |c| {
-                        // Clusters come left to right, and each cluster belongs to the run holding
-                        // its first byte: a run of a right-to-left group is done once the cluster
-                        // starts before its first byte; a left-to-right one once it starts at or
-                        // past its last.
+                        let first = g_lo + c.range.start as u32;
+                        // Clusters come left to right: towards the start of a right-to-left
+                        // group, and towards the end of a left-to-right one.
                         while pos + 1 < end
                             && match rtl {
-                                true => (self.runs[nth(pos)].text.0 - g_lo) as usize > c.range.start,
-                                false => {
-                                    (self.runs[nth(pos)].text.1 - g_lo) as usize <= c.range.start
-                                }
+                                true => self.runs[nth(pos)].text.0 > first,
+                                false => self.runs[nth(pos)].text.1 <= first,
                             }
                         {
                             if band.1 > band.0 {
-                                pieces.push(Piece {
-                                    text: bytes,
-                                    run: self.first_run + nth(pos) as u32,
-                                    row,
-                                    x: x + band.0,
-                                    w: band.1 - band.0,
-                                    rtl,
-                                    pads: (0.0, 0.0),
-                                    group: (g_lo, g_hi),
-                                });
+                                pieces.push(piece(nth(pos), band, bytes, joined));
+                                joined = true;
                             }
-                            band = (f32::INFINITY, f32::NEG_INFINITY);
-                            bytes = (u32::MAX, 0u32);
+                            (band, bytes) = none;
                             pos += 1;
                         }
-                        band.0 = band.0.min(c.x);
-                        band.1 = band.1.max(c.x + c.width);
-                        bytes.0 = bytes.0.min(g_lo + c.range.start as u32);
-                        bytes.1 = bytes.1.max(g_lo + c.range.end as u32);
+                        band = (band.0.min(c.x), band.1.max(c.x + c.width));
+                        bytes = (bytes.0.min(first), bytes.1.max(g_lo + c.range.end as u32));
                     });
                     if band.1 > band.0 {
-                        pieces.push(Piece {
-                            text: bytes,
-                            run: self.first_run + nth(pos) as u32,
-                            row,
-                            x: x + band.0,
-                            w: band.1 - band.0,
-                            rtl,
-                            pads: (0.0, 0.0),
-                            group: (g_lo, g_hi),
-                        });
+                        pieces.push(piece(nth(pos), band, bytes, joined));
                     }
                     // The group takes the room the line it is drawn as takes, so what follows it
                     // starts where it does.
@@ -594,23 +590,37 @@ pub(crate) fn paint(
     }
     // Neighbouring pieces that were shaped together are drawn together, so that letters joined
     // across a style change keep their joined forms; each is still drawn in its own color.
-    for group in p.pieces.chunk_by(|a, b| a.group == b.group) {
-        let piece = &group[0];
+    let mut i = 0;
+    while i < p.pieces.len() {
+        let piece = &p.pieces[i];
         let look = &p.runs[piece.run as usize].look;
-        let (lo, hi) = piece.group;
-        let span = &p.strings[lo as usize..hi as usize];
+        let mut end = i + 1;
+        while p.pieces.get(end).is_some_and(|next| next.joined) {
+            end += 1;
+        }
+        let group = &p.pieces[i..end];
         let y = baseline(frame, piece.row);
-        let mut x = inner.x + piece.x;
         if group.len() == 1 {
-            // One cluster may cover several runs and leave only one visible piece.
-            frame.text_line(look.font, (x, y), span, piece.dir(), look.color, clip);
+            let s = &p.strings[piece.range()];
+            let x = inner.x + piece.x;
+            frame.text_line(look.font, (x, y), s, piece.dir(), look.color, clip);
         } else {
+            // The group was shaped as one line, so each run shows its own color over its own
+            // bytes of it: letters joined across a style change keep their joined forms, and
+            // every run is placed exactly where that line puts it.
+            let lo = group.iter().map(|q| q.text.0).min().unwrap_or(0);
+            let hi = group.iter().map(|q| q.text.1).max().unwrap_or(0);
+            let span = &p.strings[lo as usize..hi as usize];
+            // In visual order, each range ends at the next drawing origin, even when
+            // punctuation shares space across a color change.
+            let mut x = inner.x + piece.x;
             for q in group {
                 let at = (q.text.0 - lo) as usize..(q.text.1 - lo) as usize;
                 let color = p.runs[q.run as usize].look.color;
                 x = frame.text_line_in(look.font, (x, y), (span, at), piece.dir(), color, clip);
             }
         }
+        i = end;
     }
     for piece in p.pieces {
         let look = &p.runs[piece.run as usize].look;

@@ -296,7 +296,8 @@ posta/
 │   ├── storage.rs          # space statistics, cache cleanup, export, account removal
 │   ├── sync.rs             # IMAP sync, folder-name encoding, new-mail accounting
 │   └── zh.rs               # localized helper strings for subjects, attachments and folders
-├── vendor/cpui-render/     # local cpui-render patches (fonts and performance)
+├── vendor/cpui/            # local cpui patches (active-row highlight)
+├── vendor/cpui-render/     # local cpui-render patches (monospace isolation and font scanning)
 ├── AGENTS.md               # development commands, code style, commit conventions (Chinese)
 ├── Cargo.toml
 ├── LICENSE                 # MIT

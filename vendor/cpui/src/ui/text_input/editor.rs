@@ -17,7 +17,7 @@ use crate::element::Content;
 use crate::id::Id;
 use crate::input::Key;
 use crate::ui::{Response, Ui};
-use crate::wrap::Wrapped;
+use crate::wrap::{LabelMeasure, Wrapped};
 
 pub(super) const DOT: &str = "•";
 
@@ -69,6 +69,8 @@ pub(super) struct Layout<'r> {
     pub(super) password: bool,
     /// In the monospace font.
     pub(super) mono: bool,
+    /// Lines wrap between any two characters.
+    pub(super) anywhere: bool,
 }
 
 impl Layout<'_> {
@@ -486,8 +488,10 @@ impl<'v> Editor<'v, '_> {
         let layout = &self.layout;
         // The size, which is positive, with the font in its sign.
         let face = layout.size.to_bits() | u32::from(layout.mono) << 31;
-        let measure = (face, layout.renderer.font_system().revision());
-        let width_of = |s: &str| layout.width(s);
+        let fonts = layout.renderer.font_system();
+        let measure = (face, fonts.revision());
+        let mut width_of = LabelMeasure::new(fonts, layout.face(), self.value);
+        width_of.anywhere = layout.anywhere;
         self.wrapped.measured = self.across;
         (self.wrapped).rewrap(self.value, width, measure, width_of, &mut self.lines);
     }

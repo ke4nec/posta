@@ -7,6 +7,7 @@
 // Scope: this module and its children. Every `unsafe` block has a `// SAFETY:` comment.
 #![allow(unsafe_code)] // Win32 clipboard, dialog, registry, taskbar and DWM APIs
 
+mod alpha;
 pub(crate) mod appearance;
 pub(crate) mod badge;
 mod caption;
@@ -20,20 +21,21 @@ mod rescale;
 mod screens;
 mod touchpad;
 
+pub(crate) use alpha::cover_window;
 pub(crate) use caption::set_maximize_button;
 pub(crate) use drag::drag_out;
 pub(crate) use drop::DropTarget;
 pub(crate) use file_dialog::{raise as raise_file_dialog, show as show_file_dialog};
 pub(crate) use frame::{keep_sizing_frame, request_inner_size, set_sizing_frame};
 pub(crate) use frame_clock::FrameClock;
-pub(crate) use ime::place_composition;
+pub(crate) use ime::{cancel_composition, place_composition};
 pub(crate) use rescale::follow as follow_suggested_place;
 pub(crate) use screens::{watch as watch_screens, work_area};
 pub(crate) use touchpad::Touchpad;
 #[cfg(test)]
 pub(crate) use touchpad::Tracker;
 
-use windows_sys::Win32::Foundation::{GlobalFree, HWND};
+use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
     SetClipboardData,
@@ -41,11 +43,13 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+use windows_sys::Win32::UI::Shell::{
+    DefSubclassProc, SetCurrentProcessExplicitAppUserModelID, SetWindowSubclass,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    LWA_ALPHA, MSG, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
+    LWA_ALPHA, MA_NOACTIVATE, MSG, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
     SYSTEM_PARAMETERS_INFO_ACTION, SetLayeredWindowAttributes, SystemParametersInfoW,
-    WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+    WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -99,6 +103,31 @@ pub(crate) fn show_layered(window: &winit::window::Window) {
     };
     // SAFETY: the handle is the live window's; full opacity for the whole window has no key.
     unsafe { SetLayeredWindowAttributes(handle.hwnd.get() as _, 0, 255, LWA_ALPHA) };
+}
+
+/// Keeps a press on `window` from activating it, so that the window it is a popup of keeps the
+/// keyboard.
+pub(crate) fn never_activate(window: &winit::window::Window) {
+    const SUBCLASS: usize = 0x6370_7569_706f_7075;
+    unsafe extern "system" fn subclass(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _: usize,
+        _: usize,
+    ) -> LRESULT {
+        if message == WM_MOUSEACTIVATE {
+            return MA_NOACTIVATE as LRESULT;
+        }
+        // SAFETY: passes the message on as it came.
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+    if let Some(hwnd) = hwnd(window) {
+        // SAFETY: a live window of this thread; the procedure holds no data, and the window's
+        // destruction removes it with the window.
+        unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, 0) };
+    }
 }
 
 /// Makes `parent` the owner of a window about to be created: the window stays above it, hides

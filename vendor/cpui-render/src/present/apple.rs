@@ -329,15 +329,18 @@ impl Presenter {
         }
     }
 
-    /// While invisible, the displayed surface is purgeable too; redraw once visible. Returns
-    /// whether its content was lost.
-    pub(crate) fn set_occluded(&mut self, occluded: bool) -> bool {
+    /// While invisible, idle surfaces are purgeable, and the displayed one too once the window is
+    /// off screen; redraw once visible. Returns whether its content was lost.
+    pub(crate) fn set_occluded(&mut self, occluded: bool, window: &Window) -> bool {
         if occluded {
             self.idle_since = None;
             self.make_idle_purgeable();
         }
+        // A window that is covered or on another desktop, unlike a minimized or hidden one, is
+        // visible to macOS: Mission Control shows its layer as it is, without asking for a frame.
+        let composited = cfg!(target_os = "macos") && window.is_visible() == Some(true);
         let shown = self.shown.and_then(|k| self.surfaces.get_mut(k));
-        shown.is_some_and(|surface| surface.set_purgeable(occluded))
+        shown.is_some_and(|surface| surface.set_purgeable(occluded && !composited))
     }
 
     /// Returns and resets the count of surfaces whose content the system reclaimed.
@@ -401,5 +404,15 @@ impl Presenter {
         } else if !kept {
             self.idle_since = None;
         }
+    }
+}
+
+impl Drop for Presenter {
+    /// Takes the sublayer off the window, which outlives it when a renderer is made anew.
+    fn drop(&mut self) {
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.layer.removeFromSuperlayer();
+        CATransaction::commit();
     }
 }

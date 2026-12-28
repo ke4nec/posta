@@ -10,10 +10,11 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use ::fontconfig::{
-    FC_ANTIALIAS, FC_FAMILY, FC_HINT_NONE, FC_HINT_STYLE, FC_HINTING, FC_LCD_FILTER, FC_LCD_LIGHT,
-    FC_LCD_NONE, FC_PIXEL_SIZE, FC_RGBA, FC_RGBA_BGR, FC_RGBA_NONE, FC_RGBA_RGB, FC_RGBA_VBGR,
-    FC_RGBA_VRGB, FC_SLANT, FC_SLANT_ITALIC, FC_SLANT_OBLIQUE, FC_SLANT_ROMAN, FC_WEIGHT,
-    FC_WEIGHT_BOLD, Fontconfig, Pattern, list_fonts,
+    FC_ANTIALIAS, FC_FAMILY, FC_FILE, FC_HINT_NONE, FC_HINT_STYLE, FC_HINTING, FC_LCD_FILTER,
+    FC_LCD_LIGHT, FC_LCD_NONE, FC_PIXEL_SIZE, FC_POSTSCRIPT_NAME, FC_RGBA, FC_RGBA_BGR,
+    FC_RGBA_NONE, FC_RGBA_RGB, FC_RGBA_VBGR, FC_RGBA_VRGB, FC_SLANT, FC_SLANT_ITALIC,
+    FC_SLANT_OBLIQUE, FC_SLANT_ROMAN, FC_WEIGHT, FC_WEIGHT_BOLD, Fontconfig, ObjectSet, Pattern,
+    list_fonts,
 };
 use skrifa::Font;
 use skrifa::font::attribute::Style;
@@ -22,7 +23,7 @@ use super::antialias::{
     DesktopAntialias, DesktopTextSettings, LcdFilter, Rendering, SubpixelOrder,
 };
 use super::font_list::family_name;
-use super::font_path::FontFile;
+use super::font_path::{FontFile, normalize};
 
 pub(super) struct Match {
     pub(super) file: FontFile,
@@ -133,6 +134,41 @@ pub(super) fn files() -> Option<Vec<PathBuf>> {
     paths.sort_unstable();
     paths.dedup();
     Some(paths)
+}
+
+/// Returns the listed font files with a family or PostScript name that is `target` when
+/// [`normalize`]d, or `None` if unavailable. The names are listed once.
+pub(super) fn files_named(target: &str) -> Option<Vec<PathBuf>> {
+    static NAMES: OnceLock<Option<Vec<(String, PathBuf)>>> = OnceLock::new();
+    let names = NAMES.get_or_init(names).as_ref()?;
+    let from = names.partition_point(|(name, _)| name.as_str() < target);
+    let named = names[from..].iter().take_while(|(name, _)| name == target);
+    Some(named.map(|(_, path)| path.clone()).collect())
+}
+
+/// Returns (normalized name, file) for each family and PostScript name of all listed fonts,
+/// sorted and deduplicated, or `None` if unavailable.
+fn names() -> Option<Vec<(String, PathBuf)>> {
+    let config = current()?;
+    let pattern = Pattern::new(config).ok()?;
+    let mut objects = ObjectSet::new(config).ok()?;
+    for object in [FC_FAMILY, FC_POSTSCRIPT_NAME, FC_FILE] {
+        objects.add(object).ok()?;
+    }
+    let set = list_fonts(&pattern, Some(&objects)).ok()?;
+    let mut names = Vec::new();
+    for font in set.iter() {
+        let Some(path) = raw::listed_path(&font) else {
+            continue;
+        };
+        let postscript = raw::postscript(&font);
+        for name in raw::families(&font).into_iter().chain(postscript) {
+            names.push((normalize(&name), path.clone()));
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    Some(names)
 }
 
 pub(super) fn available() -> bool {
@@ -481,9 +517,18 @@ mod raw {
 
     /// Returns the font path, keeping non-UTF-8 bytes; `None` if the file is missing.
     pub(super) fn path(pattern: &Pattern<'_>) -> Option<PathBuf> {
+        listed_path(pattern).filter(|path| path.is_file())
+    }
+
+    /// Returns the font path as [`path`] does, without looking for the file.
+    pub(super) fn listed_path(pattern: &Pattern<'_>) -> Option<PathBuf> {
         let path = string(pattern, FC_FILE, 0)?;
-        let path = PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes()));
-        path.is_file().then_some(path)
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes())))
+    }
+
+    pub(super) fn postscript(pattern: &Pattern<'_>) -> Option<String> {
+        let name = string(pattern, FC_POSTSCRIPT_NAME, 0)?;
+        Some(name.to_string_lossy().into_owned())
     }
 
     pub(super) fn families(pattern: &Pattern<'_>) -> Vec<String> {

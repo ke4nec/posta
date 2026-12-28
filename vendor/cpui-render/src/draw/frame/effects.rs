@@ -166,7 +166,8 @@ impl Frame<'_> {
         if capture.scale == self.scale {
             let tint = self.faded(tint);
             self.settle(capture.area);
-            (self.canvas).paste_tinted(capture.area, &capture.px, tint.argb());
+            let mut canvas = self.canvas.limited(self.limit);
+            canvas.paste_tinted(capture.area, &capture.px, tint.argb());
         }
     }
 
@@ -194,7 +195,8 @@ impl Frame<'_> {
             let radius = radius * self.scale;
             self.settle(capture.area);
             let buffers = &mut self.scratch.layer;
-            (self.canvas).blend_layer(capture.area, &capture.px, opacity, scale, radius, buffers);
+            let mut canvas = self.canvas.limited(self.limit);
+            canvas.blend_layer(capture.area, &capture.px, opacity, scale, radius, buffers);
         }
     }
 

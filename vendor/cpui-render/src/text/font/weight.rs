@@ -153,12 +153,12 @@ pub(super) fn system_instance(
 }
 
 impl Fonts {
-    /// Returns the (slot, glyph ID, widening) that shows `c` at `step` hundreds of weight units
+    /// Returns the (slot, glyph ID, widening) that shows `c` at `step` tens of weight units
     /// from regular, `step` not zero.
     ///
     /// Uses the weight derived from the slot `c` resolves to (see [`Self::weighted`]). Without
     /// one, or when it lacks `c`, keeps the slot; heavier text then widens the strokes by the
-    /// widening, in hundreds, and lighter text stays as it is. Color emoji and missing glyphs
+    /// widening, in tens, and lighter text stays as it is. Color emoji and missing glyphs
     /// (ID 0) are not widened.
     pub(crate) fn resolve_weighted(
         &mut self,
@@ -170,7 +170,7 @@ impl Fonts {
         let family = self.family(kind);
         let variant = Self::variant(family, italic && self.load_italic(family));
         // Bold is by far the commonest weight: it alone has the table.
-        let bold = step == BOLD_HUNDREDS;
+        let bold = step == BOLD_TENS;
         if bold
             && (c as u32) < 128
             && let Some(hit) = self.ascii_bold[variant][c as usize]
@@ -214,12 +214,15 @@ impl Fonts {
         }
     }
 
-    /// Returns the slot of `slot`'s font at `step` hundreds of weight units from it, opening it
+    /// Returns the slot of `slot`'s font at `step` tens of weight units from it, opening it
     /// on first use; `None` when the font has no weight that way.
     ///
     /// It opens that far from the slot's weight (see [`Face::open_at`]) and is used only if the
     /// font itself changes weight; what a heavier one falls short by is widened. The first call
     /// may list the font's directory (see [`sibling`]).
+    ///
+    /// Every weight opened takes a slot, as fallback fonts do: past [`FINE_WEIGHT_SLOTS`], a
+    /// weight between the hundreds takes the nearest of them.
     pub(crate) fn weighted(&mut self, slot: u8, step: i8) -> Option<u8> {
         let Slot::Ready(loaded) = self.slots.get(slot as usize)? else {
             return None;
@@ -227,10 +230,14 @@ impl Fonts {
         if let Some(&(_, known)) = loaded.derived.iter().find(|(at, _)| *at == step) {
             return known;
         }
+        let hundred = (step + 5).div_euclid(10) * 10;
+        if self.slots.len() >= FINE_WEIGHT_SLOTS && step != hundred {
+            return self.weighted(slot, hundred);
+        }
         let slanted = loaded.slanted || self.italics.iter().any(|&(italic, _)| italic == slot);
         // Slot numbers are `u8`: none are derived once they run out.
         let room = self.slots.len() <= usize::from(u8::MAX);
-        let units = i16::from(step) * 100;
+        let units = i16::from(step) * 10;
         let toward = f32::from(units.signum());
         let face = (loaded.origin.as_ref())
             .filter(|_| room && !self.is_emoji_slot(slot) && step != 0)
@@ -245,6 +252,12 @@ impl Fonts {
             }));
             self.slots.len() as u8 - 1
         });
+        // Strokes are only widened, so a heavier face cannot make up a lighter weight: where the
+        // family has none light enough, the one for the nearest hundred stands in.
+        let derived = match derived {
+            None if step < 0 && step != hundred => self.weighted(slot, hundred),
+            derived => derived,
+        };
         if let Some(Slot::Ready(loaded)) = self.slots.get_mut(slot as usize) {
             loaded.derived.push((step, derived));
         }
@@ -270,5 +283,8 @@ impl Fonts {
     }
 }
 
-/// [`BOLD_STEP`] in hundreds.
-const BOLD_HUNDREDS: i8 = (BOLD_STEP / 100.0) as i8;
+/// Slots in use past which no more are taken by weights between the hundreds, of 256 in all.
+pub(super) const FINE_WEIGHT_SLOTS: usize = 128;
+
+/// [`BOLD_STEP`] in tens.
+const BOLD_TENS: i8 = (BOLD_STEP / 10.0) as i8;

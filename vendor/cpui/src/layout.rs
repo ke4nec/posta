@@ -197,6 +197,8 @@ pub(crate) struct Node {
     pub(crate) scroll: (i32, i32),
     /// Scrolls across its direction too: its content does not size it either way.
     pub(crate) both_axes: bool,
+    /// A scroll area: what runs past it is reached by scrolling.
+    pub(crate) scrolls: bool,
     /// Scrolls content across, as a table does.
     pub(crate) pans: bool,
     /// Narrower than its content where there is no room for it.
@@ -278,6 +280,8 @@ pub(crate) struct Tree {
     /// the whole physical pixels its scroll areas move it by. `rect` is both put together, so
     /// scrolled content covers the same pixels, moved, at any scale, and they can be copied.
     pub(crate) drawn: Vec<((f32, f32), (i32, i32))>,
+    /// The screen around the window, in its coordinates, where popups may reach past the window.
+    pub(crate) screen: Option<Rect>,
     /// Per-container child transforms, indexed by [`Node::child_transform`].
     pub(crate) child_transforms: Vec<Transform>,
     /// Accumulated local-to-window transform per node; empty when no container transforms its
@@ -409,6 +413,7 @@ impl Tree {
             end: NONE,
             scroll: (0, 0),
             both_axes: false,
+            scrolls: false,
             pans: false,
             yields: false,
             pairs: PairLayout::None,
@@ -560,17 +565,10 @@ impl Tree {
     fn fit(&mut self, axis: Axis) {
         for i in (0..self.nodes.len()).rev() {
             let node = &self.nodes[i];
-            let (pad, sizing, content) = match axis {
-                Axis::X => (
-                    node.style.padding.left + node.style.padding.right,
-                    node.style.width,
-                    node.content.0,
-                ),
-                Axis::Y => (
-                    node.style.padding.top + node.style.padding.bottom,
-                    node.style.height,
-                    node.content.1,
-                ),
+            let (pad, sizing) = (padding(&node.style, axis), sizing_of(node, axis));
+            let content = match axis {
+                Axis::X => node.content.0,
+                Axis::Y => node.content.1,
             };
             let along = main_axis(node.style.direction) == Some(axis);
             let wraps = node.wraps();
@@ -615,10 +613,7 @@ impl Tree {
                     },
                 ),
                 // A clipping container scrolls and ignores content size, except up to a max size.
-                _ if (along || node.both_axes)
-                    && node.style.clip
-                    && limits(&node.style, axis).1.is_infinite() =>
-                {
+                _ if clips_along(node, axis) && limits(&node.style, axis).1.is_infinite() => {
                     (0.0, 0.0)
                 }
                 // Wrapping: as wide as the widest child, as high as all lines.
@@ -678,10 +673,7 @@ impl Tree {
             if node.first == NONE {
                 continue;
             }
-            let pad = match axis {
-                Axis::X => node.style.padding.left + node.style.padding.right,
-                Axis::Y => node.style.padding.top + node.style.padding.bottom,
-            };
+            let pad = padding(&node.style, axis);
             let child_scale = self.child_transform_of(i).map_or(1.0, |t| t.scale);
             let transformed = node.child_transform != NONE;
             let inner = (get(node.rect, axis) - pad).max(0.0) / child_scale;
@@ -708,7 +700,7 @@ impl Tree {
 
             // Size the unweighted children and total their lengths and weights.
             let (mut fixed, mut weight, mut count) = (0.0f32, 0.0f32, 0u32);
-            let window = get(self.nodes[0].rect, axis);
+            let (screen, window) = (self.screen, self.nodes[0].rect);
             let length = if transformed {
                 inner
             } else {
@@ -729,6 +721,7 @@ impl Tree {
                 }
                 if let Some(place) = c.float {
                     // Floats fit content up to the window width; filling ones take the window.
+                    let window = get(float_bounds(place, c.at_pointer, window, screen), axis);
                     let size = match place {
                         Place::Fill => window,
                         _ if axis == Axis::X && c.shrink => {
@@ -843,11 +836,26 @@ impl Tree {
     /// minimum if the total violation is positive, else only those above maximum. Freezing both
     /// at once would lose the space freed by the latter.
     fn share(&mut self, i: usize, axis: Axis, mut avail: f32, mut weight: f32) {
-        let floor = |c: &Node| {
+        let natural = |c: &Node| {
             if axis == Axis::X && c.shrink {
                 c.min_w
             } else {
                 get(c.rect, axis)
+            }
+        };
+        // A container that clips and has a maximum is as large as its children, up to that. Where
+        // the parent has less room, it gives way, as one without a maximum does. Content of its
+        // own stays, and so does all of it in a scroll area, where running past the end is how
+        // content is reached.
+        let parent = &self.nodes[i];
+        let scrolls = parent.scrolls && clips_along(parent, axis);
+        let growers = || self.in_flow(i as u32).filter(|c| grower(c, axis).is_some());
+        let tight = !scrolls && growers().map(natural).sum::<f32>() > avail + 0.5;
+        let floor = |c: &Node| {
+            if tight && clips_along(c, axis) && c.content == (0.0, 0.0) {
+                clamp(&c.style, axis, padding(&c.style, axis))
+            } else {
+                natural(c)
             }
         };
         let bounded = |c: &Node, target: f32| target.min(limits(&c.style, axis).1).max(floor(c));
@@ -989,7 +997,8 @@ impl Tree {
             if c.breaks {
                 // The line so far is complete; where none has begun, there is nothing to end.
                 self.share_line(start, child, inner - used, weight);
-                (start, used, weight, line) = (NONE, 0.0, 0.0, line + 1);
+                line += u32::from(start != NONE);
+                (start, used, weight) = (NONE, 0.0, 0.0);
                 child = next;
                 continue;
             }
@@ -1204,7 +1213,6 @@ impl Tree {
         let (bx, by) = (bx as f32 / child_scale, by as f32 / child_scale);
         let x0 = content.x - bx;
         let inner = content.w;
-        let window = self.nodes[0].rect;
         let (gap_x, gap_y) = style.gaps();
         let top = content.y - by;
         let mut y = top;
@@ -1226,7 +1234,7 @@ impl Tree {
                 let c = &self.nodes[child as usize];
                 let next = c.next;
                 if let Some(place) = c.float {
-                    let at = float_origin(place, c.at_pointer, c.rect, c.style.offset, window);
+                    let at = self.float_origin(c, place);
                     self.put(child, at, (0, 0), scale, Transform::IDENTITY);
                     child = next;
                     continue;
@@ -1266,6 +1274,11 @@ impl Tree {
         ((bx, by), (shift.0 - (x - bx), shift.1 - (y - by)))
     }
 
+    fn float_origin(&self, node: &Node, place: Place) -> (f32, f32) {
+        let bounds = float_bounds(place, node.at_pointer, self.nodes[0].rect, self.screen);
+        float_origin(place, node.at_pointer, node.rect, node.style.offset, bounds)
+    }
+
     fn place(&mut self, scale: f32) {
         self.drawn.clear();
         self.drawn.resize(self.nodes.len(), ((0.0, 0.0), (0, 0)));
@@ -1289,13 +1302,12 @@ impl Tree {
             let (content, rect, shift, child_t, child_scale) = self.child_space(i, scale);
             let (inner_x, inner_y, inner_w, inner_h) = (content.x, content.y, content.w, content.h);
             let Some(main) = main_axis(style.direction) else {
-                let window = self.nodes[0].rect;
                 let mut child = node.first;
                 while child != NONE {
                     let c = &self.nodes[child as usize];
                     let next = c.next;
                     if let Some(place) = c.float {
-                        let at = float_origin(place, c.at_pointer, c.rect, c.style.offset, window);
+                        let at = self.float_origin(c, place);
                         self.put(child, at, (0, 0), scale, Transform::IDENTITY);
                         child = next;
                         continue;
@@ -1375,13 +1387,12 @@ impl Tree {
                 }
             }
 
-            let window = self.nodes[0].rect;
             let mut child = self.nodes[i].first;
             while child != NONE {
                 let c = &self.nodes[child as usize];
                 let next = c.next;
                 if let Some(place) = c.float {
-                    let at = float_origin(place, c.at_pointer, c.rect, c.style.offset, window);
+                    let at = self.float_origin(c, place);
                     self.put(child, at, (0, 0), scale, Transform::IDENTITY);
                     child = next;
                     continue;
@@ -1421,6 +1432,28 @@ impl Tree {
             }
         }
     }
+}
+
+/// Whether a float on `place` is a popup, which may reach past the window: one beside an anchor,
+/// or at a point such as the pointer's. Dialogs, sheets, toasts and floats put at a place in the
+/// window stay in it.
+pub(crate) fn leaves_window(place: Place, at_pointer: bool) -> bool {
+    match place {
+        Place::Below(_) | Place::Anchored { .. } => true,
+        Place::At(..) => at_pointer,
+        _ => false,
+    }
+}
+
+/// What a float on `place` is kept inside: the `screen` for a popup where popups may leave the
+/// window, else the window.
+pub(crate) fn float_bounds(
+    place: Place,
+    at_pointer: bool,
+    window: Rect,
+    screen: Option<Rect>,
+) -> Rect {
+    screen.filter(|_| leaves_window(place, at_pointer)).unwrap_or(window)
 }
 
 /// Float origin kept inside the window, then moved by `(dx, dy)`; only the size of `rect` is
@@ -1545,6 +1578,18 @@ fn clamp(style: &Style, axis: Axis, v: f32) -> f32 {
     let (lo, hi) = limits(style, axis);
     let v = if v.is_finite() { v } else { 0.0 };
     v.min(hi).max(lo)
+}
+
+/// Whether `node` clips what runs past it along `axis`, so that its content need not fit.
+fn clips_along(node: &Node, axis: Axis) -> bool {
+    node.style.clip && (node.both_axes || main_axis(node.style.direction) == Some(axis))
+}
+
+fn padding(style: &Style, axis: Axis) -> f32 {
+    match axis {
+        Axis::X => style.padding.left + style.padding.right,
+        Axis::Y => style.padding.top + style.padding.bottom,
+    }
 }
 
 fn grower(node: &Node, axis: Axis) -> Option<f32> {

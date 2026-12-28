@@ -48,6 +48,26 @@ impl skrifa::PathSink for GlyphPath {
     }
 }
 
+/// How an outline is deformed, in pixels with y up: `x * squeeze + y * slant` across and
+/// `y * stretch + rise` up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Shape {
+    pub(crate) slant: f32,
+    pub(crate) squeeze: f32,
+    pub(crate) stretch: f32,
+    pub(crate) rise: f32,
+}
+
+impl Shape {
+    /// The outline as the font draws it.
+    pub(crate) const UPRIGHT: Shape = Shape {
+        slant: 0.0,
+        squeeze: 1.0,
+        stretch: 1.0,
+        rise: 0.0,
+    };
+}
+
 /// A filled glyph: 8-bit coverage, rows top to bottom. Never built off Apple platforms.
 #[derive(Debug)]
 #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
@@ -93,7 +113,7 @@ impl SystemOutlines {
         _glyph: u16,
         _size: f32,
         _dx: f32,
-        _shape: (f32, f32),
+        _shape: Shape,
         _bold: f32,
     ) -> Option<Coverage> {
         match *self {}
@@ -120,7 +140,7 @@ mod apple {
     use skrifa::Font;
     use zeno::{Point, Verb};
 
-    use super::{Coverage, GlyphPath};
+    use super::{Coverage, GlyphPath, Shape};
 
     /// Font size at which CoreText outlines are taken as 1 em; near common units per em, to keep
     /// precision.
@@ -221,18 +241,18 @@ mod apple {
             glyph: u16,
             size: f32,
             dx: f32,
-            (slant, squeeze): (f32, f32),
+            shape: Shape,
             bold: f32,
         ) -> Option<Coverage> {
             let scale = f64::from(size) / SIZE;
             // CoreGraphics y points up, so positive slant leans right.
             let transform = CGAffineTransform {
-                a: scale * f64::from(squeeze),
+                a: scale * f64::from(shape.squeeze),
                 b: 0.0,
-                c: scale * f64::from(slant),
-                d: scale,
+                c: scale * f64::from(shape.slant),
+                d: scale * f64::from(shape.stretch),
                 tx: f64::from(dx),
-                ty: 0.0,
+                ty: f64::from(shape.rise),
             };
             // SAFETY: `self.font` lives as long as `self` and `transform` outlives the call.
             let outline = unsafe { self.font.path_for_glyph(glyph, &transform) }?;

@@ -247,7 +247,7 @@ CPUI 0.3.0 的已知限制：
 
 ## 8. 待确认与后续事项
 
-1. **本地 `vendor/cpui-render` 补丁维护**：当前通过 [Cargo.toml](../Cargo.toml) 的 `[patch.crates-io]` 使用本地补丁副本 [vendor/cpui-render/src/text/font.rs](../vendor/cpui-render/src/text/font.rs)（相对上游 `cpui-render 0.3.0` 仅新增 `FontSet::isolate_mono` 字段及 `after()` 中的对应分支）。提交变更时须将 `vendor/` 与 `Cargo.toml`、`Cargo.lock` 一并纳入；升级 `cpui` 时需对照新版本重新套用该两处改动；上游提供等价的等宽回退隔离能力后移除本地补丁及 `[patch.crates-io]` 声明。
+1. **本地 `vendor` 补丁维护**：当前通过 [Cargo.toml](../Cargo.toml) 的 `[patch.crates-io]` 使用同步自上游 `dev`（提交 `c0818e7`，版本 0.4.3）的本地副本，保留 `vendor/cpui/src/ui/indicator.rs` 的高亮即时跟随、`vendor/cpui-render` 的等宽字体隔离（`font.rs`、`glyphs.rs`、`line.rs`、`frame.rs`、`cells.rs`）与字体名称并行读取（`font_list.rs`）补丁；上游已修复的富文本分组与字簇绘制（`cpui/src/rich.rs`，#653）和字体目录项类型查询（`cpui-render/src/text/font_path.rs`，#666）已采用上游实现，不再保留本地补丁。提交变更时须将 `vendor/` 与 `Cargo.toml`、`Cargo.lock` 一并纳入；升级上游时需对照新版本重新套用未修复的补丁，并在上游提供等价能力后移除对应补丁及 `[patch.crates-io]` 声明。
 2. **CPUI 上游字体能力**：是否在上游补充运行时 `set_fonts` / 重载接口（支持即时应用与即时字形预览）、重新导出 `installed_fonts()` 与 `FontFamily`，以及收紧 Windows `by_file_name` 的精确家族名匹配；均不阻塞本基线落地。
 3. **跨平台落地**：macOS/Linux 的原生字体名称与 fontconfig 回退待对应平台进入范围后实测；当前仅 Windows 验收。
 4. **字体列表规模与检索**：字体列表按名称排序并虚拟化显示。是否增加搜索过滤取决于实际检索需求。

@@ -158,6 +158,8 @@ impl Context {
             .iter()
             .find(|a| a.id == id && self.layers[a.node as usize] >= floor && !self.cut(a))
             .filter(|a| a.actions().any(|supported| supported == action))
+            // Focus goes only to what can hold it: the options of a list leave it to the whole.
+            .filter(|_| action != Action::Focus || self.focus_target(id).is_some())
     }
 
     /// Resolves assistive focus after the current layout has established availability and scope.
@@ -266,9 +268,23 @@ impl Context {
         let mut top = Vec::new();
         for i in (0..self.access.len()).filter(|&i| shown[i]) {
             let id = node_id(self.access[i].id);
-            match parents[i] {
+            // Under the nearest ancestor that is listed: an empty badge is not, its button is.
+            let mut parent = parents[i];
+            while let Some(p) = parent.filter(|&p| !shown[p]) {
+                parent = parents[p];
+            }
+            match parent {
                 Some(p) => children[p].push(id),
                 None => top.push(id),
+            }
+        }
+
+        // What takes focus, itself or in a part, as `focus_target` finds one by one.
+        let stops = self.focusables.iter().chain(&self.menu_items);
+        let mut focusable: IdSet<Id> = stops.map(|&(id, _)| id).collect();
+        for (whole, part) in &self.parts {
+            if focusable.contains(part) {
+                focusable.insert(*whole);
             }
         }
 
@@ -362,7 +378,9 @@ impl Context {
                 node.set_disabled();
             }
             for action in a.actions() {
-                node.add_action(action);
+                if action != Action::Focus || focusable.contains(&a.id) {
+                    node.add_action(action);
+                }
             }
             node.set_children(std::mem::take(&mut children[i]));
             update.push((node_id(a.id), node));

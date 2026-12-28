@@ -10,6 +10,8 @@ use harfrust::Script;
 use super::{GlyphCache, SEQUENCE_ENTRIES};
 use crate::FontKind;
 use crate::cache::FastMap;
+use crate::text::FontStyle;
+use crate::text::font::Fonts;
 use crate::text::shaper::Settings;
 
 /// One generation of shaped runs, including those for which the font substitutes nothing, under
@@ -34,20 +36,27 @@ pub(crate) struct Ligated {
 }
 
 impl GlyphCache {
-    /// Returns `run` in `kind` shaped with ligatures, cached.
+    /// Returns `run` in `kind` and `style` shaped with ligatures, cached.
     ///
     /// `None`, to draw per character, unless one font draws every character and substitutes some
     /// glyph.
     pub(crate) fn ligatures(
         &mut self,
         kind: FontKind,
-        italic: bool,
+        style: FontStyle,
         size: f32,
         run: &str,
     ) -> Option<Rc<Ligated>> {
+        let resolve = |fonts: &mut Fonts, c| match style.step {
+            0 => fonts.resolve(kind, style.italic, c),
+            step => {
+                let (slot, glyph, _) = fonts.resolve_weighted(kind, step, style.italic, c);
+                (slot, glyph)
+            }
+        };
         let mut slot = None;
         for c in run.chars() {
-            let (found, glyph) = self.fonts.resolve(kind, italic, c);
+            let (found, glyph) = resolve(&mut self.fonts, c);
             if glyph == 0 || slot.is_some_and(|slot| slot != found) {
                 return None;
             }
@@ -72,7 +81,7 @@ impl GlyphCache {
         let shaped = match self.ligated[1].remove(&key).filter(same) {
             Some(kept) => kept,
             None => {
-                let glyph = |c| self.fonts.resolve(kind, italic, c).1;
+                let glyph = |c| resolve(&mut self.fonts, c).1;
                 let plain: Vec<u16> = run.chars().map(glyph).collect();
                 Shaped {
                     slot,

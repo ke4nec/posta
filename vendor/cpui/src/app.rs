@@ -1,5 +1,6 @@
 //! Application entry point, window options and [`run`].
 
+mod popup;
 mod runner;
 mod touch;
 mod view;
@@ -60,7 +61,9 @@ pub trait App: 'static {
     ///
     /// It runs only while some of the area is redrawn, which a change elsewhere in the window need
     /// not cause, and may run more than once in a frame. So only draw here, the same each time, and
-    /// leave changes of state to [`ui`](Self::ui).
+    /// leave changes of state to [`ui`](Self::ui). An
+    /// [animated](crate::Element::animated) area is painted on every refresh without `ui`, and
+    /// reads what moves it here.
     fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
         let _ = (tag, frame, rect);
     }
@@ -628,6 +631,8 @@ pub struct Options {
     pub transparent: bool,
     /// Let the pointer through to what is behind. See [`Options::click_through`].
     pub click_through: bool,
+    /// Popups may reach past the window. See [`Options::popups_outside`].
+    pub popups_outside: bool,
     /// Take the keyboard focus when opening. See [`Options::focused`].
     pub focused: bool,
     /// Show the window when it opens. See [`Options::visible`].
@@ -677,6 +682,7 @@ impl Default for Options {
             decorations: true,
             transparent: false,
             click_through: false,
+            popups_outside: false,
             focused: true,
             visible: true,
             skip_taskbar: false,
@@ -983,6 +989,29 @@ impl Options {
         self
     }
 
+    /// Lets menus, context menus, popovers, selects, comboboxes, pickers, tooltips and overlays
+    /// beside an anchor or at the pointer reach past the window, as in a window too small to hold
+    /// them: they are kept on the screen instead, and one that does not fit in the window is
+    /// shown in a popup window of its own, which never takes the keyboard. Dialogs, sheets,
+    /// toasts and other overlays stay in the window. A popup past the window closes when the
+    /// window loses the keyboard.
+    ///
+    /// Ignored on Wayland, the web and mobile, and by [offscreen frames](crate::Context::frame).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use cpui::Options;
+    ///
+    /// let options = Options::new("Pin").size(80, 60).popups_outside(true);
+    /// assert!(options.popups_outside);
+    /// ```
+    #[must_use]
+    pub fn popups_outside(mut self, popups_outside: bool) -> Options {
+        self.popups_outside = popups_outside;
+        self
+    }
+
     /// Sets whether the window takes the keyboard focus when it opens. One that does not, such
     /// as a notification, leaves the focus where the user is working, also when it is opened
     /// again while open.
@@ -1065,11 +1094,13 @@ impl Options {
         self
     }
 
-    /// Extends the content into the title bar (macOS): the title bar turns transparent and shows
-    /// only the window buttons, over the top of the content. Keep controls clear of the buttons
+    /// Extends the content into the title bar, on macOS, Windows and Linux: only the window's
+    /// buttons stay, over the top of the content. They are the system's on macOS; on Windows and
+    /// Linux, where the system has none to show alone, CPUI draws them, in the order a Linux
+    /// desktop asks for, and resizes the window by its edges. Keep controls clear of the buttons
     /// with [`Ui::title_bar_insets`](crate::Ui::title_bar_insets), and let a bar of your own move
-    /// the window with [`Container::drag_window`](crate::Container::drag_window). Other platforms
-    /// keep the system title bar, with zero insets.
+    /// the window with [`Container::drag_window`](crate::Container::drag_window). The web and
+    /// mobile ignore it, with zero insets.
     ///
     /// # Examples
     ///

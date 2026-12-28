@@ -8,11 +8,11 @@ use super::indicator;
 use super::menu::check_mark;
 use super::scroll::ScrollSetup;
 use super::select::{CHEVRON, chevron, widest};
-use super::{Element, IconName, Kind, Response, Size, Ui, Widget};
+use super::{Element, IconName, Kind, Pattern, Response, Size, Ui, Widget};
 use crate::element::Content;
 use crate::id::Id;
 use crate::input::{Key, KeySet};
-use crate::layout::Place;
+use crate::layout::{FLOAT_GAP, Place, float_bounds, float_room};
 use crate::motion::MotionEffect;
 use crate::style::{Sizing, Style};
 use cpui_render::Rect;
@@ -49,6 +49,12 @@ pub struct Combobox<'v, V, T> {
     size: Size,
     off: (u32, u32),
     created: Option<&'v mut Option<String>>,
+    /// The value as the text it is, where any text may be typed.
+    free: Option<fn(&mut V) -> &mut String>,
+}
+
+fn as_text(value: &mut String) -> &mut String {
+    value
 }
 
 /// What the application keeps: one value, or several in the order they were chosen.
@@ -77,6 +83,11 @@ struct State {
     lower: String,
     /// Some option's text is the typed text, ignoring case and the spaces around it.
     exact: bool,
+    /// Enter picks the highlighted row. Not so where the text is a value of its own and nothing
+    /// has pointed at a row, so that opening the list and pressing Enter keeps the text.
+    armed: bool,
+    /// The value before the typing that Escape takes back.
+    before: Option<String>,
     /// The text of the row that creates the typed text, while there is one.
     create: Option<Range<u32>>,
     /// List keys that came with text the input has yet to take: the next pass handles them,
@@ -227,6 +238,7 @@ impl<'a> Ui<'a> {
             size: Size::Medium,
             off: (0, 0),
             created: None,
+            free: None,
         };
         Element::new(self, combobox)
     }
@@ -261,6 +273,31 @@ impl<'v, V: PartialEq + Clone, T: Display> Element<'_, '_, Combobox<'v, V, T>> {
     /// ```
     pub fn creatable(self, created: &'v mut Option<String>) -> Self {
         self.with(|c| c.created = Some(created))
+    }
+}
+
+impl<T: Display> Element<'_, '_, Combobox<'_, String, T>> {
+    /// Takes any text as the value, beside the options: for an e-mail domain or a host name.
+    ///
+    /// The value follows what is typed, which still filters the list. Enter picks the highlighted
+    /// option, or submits the text where there is none, and Escape takes the typing back. A value
+    /// that is an option shows as its label. There is no row to create an option, and a
+    /// [multiple combobox](Ui::multi_combobox) is not affected.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// # let mut domain = String::new();
+    /// let known = [("gmail.com".to_owned(), "Gmail")];
+    /// let field = ui.combobox(&mut domain, &known).free_text().response();
+    /// if field.submitted() || field.lost_focus() {
+    ///     domain = domain.trim().to_lowercase();
+    /// }
+    /// # });
+    /// ```
+    pub fn free_text(self) -> Self {
+        self.with(|c| c.free = Some(as_text))
     }
 }
 
@@ -374,6 +411,7 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
             size,
             off,
             mut created,
+            free,
         } = self;
         let id = ui.next_id(Kind::Select);
         let (t, disabled, frame) = (ui.ctx.theme, ui.disabled, ui.ctx.frames);
@@ -387,7 +425,9 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
         let input = ui.nested(id, |ui| ui.peek_id(Kind::Input));
         let overlay = ui.peek_id(Kind::Overlay);
         let multiple = matches!(value, Chosen::Many(_));
+        let free = free.filter(|_| !multiple);
         let mut state = ui.local_mut((id, "combobox"), State::default, std::mem::take);
+        state.armed |= free.is_none();
         if disabled {
             ui.ctx.popups.remove(&id);
         }
@@ -419,6 +459,16 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
         }
         if open && !opened && (ui.dismissed(overlay, anchor) || !focused) {
             open = false;
+            if focused
+                && ui.ctx.input.keys.contains(&Key::Escape)
+                && let (Some(text), Chosen::One(v)) = (free, &mut value)
+                && let Some(before) = state.before.take()
+            {
+                let v = text(v);
+                response.changed |= *v != before;
+                *v = before;
+                state.typed = false;
+            }
         }
 
         let mut matches = std::mem::take(&mut state.matches);
@@ -435,7 +485,11 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
         };
         // The row after the options that creates the typed text.
         let creates = |state: &State, filtered: bool| {
-            created.is_some() && filtered && !state.exact && !state.query.trim().is_empty()
+            free.is_none()
+                && created.is_some()
+                && filtered
+                && !state.exact
+                && !state.query.trim().is_empty()
         };
         let mut create = creates(&state, filtered);
         state.active = state.active.min((count + usize::from(create)).saturating_sub(1));
@@ -451,6 +505,7 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
 
         // Arrows and Enter are handled here: the input would move its caret on Up and Down.
         let mut chosen = None;
+        let mut submits = false;
         if !focused {
             // Keys held for a pass that did not come are stale once focus is gone.
             state.later.clear();
@@ -473,6 +528,8 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
                 }
                 match key {
                     Key::Up | Key::Down if !open => (open, opened) = (true, true),
+                    // The first press only shows which row Enter would pick.
+                    Key::Up | Key::Down if !state.armed => state.armed = true,
                     Key::Down => {
                         let rows = count + usize::from(create);
                         let next =
@@ -489,12 +546,16 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
                         } else {
                             (state.active < options.len()).then_some(state.active)
                         };
-                        chosen = i.filter(|&i| !ui.is_off(off, i)).map(Row::Option);
+                        chosen = i.filter(|&i| state.armed && !ui.is_off(off, i)).map(Row::Option);
                         if create && state.active == count {
                             chosen = Some(Row::Create);
                         }
+                        if free.is_some() && chosen.is_none() {
+                            (open, submits) = (false, true);
+                        }
                     }
                     // Backspace with nothing typed removes the last chosen option that can be.
+                    Key::Enter if free.is_some() => submits = true,
                     Key::Backspace if state.query.is_empty() && !pending => {
                         if let Chosen::Many(values) = &mut value {
                             let removable = |v: &V| {
@@ -527,6 +588,7 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
                 Chosen::Many(values) => options.iter().position(|(o, _)| values.contains(o)),
             };
             (state.active, state.reveal, state.typed) = (first.unwrap_or(0), true, false);
+            state.armed = free.is_none() || first.is_some();
             // Typing replaces the chosen option's text.
             (ui.ctx.focus, ui.ctx.tabbed) = (Some(input), Some(input));
         }
@@ -577,11 +639,14 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
         // Until the user types, the field of one option shows the chosen one.
         if !state.typed || !open {
             state.typed = false;
-            let label = match &value {
-                Chosen::One(v) => options.iter().find(|(o, _)| o == *v).map(|(_, label)| label),
-                Chosen::Many(_) => None,
+            let shown = match &mut value {
+                Chosen::One(v) => match options.iter().find(|(o, _)| o == *v) {
+                    Some((_, label)) => ui.push_text(label),
+                    // A text of its own shows as it is.
+                    None => free.map_or(0..0, |text| ui.push_text(text(v))),
+                },
+                Chosen::Many(_) => 0..0,
             };
-            let shown = label.map_or(0..0, |label| ui.push_text(label));
             let shown = &ui.ctx.strings[shown.start as usize..shown.end as usize];
             if state.query != shown {
                 state.query.clear();
@@ -589,7 +654,7 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
             }
         }
         let mut removed = None;
-        let typed = ui.nested(id, |ui| {
+        let input_response = ui.nested(id, |ui| {
             let mut field = None;
             if let Chosen::Many(values) = &value {
                 // Chosen options and the text wrap together, a little inside the border.
@@ -629,7 +694,7 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
             if none {
                 text = text.placeholder_range(placeholder.clone());
             }
-            let typed = text.changed();
+            let typed = text.response();
             if field.is_some() {
                 ui.ctx.tree.close();
                 ui.ctx.tree.close();
@@ -642,10 +707,20 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
             values.remove(n);
             response.changed = true;
         }
-        if typed {
-            // The matches changed: show them, from the first.
+        response.pasted |= input_response.pasted;
+        response.submitted |= free.is_some() && (submits || input_response.submitted);
+        if input_response.changed {
             (state.typed, state.active, state.reveal) = (true, 0, true);
+            state.armed = free.is_none() || !state.query.is_empty();
             open = true;
+            if let (Some(text), Chosen::One(v)) = (free, &mut value) {
+                let v = text(v);
+                if *v != state.query {
+                    state.before.get_or_insert_with(|| v.clone());
+                    v.clone_from(&state.query);
+                    response.changed = true;
+                }
+            }
         }
 
         let shown = ui.float_shown(input, open);
@@ -678,9 +753,10 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
             // The text of the creating row: only a list that is shown needs it.
             state.create = create.then(|| {
                 let locale = ui.ctx.locale;
-                ui.push_text(Create {
+                ui.push_text(Pattern {
                     pattern: locale.create,
-                    text: state.query.trim(),
+                    hole: "{text}",
+                    value: state.query.trim(),
                 })
             });
             let clicked = panel(
@@ -731,7 +807,10 @@ impl<V: PartialEq + Clone, T: Display> Widget for Combobox<'_, V, T> {
         }
         match open {
             true => drop(ui.ctx.popups.insert(id, frame)),
-            false => drop(ui.ctx.popups.remove(&id)),
+            false => {
+                ui.ctx.popups.remove(&id);
+                state.before = None;
+            }
         }
         // The input is the combobox to assistive technology.
         if let Some(access) = ui.ctx.access.iter_mut().rev().find(|a| a.id == input) {
@@ -761,8 +840,10 @@ fn chip_of(
     let (t, disabled) = (ui.ctx.theme, ui.disabled);
     let style = Style::row().h(height).pl(6).pr(4).gap(2).bg(t.muted).rounded(t.radius_sm);
     ui.open(if locked { style.pr(6) } else { style }, Content::Box);
-    ui.text_leaf_range(label.clone(), font - 1.0, t.foreground, false);
+    let node = ui.text_leaf_range(label.clone(), font - 1.0, t.foreground, false);
     if locked {
+        // A locked chip has no button to name it, so its text is read by itself.
+        ui.describe(id, node, accesskit::Role::Label).value = label;
         ui.ctx.tree.close();
         return false;
     }
@@ -792,21 +873,6 @@ enum Row {
     Create,
 }
 
-/// The text of the row creating the typed text, from a pattern with `{text}`.
-struct Create<'t> {
-    pattern: &'static str,
-    text: &'t str,
-}
-
-impl Display for Create<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.pattern.split_once("{text}") {
-            Some((before, after)) => write!(f, "{before}{}{after}", self.text),
-            None => write!(f, "{} {}", self.pattern, self.text),
-        }
-    }
-}
-
 /// The options under the field: `matches` when the typed text filters them, else all of
 /// `options`, and after them the row creating the typed text if `state` has its text, shown by
 /// `shown` and taking no input once closed. Returns the row clicked this frame.
@@ -831,8 +897,13 @@ fn panel<V, T: Display>(
     // An option is a row tall, or its text's line if taller.
     let height = t.row_height.max(ui.glyph_height(t.font_size));
     let layer = |ui: &mut Ui<'_>| {
-        let place = Place::Below(anchor).following(response.id);
-        ui.float_layer(place, style, true, |ui| {
+        let place = Place::Below(anchor);
+        let (window_w, window_h) = ui.renderer.logical_size();
+        let window = Rect::new(0.0, 0.0, window_w, window_h);
+        let bounds = float_bounds(place, false, window, ui.ctx.tree.screen);
+        // Within the border, so that it never covers the field.
+        let room = float_room(place, bounds) - 2.0 * FLOAT_GAP - 2.0;
+        ui.float_layer(place.following(response.id), style, true, |ui| {
             let list = ui.peek_id(Kind::Scroll);
             if state.reveal
                 && let Some(scroll) = ui.ctx.scroll.get_mut(&list)
@@ -848,7 +919,7 @@ fn panel<V, T: Display>(
                 }
                 state.reveal = false;
             }
-            let tallest = ui.ctx.theme.taller_rows(LIST_MAX);
+            let tallest = ui.ctx.theme.taller_rows(LIST_MAX).min(room.max(0.0));
             let area = Style::column().w_fill().max_h(tallest).p(PAD).gap(0);
             ui.scroll_area(area, false, ScrollSetup::default(), |ui| {
                 if rows_len == 0 {
@@ -859,7 +930,9 @@ fn panel<V, T: Display>(
                 let rows_id = list.with("rows");
                 let mut rows = ui.begin_culled(rows_id, height);
                 // The highlight follows the active row by its key, sliding between rows.
-                let active = if state.active < count {
+                let active = if !state.armed {
+                    None
+                } else if state.active < count {
                     let i = match matches {
                         Some(matches) => matches[state.active].0,
                         None => state.active,
@@ -908,7 +981,7 @@ fn panel<V, T: Display>(
                         chosen = Some(Row::Option(i));
                     }
                     if row.hovered && moved {
-                        state.active = n;
+                        (state.active, state.armed) = (n, true);
                     }
                 }
                 ui.end_culled(rows);

@@ -64,8 +64,9 @@ fn coretext_does_not_report_a_substitute_as_a_hit() {
 #[cfg(target_os = "macos")]
 #[test]
 fn coretext_accepts_localized_family_names() {
-    let found = FontSpec::Name("苹方-简".into()).resolve().expect("PingFang ships with macOS");
-    assert_eq!(found.postscript.as_deref(), Some("PingFangSC-Regular"));
+    // Not PingFang's Chinese name, which some Macs do not resolve.
+    let found = FontSpec::Name("黑体-简".into()).resolve().expect("Heiti ships with macOS");
+    assert_eq!(found.postscript.as_deref(), Some("STHeitiSC-Light"));
 }
 
 #[cfg(target_os = "macos")]
